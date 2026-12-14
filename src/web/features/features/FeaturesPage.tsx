@@ -1,4 +1,4 @@
-import { buildGuildInstallUrl } from "../../../shared/discordInstall";
+import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -67,9 +67,7 @@ export function FeaturesPage() {
     }
   }, [statusHeartbeat, presentationData, queryClient]);
 
-  const inviteUrl =
-    session?.inviteUrl ||
-    buildGuildInstallUrl();
+  const inviteUrl = SERVER_MANAGER_INVITE_PATH;
 
   const publicOrigin =
     presentationData?.publicOrigin ||

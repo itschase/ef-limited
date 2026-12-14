@@ -1,5 +1,5 @@
 import { homeCommunityInviteOverride, normalizeCommunityInvite } from "../../../shared/platformServer";
-import { buildGuildInstallUrl } from "../../../shared/discordInstall";
+import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 
 import { LiveStatusDot } from "@/components/common/LiveStatusDot";
 import { fillWebsiteValues } from "../../../shared/website";
@@ -88,7 +88,7 @@ export function HomePageSections({
   scheduledIntervalMs = SCHEDULED_CRON_INTERVAL_MS,
   lastCheckedAt = null,
   lastVerifiedSuccessAt = null,
-  botInstallUrl = buildGuildInstallUrl(),
+  botInstallUrl = SERVER_MANAGER_INVITE_PATH,
   isAuthenticated = false,
   isAdmin = false,
   isLoggingIn = false,

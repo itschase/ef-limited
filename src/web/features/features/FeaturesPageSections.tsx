@@ -1,5 +1,5 @@
 import { resolveAnnouncementPreviewArtwork, resolveWidgetPreviewArtwork, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
-import { buildGuildInstallUrl } from "../../../shared/discordInstall";
+import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
@@ -109,7 +109,7 @@ export function FeaturesPageSections({
   widgetTemplate = DEFAULT_WIDGET_TEMPLATE,
   monitorStatus = null,
   publicOrigin = "https://everfall-limited-watcher.itschase.workers.dev",
-  inviteUrl = buildGuildInstallUrl(),
+  inviteUrl = SERVER_MANAGER_INVITE_PATH,
   isPreviewLoading = false,
   galleryArtwork,
   previewMode = false,

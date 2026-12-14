@@ -1,10 +1,10 @@
 import { getD1Database, getMonitorStateValue, setMonitorStateValue } from "./d1";
 import { fetchDiscordWithRetry } from "./discord";
-import { buildGuildInstallUrl } from "./shared/discordInstall";
+import { buildGuildInstallUrl, SERVER_MANAGER_INVITE_PATH } from "./shared/discordInstall";
 import { DEFAULT_PLATFORM_EMBED, type PlatformServerConfig, cleanEmbed, discordEmbed } from "./shared/platformServer";
 
 const KEY = "platform-server";
-type Environment = Parameters<typeof getD1Database>[0] & { DISCORD_BOT_TOKEN?: string; DISCORD_APPLICATION_ID?: string; DISCORD_CLIENT_ID?: string };
+type Environment = Parameters<typeof getD1Database>[0] & { DISCORD_BOT_TOKEN?: string; DISCORD_APPLICATION_ID?: string; DISCORD_CLIENT_ID?: string; PUBLIC_ORIGIN?: string };
 export async function readPlatformServer(env: Environment): Promise<PlatformServerConfig> {
   const db = getD1Database(env);
   return (db && await getMonitorStateValue<PlatformServerConfig>(db, KEY)) || {
@@ -67,9 +67,13 @@ export async function handlePlatformServer(request: Request, env: Environment, u
       await verify(config.guildId, config.channelId);
       const e = cleanEmbed(config.embed);
       const embed = discordEmbed(e);
+      const site = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
+      const botInvite = site?.protocol === "https:"
+        ? new URL(SERVER_MANAGER_INVITE_PATH, site).href
+        : buildGuildInstallUrl(env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID);
       const message = await discord(`/channels/${config.channelId}/messages${config.messageId ? `/${config.messageId}` : ""}`, config.messageId ? "PATCH" : "POST", {
         embeds: [embed], allowed_mentions: { parse: [] },
-        components: [{ type: 1, components: [{ type: 2, style: 5, label: e.buttonLabel, url: buildGuildInstallUrl(env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID) }] }],
+        components: [{ type: 1, components: [{ type: 2, style: 5, label: e.buttonLabel, url: botInvite }] }],
       });
       if (!validId(message.id) || message.channel_id !== config.channelId) throw new Error("Discord returned an unexpected message.");
       config.messageId = message.id;

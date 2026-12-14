@@ -1,11 +1,11 @@
-import { buildGuildInstallUrl } from "./shared/discordInstall";
+import { SERVER_MANAGER_INVITE_PATH } from "./shared/discordInstall";
 import { CarListing } from "./scraper";
 import { SessionUser, escapeHtml } from "./admin";
 import { EF_LOGO_BASE64 } from "./assets";
 import { MonitorStatus } from "./kv";
 
 export function renderLandingPage(
-  appId: string,
+  _appId: string,
   cars: CarListing[] = [],
   currentUser: SessionUser | null = null,
   creatorProfile: { id?: string; username: string; avatarUrl: string; profileUrl?: string } = {
@@ -15,7 +15,7 @@ export function renderLandingPage(
   },
   monitorStatus: MonitorStatus | null = null
 ): Response {
-  const inviteUrl = buildGuildInstallUrl(appId);
+  const inviteUrl = SERVER_MANAGER_INVITE_PATH;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
