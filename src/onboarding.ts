@@ -192,6 +192,7 @@ export async function onboardingApi(
   user: { id: string; username: string } | null,
   origin: string,
   list: () => Promise<{ id: string; name: string }[]>,
+  managed: (id: string) => Promise<{ id: string }[]>,
 ) {
   const primary = String(env.DISCORD_PRIMARY_ADMINISTRATOR || "").trim();
   if (!snowflake(primary) || user?.id !== primary)
@@ -211,7 +212,9 @@ export async function onboardingApi(
       source: "Primary administrator",
     };
     if (request.method === "GET") {
-      const guilds = await list();
+      const [guilds, mine] = await Promise.all([list(), managed(primary)]);
+      const ids = new Set(mine.map(server => server.id));
+      const testServers = guilds.filter(g => ids.has(g.id)).map(({id,name}) => ({id,name}));
       const states = await db
         .prepare(
           "SELECT guild_id, channel_id, environment, config_json FROM guilds",
@@ -261,7 +264,7 @@ export async function onboardingApi(
           )
           .all<Attempt>()
       ).results;
-      return reply({ servers, admin, settings: config, history, origin });
+      return reply({ servers, testServers, admin, settings: config, history, origin });
     }
     if (request.method !== "POST") return fail("Method not allowed", 405);
     const body = (await request.json()) as any;
@@ -272,6 +275,7 @@ export async function onboardingApi(
         (k) =>
           ![
             "action",
+            "testServerId",
             "message",
             "enabled",
             "guild",
@@ -300,9 +304,18 @@ export async function onboardingApi(
     let contact: Contact = admin,
       name = "Sample server",
       token = crypto.randomUUID() as string;
+    if (!test && "testServerId" in body) return fail("Invalid test selection.", 400);
     if (test) {
       if ("guild" in body || "target" in body || "review" in body)
         return fail("Test recipient cannot be changed.", 400);
+      if ("testServerId" in body) {
+        const id = body.testServerId;
+        if (!snowflake(id) || !(await managed(primary)).some(server => server.id === id))
+          return fail("Select a server you manage.", 403);
+        const server = await lookup(env, "/guilds/" + id);
+        if (server.id !== id || !server.name) return fail("Server unavailable.");
+        name = server.name;
+      }
     } else {
       const contacts = await verifiedContacts(env, guild);
       name = contacts.info.name;
@@ -361,6 +374,7 @@ export async function onboardingApi(
       name,
       origin,
       test,
+      test ? body.testServerId : guild,
     );
     const at = Date.now();
     const scope = test ? "test" : guild;

@@ -217,6 +217,24 @@ test("direct Discord sign-in uses a first-party cookie and redirects without a p
   const jar = session.split(";")[0];
   const loggedIn = await handleLoginRedirect(new Request("https://example.test/login", { headers: { Cookie: jar } }), env);
   assert.equal(loggedIn.headers.get("Location"), "https://example.test/dashboard");
+
+  const guild = "1234567890123456789";
+  const target = "/dashboard/servers/" + guild + "/settings";
+  const login = "https://example.test/login?server=" + guild;
+  const existing = await handleLoginRedirect(new Request(login, { headers: { Cookie: jar } }), env);
+  assert.equal(existing.headers.get("Location"), "https://example.test" + target);
+  for (const admin of [false, true]) {
+    const scoped = { ...env, DISCORD_PRIMARY_ADMINISTRATOR: admin ? "123456789" : "987654321" };
+    const start = await handleLoginRedirect(new Request(login), scoped);
+    const nonce = new URL(start.headers.get("Location")!).searchParams.get("state")!;
+    const result = await handleOAuthCallback(new Request(
+      "https://example.test/auth/callback?code=test-code&server=987654321012345678&state=" + encodeURIComponent(nonce),
+      { headers: { Cookie: start.headers.get("Set-Cookie")!.split(";")[0] } }
+    ), scoped);
+    assert.equal(result.headers.get("Location"), target);
+  }
+  const invalid = await handleLoginRedirect(new Request("https://example.test/login?server=//example.net", { headers: { Cookie: jar } }), env);
+  assert.equal(invalid.headers.get("Location"), "https://example.test/dashboard");
   assert.equal((await db.prepare("SELECT count(*) AS n FROM oauth_handoffs").first<{ n: number }>())?.n, 0);
 });
 

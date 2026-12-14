@@ -1,3 +1,4 @@
+import { serverFromPath } from "../../../shared/serverLinks";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -47,14 +48,20 @@ export function useAuthActions(onSuccess?: (destination?: string) => void) {
     setIsLoggingIn(true);
     const inIframe = typeof window !== "undefined" && window.self !== window.top;
 
+    const server = serverFromPath(window.location.pathname);
+    const loginUrl = (path: string) => {
+      if (!server) return path;
+      return path + (path.includes("?") ? "&" : "?") + "server=" + server;
+    };
+
     if (!inIframe) {
-      window.location.href = options?.refresh ? "/login?refresh=1" : "/login";
+      window.location.href = loginUrl(options?.refresh ? "/login?refresh=1" : "/login");
       return;
     }
 
     const popup = window.open("about:blank", "discord_oauth", "width=540,height=740");
     if (!popup) {
-      window.location.href = options?.refresh ? "/login?embedded=1&refresh=1" : "/login?embedded=1";
+      window.location.href = loginUrl(options?.refresh ? "/login?embedded=1&refresh=1" : "/login?embedded=1");
       return;
     }
 
@@ -90,7 +97,7 @@ export function useAuthActions(onSuccess?: (destination?: string) => void) {
     }, 600);
 
     try {
-      const data = await apiFetch<{ url: string }>("/api/auth/url");
+      const data = await apiFetch<{ url: string }>(loginUrl("/api/auth/url"));
       if (popup.closed) {
         window.clearInterval(timer);
         window.removeEventListener("message", handleMessage);

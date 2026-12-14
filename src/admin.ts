@@ -1,3 +1,4 @@
+import { serverSettingsPath, setupServerId } from "./shared/serverLinks";
 import { buildGuildInstallUrl } from "./shared/discordInstall";
 // admin.ts – User & Admin Dashboard with Iframe-Safe Discord OAuth2 Authentication
 import { isSameOriginMutation } from "./shared/requestSecurity";
@@ -739,7 +740,8 @@ async function buildDiscordOAuthUrl(request: Request, env: any, direct = false):
   if (!secret) throw new OAuthStateStorageError("Discord OAuth signing is not configured.");
   const nonce = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(24)));
   const issuedAt = Date.now();
-  const state = await signToken({ nonce, issuedAt, direct }, secret);
+  const server = setupServerId(new URL(request.url).searchParams.get("server"));
+  const state = await signToken({ nonce, issuedAt, direct, server }, secret);
   const db = getD1Database(env);
   if (!db) {
     throw new OAuthStateStorageError("The D1 database binding (DB) is not configured.");
@@ -813,7 +815,8 @@ export async function handleLoginRedirect(request: Request, env: any): Promise<R
   const forceRefresh = url.searchParams.get("refresh") === "1";
 
   if (existingUser && !forceRefresh) {
-    return Response.redirect(`${origin}/dashboard`, 302);
+    const server = setupServerId(url.searchParams.get("server"));
+    return Response.redirect(origin + (server ? serverSettingsPath(server) : "/dashboard"), 302);
   }
 
   if (!env.DISCORD_CLIENT_SECRET) {
@@ -849,13 +852,13 @@ async function consumeValidatedOAuthState(
   cookieHeader: string | null,
   secret: string,
   env: any
-): Promise<{ direct: boolean } | null> {
+): Promise<{ direct: boolean; server?: string } | null> {
   if (!returnedState) return null;
   const expected = (cookieHeader || "").split(";").some(entry =>
     entry.trim() === OAUTH_STATE_COOKIE + "=" + returnedState);
   if (!expected) return null;
 
-  const parsed = await verifyToken<{ nonce?: string; issuedAt: number; direct?: boolean }>(
+  const parsed = await verifyToken<{ nonce?: string; issuedAt: number; direct?: boolean; server?: string }>(
     returnedState,
     secret,
     OAUTH_STATE_TTL_MS
@@ -867,7 +870,7 @@ async function consumeValidatedOAuthState(
     throw new OAuthStateStorageError("The D1 database binding (DB) is not configured.");
   }
   try {
-    return await consumeOAuthState(db, parsed.nonce) ? { direct: parsed.direct === true } : null;
+    return await consumeOAuthState(db, parsed.nonce) ? { direct: parsed.direct === true, server: setupServerId(parsed.server) } : null;
   } catch (error) {
     console.error("Failed to consume OAuth state from D1:", error);
     throw new OAuthStateStorageError("OAuth state could not be validated in D1.");
@@ -899,7 +902,7 @@ export async function handleOAuthCallback(request: Request, env: any): Promise<R
     });
   }
 
-  let validated: { direct: boolean } | null;
+  let validated: { direct: boolean; server?: string } | null;
   try {
     validated = await consumeValidatedOAuthState(
       returnedState,
@@ -1027,8 +1030,9 @@ export async function handleOAuthCallback(request: Request, env: any): Promise<R
   );
   const sessionCookie = `${SESSION_COOKIE}=${sessionToken}; ${getCookieAttributes(isHttps, 86400, !validated.direct)}`;
   const clearStateCookie = `${OAUTH_STATE_COOKIE}=; ${getCookieAttributes(isHttps, 0, !validated.direct)}`;
-  const destination =
-    userData.id === env.DISCORD_PRIMARY_ADMINISTRATOR ? "/admin" : "/dashboard";
+  const destination = validated.server
+    ? serverSettingsPath(validated.server)
+    : userData.id === env.DISCORD_PRIMARY_ADMINISTRATOR ? "/admin" : "/dashboard";
 
   // A regular tab should commit a first-party session before redirection.
   // Only the popup flow needs a partitioned session and a window handoff.

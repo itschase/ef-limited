@@ -37,14 +37,16 @@ function Preview({
   name,
   origin,
   test,
+  serverId,
 }: {
   message: Message;
   name: string;
   origin: string;
   test: boolean;
+  serverId?: string;
 }) {
   try {
-    const payload = buildSetupMessage(message, name, origin, test);
+    const payload = buildSetupMessage(message, name, origin, test, serverId);
     const embed = payload.embeds[0];
     return (
       <div className="space-y-3 rounded-lg bg-[#313338] p-4 text-sm text-zinc-100 [overflow-wrap:anywhere]">
@@ -66,7 +68,9 @@ function Preview({
           ))}
           <div className="text-xs">{embed.footer.text}</div>
         </div>
-        <DiscordButtonChip btn={payload.components[0].components[0]} />
+        <a href={payload.components[0].components[0].url} target="_blank" rel="noopener noreferrer">
+          <DiscordButtonChip btn={payload.components[0].components[0]} />
+        </a>
       </div>
     );
   } catch (e) {
@@ -112,6 +116,8 @@ function Workspace({
   const [search, setSearch] = useState("");
   const [selected, select] = useState<Server | null>(null);
   const [target, choose] = useState<"installer" | "owner">("installer");
+  const [testServerId, setTestServerId] = useState("");
+  const testServer = data.testServers.find(s => s.id === testServerId);
   const [test, setTest] = useState(false);
   const [repeat, acknowledge] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
@@ -163,7 +169,7 @@ function Workspace({
         ...(action === "save"
           ? { enabled: draft.enabled }
           : action === "test"
-            ? { repeat }
+            ? { repeat, testServerId: testServer?.id }
             : {
                 target,
                 guild: selected?.id,
@@ -193,7 +199,7 @@ function Workspace({
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
-  const name = test ? "Sample server" : selected?.name || "Sample server";
+  const name = test ? testServer?.name || "Sample server" : selected?.name || "Sample server";
   return (
     <div className="space-y-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -481,6 +487,19 @@ function Workspace({
               ? "Only your configured primary administrator receives the draft."
               : "Choose one verified contact. No fallback message is sent."}
           </DialogDescription>
+          {test && (
+            <label className="grid gap-2 text-sm">
+              Server for the test
+              <select className="min-w-0 w-full rounded-md border bg-background p-2" value={testServer?.id || ""}
+                onChange={e => { setTestServerId(e.target.value); acknowledge(false); }}>
+                <option value="">Sample server · general dashboard</option>
+                {data.testServers.map(server => <option key={server.id} value={server.id}>{server.name} · {server.id}</option>)}
+              </select>
+              <span className="text-xs text-muted-foreground">
+                {testServer ? "Open dashboard will go to Channel & roles for this server." : "Choose an installed server you manage to test its settings link."}
+              </span>
+            </label>
+          )}
           {selected &&
             (["installer", "owner"] as const).map((role) => {
               const person = selected[role];
@@ -521,6 +540,7 @@ function Workspace({
             message={message}
             origin={data.origin}
             name={name}
+            serverId={test ? testServer?.id : selected?.id}
             test={test}
           />
           {warned && (

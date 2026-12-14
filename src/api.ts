@@ -453,7 +453,7 @@ export async function handleApiRequest(
       resolvePublicOrigin(env, origin), async () => {
         await getAllGuildIds(env);
         return getBotGuilds(env, true);
-      });
+      }, (id) => getManagedGuildsForUser(env, id));
   }
 
   // 1. Public Session & Operational Status

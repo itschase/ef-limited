@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Server-specific onboarding destinations
+
+- Route setup buttons to the installed server's settings, preserve its string ID in signed OAuth state, scope dashboard queries by account and validate optional administrator test selections against managed servers.
+
 ## 2026-12-14 - Manual setup DMs
 
 - Capture signed guild authorizations, verify installer or owner and request before dispatch, reserve attempts in D1 and isolate administrator tests. Add a shared embed editor control and delivery history.
@@ -473,6 +477,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.2 | 2026-12-14 | Open the right server from a setup message
+
+The dashboard button in new setup messages takes you directly to the server that needs attention.
+
+### Improvements
+
+- Open Channel & roles with the correct server expanded, even if you need to sign in first.
+- See a permissions or installation notice when the server is unavailable.
 
 ## 2026.12.14.1 | 2026-12-14 | Request private setup help
 

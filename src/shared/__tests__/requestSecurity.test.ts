@@ -39,6 +39,10 @@ test("OAuth messages require the active popup, exact app origin, handoff and loc
   for (const origin of ["https://watcher.example.test", "https://preview.run.app"]) {
     const event = { origin, source: popup, data: { type: "OAUTH_AUTH_SUCCESS", handoff: "fixture", destination: "/dashboard" } };
     assert.equal(isOAuthSuccessMessage(event, origin, popup), true);
+    const path = "/dashboard/servers/1234567890123456789/settings";
+    for (const destination of [path, path + "?url=evil", path + "/../admin", "//example.com" + path]) {
+      assert.equal(isOAuthSuccessMessage({ ...event, data: { ...event.data, destination } }, origin, popup), destination === path);
+    }
     assert.equal(isOAuthSuccessMessage({ ...event, origin: "https://attacker.test" }, origin, popup), false);
     assert.equal(isOAuthSuccessMessage({ ...event, source: {} }, origin, popup), false);
     assert.equal(isOAuthSuccessMessage(event, origin, null), false);
