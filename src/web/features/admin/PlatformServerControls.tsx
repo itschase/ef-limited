@@ -1,3 +1,4 @@
+import { AdvancedEmbedEditor } from "@/components/discord/AdvancedEmbedEditor";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -37,9 +38,7 @@ export function PlatformServerControls() {
         <div className="space-y-2"><Label htmlFor="platform-guild">Server ID</Label><Input id="platform-guild" value={draft.guildId || ""} onChange={event => setDraft({ ...draft, guildId: event.target.value })} /></div>
         <div className="space-y-2"><Label htmlFor="platform-channel">Channel ID</Label><Input id="platform-channel" value={draft.channelId || ""} onChange={event => setDraft({ ...draft, channelId: event.target.value })} /></div>
       </div>
-      <div className="space-y-2"><Label htmlFor="platform-title">Message title</Label><Input id="platform-title" maxLength={256} value={draft.embed.title} onChange={event => setDraft({ ...draft, embed: { ...draft.embed, title: event.target.value } })} /></div>
-      <div className="space-y-2"><Label htmlFor="platform-description">Message description</Label><textarea id="platform-description" className="min-h-32 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm" maxLength={4096} value={draft.embed.description} onChange={event => setDraft({ ...draft, embed: { ...draft.embed, description: event.target.value } })} /></div>
-      <div className="space-y-2"><Label htmlFor="platform-image">Image URL</Label><Input id="platform-image" type="url" value={draft.embed.imageUrl} onChange={event => setDraft({ ...draft, embed: { ...draft.embed, imageUrl: event.target.value } })} /></div>
+      <AdvancedEmbedEditor value={draft.embed} onChange={embed => setDraft({ ...draft, embed })} />
       <div className="space-y-2"><Label htmlFor="platform-button">Install button label</Label><Input id="platform-button" maxLength={80} value={draft.embed.buttonLabel} onChange={event => setDraft({ ...draft, embed: { ...draft.embed, buttonLabel: event.target.value } })} /></div>
       {draft.joinUrl && <p className="text-sm"><a className="underline" href={draft.joinUrl} target="_blank" rel="noopener noreferrer">Open public invite</a></p>}
       <div className="flex flex-wrap gap-2">

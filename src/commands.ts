@@ -1,3 +1,5 @@
+import { commandReply } from "./commandReply";
+import type { ReplyId } from "./shared/commandReplies";
 // commands.ts – Discord interaction handler with Deferred Responses, Permission Checks, and Rich Embeds
 
 import { setupPermission } from "./onboarding";
@@ -77,88 +79,29 @@ export function hasManageServerPermission(member: any): boolean {
   }
 }
 
-function buildNotConfiguredEmbed() {
-  return {
-    title: "⚠️ Setup Required Before Running Check",
-    description:
-      "Everfall Limited Watcher has not been configured in this server yet.\n\n" +
-      "Before running store checks, you must designate the alert channel where limited car drop embeds will be posted.",
-    color: 0xf59e0b,
-    fields: [
-      {
-        name: "📌 Quick Setup (Choose One)",
-        value:
-          "1. **Fastest:** Pick an alert channel using the dropdown menu below.\n" +
-          "2. **Slash Command:** Run `/setup <#channel>` in any channel.\n" +
-          "3. **Role Pings:** (Optional) Run `/add-role <@role>` to configure role mentions.",
-        inline: false,
-      },
-    ],
-    footer: { text: "Everfall Limited Watcher • Setup Required • Only visible to you" },
-    timestamp: new Date().toISOString(),
-  };
-}
-
-function buildHelpEmbed(guildConfig: GuildConfig | null, intervalMs: number) {
-  const channelText = guildConfig?.channelId
-    ? `<#${guildConfig.channelId}>`
-    : "*Not set yet (select from dropdown below)*";
-
-  const rolesText =
-    guildConfig?.roleIds && guildConfig.roleIds.length > 0
-      ? guildConfig.roleIds.map((r: string) => `<@&${r}>`).join(" ")
-      : "*None (use `/add-role`)*";
-
-  return {
-    title: "🏎️ Everfall Limited Watcher — Control Center",
-    description:
-      "Welcome! This bot monitors the Everfall vehicle store for limited car drops and automatically broadcasts rich alert embeds with direct store links and role mentions.",
-    color: 0x5865f2,
-    fields: [
-      {
-        name: "⚙️ Current Server Settings",
-        value: `• **Alert Channel:** ${channelText}\n• **Mention Roles:** ${rolesText}\n• **Expected Cadence:** ${formatScheduledCadence(intervalMs, false)} (Store Monitor)`,
-        inline: false,
-      },
-      {
-        name: "🛠️ Slash Commands Reference",
-        value:
-          "`/setup <#channel>` — Sets the channel where car drop embeds appear\n" +
-          "`/add-role <@role>` — Adds a role to ping when a limited drop hits\n" +
-          "`/remove-role <@role>` — Removes a role from drop alerts\n" +
-          "`/check` — Runs an on-demand store scrape immediately and posts active drops\n" +
-          "`/widget` — Privately preview and deploy an auto-updating live stock & recent drops widget\n" +
-          "`/help` — Opens this private interactive dashboard",
-        inline: false,
-      },
-    ],
-    footer: { text: "Everfall Watcher • Only visible to you" },
-    timestamp: new Date().toISOString(),
-  };
+function roleList(cfg: GuildConfig | null) {
+  return cfg?.roleIds?.map(id => `<@&${id}>`).join(" ") || "None";
 }
 
 function buildActionComponents(portalOrigin: string) {
   const row1: any[] = [
     {
       type: 2,
-      style: 1,
+      style: 2,
       custom_id: "action_check",
-      label: "Scan Store Now",
-      emoji: { name: "🔎" },
+      label: "Check store",
     },
     {
       type: 2,
       style: 2,
       custom_id: "action_config",
-      label: "View Server Config",
-      emoji: { name: "⚙️" },
+      label: "Server settings",
     },
     {
       type: 2,
       style: 5,
       url: "https://store.everfallcommunity.com/category/limited-cars",
       label: "Everfall Store",
-      emoji: { name: "🛒" },
     },
   ];
 
@@ -168,7 +111,6 @@ function buildActionComponents(portalOrigin: string) {
       style: 5,
       url: portalOrigin,
       label: "Web Portal",
-      emoji: { name: "🌐" },
     });
   }
 
@@ -180,7 +122,7 @@ function buildActionComponents(portalOrigin: string) {
         {
           type: 8,
           custom_id: "select_channel",
-          placeholder: "📢 Choose a channel for vehicle drop alerts...",
+          placeholder: "Choose an alert channel",
           channel_types: [0, 5],
         },
       ],
@@ -216,6 +158,12 @@ export async function handleInteraction(
     resolvePublicOrigin(env, originHint) ||
     "https://everfall-limited-watcher.itschase.workers.dev";
   const actionComponents = buildActionComponents(portalOrigin);
+  const reply = (id: ReplyId, values: Record<string, string> = {}, embeds?: any[]) => commandReply(env, id, values, embeds);
+  const help = async (cfg: GuildConfig | null) => reply("help", {
+    channel: cfg?.channelId ? `<#${cfg.channelId}>` : "Choose a channel below",
+    roles: roleList(cfg),
+    cadence: formatScheduledCadence(getStoreCheckIntervalMs((await getPresentationConfig(env)).pages?.site), false),
+  });
 
   const runAsync = (task: Promise<void>) => {
     if (ctx && typeof ctx.waitUntil === "function") {
@@ -240,24 +188,23 @@ export async function handleInteraction(
       if (!guild_id || !member?.user?.id || member.user.bot || body.message?.author?.id !== appId ||
           !/^\d+$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp) * 1000) > 300000 ||
           !body.id || (allow && !hasManageServerPermission(member))) {
-        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "Use /help as a server manager." });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("dmDenied") });
       }
       await setupPermission(env.DB, guild_id, member.user.id, allow, body.id);
-      return jsonResponse({ flags: EPHEMERAL_FLAG, content: allow
-        ? "You requested one private setup DM within seven days if you are the installer or owner and no channel is configured. Cancel anytime in /help."
-        : "Your pending setup DM request has been cancelled." });
+      return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply(allow ? "dmRequest" : "dmCancel") });
     }
     if (customId === NOTIFICATION_TOGGLE_ID) {
       if (!guild_id || !member?.user?.id || member.user.bot || body.message?.author?.id !== appId) {
-        return jsonResponse({ content: "Use this button on a listing posted by Everfall Limited Watcher inside your server.", flags: EPHEMERAL_FLAG });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("toggleDenied") });
       }
       runAsync((async () => {
         let content: string;
+        let failed = false;
         try {
           const result = await notificationRoleRequest<{ content: string }>(env, guild_id, "toggle", { userId: member.user.id, interactionId: body.id });
           content = result.content;
-        } catch (error) { content = error instanceof Error ? error.message : "Your notification preference could not be updated. Try again."; }
-        await editOriginalInteractionResponse(appId, interactionToken, { content, allowed_mentions: { parse: [] } });
+        } catch (error) { failed = true; content = error instanceof Error ? error.message : "Your notification preference could not be updated. Try again."; }
+        await editOriginalInteractionResponse(appId, interactionToken, await reply(failed ? "toggleFailed" : "toggle", { result: content }));
       })());
       return deferredResponse(true);
     }
@@ -312,12 +259,12 @@ export async function handleInteraction(
     // B. Handle Scan Store Button (requires Manage Server / Admin + deferred to avoid 3s timeout)
     if (customId === "action_check") {
       if (!guild_id) {
-        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "This action only works in a server." });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("scanServer") });
       }
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to run this command.",
+          ...await reply("scanDenied"),
         });
       }
       const cfg = await getGuildConfig(env, guild_id);
@@ -325,7 +272,7 @@ export async function handleInteraction(
         return jsonResponse(
           {
             flags: EPHEMERAL_FLAG,
-            embeds: [buildNotConfiguredEmbed()],
+            ...await reply("required"),
             components: actionComponents,
           },
           7
@@ -336,32 +283,16 @@ export async function handleInteraction(
         (async () => {
           try {
             const result = await postAllListingsToGuild(env, guild_id, portalOrigin);
-            const description = result.error
-              ? `⚠️ Store check encountered an issue posting to <#${cfg.channelId}>: \`${result.error}\``
-              : result.count > 0
-                ? `Scanned the Everfall store and posted **${result.count}** active vehicle drop(s) to <#${cfg.channelId}>!`
-                : `Store scanned. No new or active vehicle drops were posted to <#${cfg.channelId}>.${result.notice ? ` (${result.notice})` : ""}`;
             await editOriginalInteractionResponse(appId, interactionToken, {
-              embeds: [
-                {
-                  title: result.error ? "Store Check Warning" : "Store Check Dispatched",
-                  description,
-                  color: result.error ? 0xf59e0b : 0x10b981,
-                  footer: { text: "Everfall Limited Watcher" },
-                  timestamp: new Date().toISOString(),
-                },
-              ],
+              ...await reply(result.error ? "scanWarning" : result.count ? "scanPosted" : "scanEmpty", {
+                channel: `<#${cfg.channelId}>`, count: String(result.count), error: result.error || "",
+                notice: result.notice ? " " + result.notice : "",
+              }),
               components: actionComponents,
             });
           } catch (err: any) {
             await editOriginalInteractionResponse(appId, interactionToken, {
-              embeds: [
-                {
-                  title: "Store Check Failed",
-                  description: err?.message || "Unexpected error during store check.",
-                  color: 0xef4444,
-                },
-              ],
+              ...await reply("scanFailed", { error: err?.message || "Unexpected error." }),
               components: actionComponents,
             });
           }
@@ -376,7 +307,7 @@ export async function handleInteraction(
       return jsonResponse(
         {
           flags: EPHEMERAL_FLAG,
-          embeds: [buildHelpEmbed(cfg, getStoreCheckIntervalMs((await getPresentationConfig(env)).pages?.site))],
+          ...await help(cfg),
           components: actionComponents,
         },
         7
@@ -388,7 +319,7 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to change the alert channel.",
+          ...await reply("selectDenied"),
         });
       }
       const selectedChannel = data?.values?.[0];
@@ -408,28 +339,7 @@ export async function handleInteraction(
           if (!perm.valid) {
             return jsonResponse({
               flags: EPHEMERAL_FLAG,
-              embeds: [
-                {
-                  title: "Channel Missing Required Permissions",
-                  color: 0xef4444,
-                  description:
-                    `${perm.remediation || perm.error || "Bot lacks required permissions in that channel."}\n\n` +
-                    "Your existing server configuration was left unchanged.",
-                  fields: [
-                    ...(perm.missingPermissions.length > 0
-                      ? [
-                          {
-                            name: "Missing Permissions",
-                            value: perm.missingPermissions.map((p) => `• ${p}`).join("\n"),
-                            inline: false,
-                          },
-                        ]
-                      : []),
-                  ],
-                  footer: { text: "Everfall Limited Watcher • Setup Unchanged" },
-                  timestamp: new Date().toISOString(),
-                },
-              ],
+              ...await reply("selectError", { error: perm.remediation || perm.error || "Missing permissions.", missing: perm.missingPermissions.join(", ") }),
               components: actionComponents,
             });
           }
@@ -438,29 +348,12 @@ export async function handleInteraction(
         const existing = (await getGuildConfig(env, guild_id)) ?? { channelId: "", roleIds: [] };
         await setGuildConfig(env, guild_id, { ...existing, channelId: selectedChannel });
 
-        const updatedEmbed = {
-          title: "Alert Channel Updated",
-          color: 0x10b981,
-          description:
-            `Vehicle drop alerts will now be posted to <#${selectedChannel}> when new limited drops are detected.\n\n` +
-            `To run an immediate check for unsent active drops, use \`/check\`.`,
-          fields: [
-            {
-              name: "Mention Roles",
-              value:
-                existing.roleIds.length > 0
-                  ? existing.roleIds.map((r: string) => `<@&${r}>`).join(" ")
-                  : "*None configured (use `/add-role`)*",
-            },
-          ],
-          footer: { text: "Everfall Limited Watcher • Settings Saved" },
-          timestamp: new Date().toISOString(),
-        };
+
 
         return jsonResponse(
           {
             flags: EPHEMERAL_FLAG,
-            embeds: [updatedEmbed],
+            ...await reply("select", { channel: `<#${selectedChannel}>`, roles: roleList(existing) }),
             components: actionComponents,
           },
           7
@@ -471,18 +364,18 @@ export async function handleInteraction(
     // E. Handle Widget Deployment Confirmation / Cancellation
     if (customId?.startsWith("widget_confirm:") || customId?.startsWith("widget_cancel:")) {
       if (!guild_id) {
-        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "This action only works in a server." });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("widgetServer") });
       }
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to deploy status widgets.",
+          ...await reply("widgetConfirmDenied"),
         });
       }
       if (!getD1Database(env)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "Widget confirmation storage is unavailable. Please try `/widget` again later.",
+          ...await reply("storage"),
         });
       }
       const actorId = String(member?.user?.id || body?.user?.id || "").trim();
@@ -497,26 +390,25 @@ export async function handleInteraction(
         if (pending.guildId !== guild_id || pending.channelId !== expectedChannelId) {
           return jsonResponse({
             flags: EPHEMERAL_FLAG,
-            content: "Confirmation does not match this server or channel. Run `/widget` again.",
+            ...await reply("mismatch"),
           });
         }
         if (pending.userId && actorId && pending.userId !== actorId) {
           return jsonResponse({
             flags: EPHEMERAL_FLAG,
-            content: "Only the administrator who initiated `/widget` can confirm or cancel this preview.",
+            ...await reply("owner"),
           });
         }
       } else if (expectedUserId && actorId && expectedUserId !== actorId) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "Only the administrator who initiated `/widget` can confirm or cancel this preview.",
+          ...await reply("owner"),
         });
       } else {
         return jsonResponse(
           {
             flags: EPHEMERAL_FLAG,
-            content: "This widget preview confirmation has expired. Please run `/widget` again.",
-            embeds: [],
+            ...await reply("expired"),
             components: [],
           },
           7
@@ -531,8 +423,7 @@ export async function handleInteraction(
         return jsonResponse(
           {
             flags: EPHEMERAL_FLAG,
-            content: "Widget deployment cancelled. No public message was posted.",
-            embeds: [],
+            ...await reply("cancelled"),
             components: [],
           },
           7
@@ -544,8 +435,7 @@ export async function handleInteraction(
         return jsonResponse(
           {
             flags: EPHEMERAL_FLAG,
-            content: "Could not determine target channel for widget deployment.",
-            embeds: [],
+            ...await reply("noTarget"),
             components: [],
           },
           7
@@ -569,8 +459,7 @@ export async function handleInteraction(
               );
               if (!perm.valid) {
                 await editOriginalInteractionResponse(appId, interactionToken, {
-                  content: `⚠️ Cannot post status widget in <#${targetChannelId}>: ${perm.remediation || perm.error || "Missing permissions."}`,
-                  embeds: [],
+                  ...await reply("postDenied", { channel: `<#${targetChannelId}>`, error: perm.remediation || perm.error || "Missing permissions." }),
                   components: [],
                 });
                 return;
@@ -589,25 +478,19 @@ export async function handleInteraction(
             );
             if (!res.ok) {
               await editOriginalInteractionResponse(appId, interactionToken, {
-                content: `⚠️ Failed to deploy status widget to <#${targetChannelId}>: \`${res.error || "Unknown error"}\``,
-                embeds: [],
+                ...await reply("postError", { channel: `<#${targetChannelId}>`, error: res.error || "Unknown error" }),
                 components: [],
               });
               return;
             }
             const jumpUrl = `https://discord.com/channels/${guild_id}/${targetChannelId}/${res.messageId}`;
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content:
-                `✅ **Live Status Widget Deployed** in <#${targetChannelId}>.\n` +
-                `Message ID: \`${res.messageId}\` • [Jump to Widget Message](${jumpUrl})\n` +
-                `This widget will automatically update in-place whenever limited stock or catalog details change.`,
-              embeds: [],
+              ...await reply("posted", { channel: `<#${targetChannelId}>`, link: jumpUrl, message: String(res.messageId) }),
               components: [],
             });
           } catch (err: any) {
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content: `⚠️ Failed to deploy status widget: ${err?.message || "Unexpected error."}`,
-              embeds: [],
+              ...await reply("deployFailed", { error: err?.message || "Unexpected error." }),
               components: [],
             });
           }
@@ -616,20 +499,14 @@ export async function handleInteraction(
       return deferredResponse(true, true);
     }
 
-    return jsonResponse({ flags: EPHEMERAL_FLAG, content: "Action received." });
+    return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("action") });
   }
 
   // 3. Handle Slash Commands
   if (!guild_id) {
     return jsonResponse({
       flags: EPHEMERAL_FLAG,
-      embeds: [
-        {
-          title: "Server Only",
-          description: "Please run Everfall Watcher commands inside a Discord server.",
-          color: 0xef4444,
-        },
-      ],
+      ...await reply("server"),
     });
   }
 
@@ -645,7 +522,7 @@ export async function handleInteraction(
       }
       return jsonResponse({
         flags: EPHEMERAL_FLAG,
-        embeds: [buildHelpEmbed(cfg, getStoreCheckIntervalMs((await getPresentationConfig(env)).pages?.site))],
+        ...await help(cfg),
         components: actionComponents,
       });
     }
@@ -654,14 +531,14 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to run `/setup`.",
+          ...await reply("setupDenied"),
         });
       }
       const channel = data?.options?.find((o: any) => o.name === "channel")?.value as string;
       if (!channel) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "Please specify a valid channel.",
+          ...await reply("invalidChannel"),
         });
       }
 
@@ -675,28 +552,7 @@ export async function handleInteraction(
         if (!perm.valid) {
           return jsonResponse({
             flags: EPHEMERAL_FLAG,
-            embeds: [
-              {
-                title: "Cannot Save Alert Channel — Missing Permissions",
-                description:
-                  `${perm.remediation || perm.error || "The bot lacks required permissions in that channel."}\n\n` +
-                  "Your previous alert channel setting was not overwritten.",
-                color: 0xef4444,
-                fields: [
-                  ...(perm.missingPermissions.length > 0
-                    ? [
-                        {
-                          name: "Missing Permissions",
-                          value: perm.missingPermissions.map((p) => `• ${p}`).join("\n"),
-                          inline: false,
-                        },
-                      ]
-                    : []),
-                ],
-                footer: { text: "Everfall Limited Watcher • Setup Unchanged" },
-                timestamp: new Date().toISOString(),
-              },
-            ],
+            ...await reply("setupError", { error: perm.remediation || perm.error || "Missing permissions.", missing: perm.missingPermissions.join(", ") }),
             components: actionComponents,
           });
         }
@@ -707,26 +563,7 @@ export async function handleInteraction(
 
       return jsonResponse({
         flags: EPHEMERAL_FLAG,
-        embeds: [
-          {
-            title: "Alert Channel Configured",
-            description:
-              `Successfully set <#${channel}> as the vehicle alerts channel. New limited drops will be delivered there automatically.\n\n` +
-              `Use \`/add-role\` to select mention roles or \`/check\` to check for any unsent active drops.`,
-            color: 0x10b981,
-            fields: [
-              {
-                name: "Mention Roles",
-                value:
-                  existing.roleIds.length > 0
-                    ? existing.roleIds.map((r: string) => `<@&${r}>`).join(" ")
-                    : "*None (use `/add-role`)*",
-              },
-            ],
-            footer: { text: "Everfall Limited Watcher" },
-            timestamp: new Date().toISOString(),
-          },
-        ],
+        ...await reply("setup", { channel: `<#${channel}>`, roles: roleList(existing) }),
         components: actionComponents,
       });
     }
@@ -735,33 +572,19 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "❌ You need **Manage Server** or **Administrator** permissions to run `/add-role`.",
+          ...await reply("addDenied"),
         });
       }
       const roleId = data?.options?.find((o: any) => o.name === "role")?.value as string;
       if (!roleId) {
-        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "❌ Specify a role to add." });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("addMissing") });
       }
       await addGuildRole(env, guild_id, roleId);
       const cfg = await getGuildConfig(env, guild_id);
 
       return jsonResponse({
         flags: EPHEMERAL_FLAG,
-        embeds: [
-          {
-            title: "✅ Role Mention Added",
-            description: `<@&${roleId}> will now be pinged on new limited vehicle drops.`,
-            color: 0x10b981,
-            fields: [
-              {
-                name: "All Active Roles",
-                value: cfg?.roleIds.map((r: string) => `<@&${r}>`).join(" ") || "None",
-              },
-            ],
-            footer: { text: "Everfall Limited Watcher" },
-            timestamp: new Date().toISOString(),
-          },
-        ],
+        ...await reply("add", { role: `<@&${roleId}>`, roles: roleList(cfg) }),
       });
     }
 
@@ -769,36 +592,19 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "❌ You need **Manage Server** or **Administrator** permissions to run `/remove-role`.",
+          ...await reply("removeDenied"),
         });
       }
       const roleId = data?.options?.find((o: any) => o.name === "role")?.value as string;
       if (!roleId) {
-        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "❌ Specify a role to remove." });
+        return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("removeMissing") });
       }
       await removeGuildRole(env, guild_id, roleId);
       const cfg = await getGuildConfig(env, guild_id);
 
       return jsonResponse({
         flags: EPHEMERAL_FLAG,
-        embeds: [
-          {
-            title: "✅ Role Mention Removed",
-            description: `<@&${roleId}> has been removed from drop notifications.`,
-            color: 0x10b981,
-            fields: [
-              {
-                name: "Remaining Active Roles",
-                value:
-                  cfg?.roleIds && cfg.roleIds.length > 0
-                    ? cfg.roleIds.map((r: string) => `<@&${r}>`).join(" ")
-                    : "*None*",
-              },
-            ],
-            footer: { text: "Everfall Limited Watcher" },
-            timestamp: new Date().toISOString(),
-          },
-        ],
+        ...await reply("remove", { role: `<@&${roleId}>`, roles: roleList(cfg) }),
       });
     }
 
@@ -806,14 +612,14 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to use `/check`.",
+          ...await reply("checkDenied"),
         });
       }
       const cfg = await getGuildConfig(env, guild_id);
       if (!cfg || !cfg.channelId) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          embeds: [buildNotConfiguredEmbed()],
+          ...await reply("required"),
           components: actionComponents,
         });
       }
@@ -824,25 +630,23 @@ export async function handleInteraction(
             const result = await postAllListingsToGuild(env, guild_id, portalOrigin);
             if (result.error) {
               await editOriginalInteractionResponse(appId, interactionToken, {
-                content: `⚠️ **Everfall Limited Store Check**: Failed to post to <#${cfg.channelId}> (${result.error}).`,
+                ...await reply("checkWarning", { channel: `<#${cfg.channelId}>`, error: result.error }),
               });
               return;
             }
             if (result.count === 0) {
               await editOriginalInteractionResponse(appId, interactionToken, {
-                content: `🔎 **Everfall Limited Store Check**: No active limited vehicles were posted.${result.notice ? ` (${result.notice})` : ""}`,
+                ...await reply("checkEmpty", { notice: result.notice ? " " + result.notice : "" }),
               });
               return;
             }
-            const isAlertChannel = body.channel_id === cfg.channelId;
+
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content: isAlertChannel
-                ? `**Everfall Limited Store Check**: Scanned store and posted **${result.count}** active limited drop(s) below!`
-                : `**Everfall Limited Store Check**: Scanned store and posted **${result.count}** active limited drop(s) to <#${cfg.channelId}>!`,
+              ...await reply("checkPosted", { count: String(result.count), channel: `<#${cfg.channelId}>` }),
             });
           } catch (err: any) {
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content: `**Everfall Limited Store Check Failed**: ${err?.message || "Unexpected error."}`,
+              ...await reply("checkFailed", { error: err?.message || "Unexpected error." }),
             });
           }
         })()
@@ -854,14 +658,14 @@ export async function handleInteraction(
       if (!hasManageServerPermission(member)) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "You need Manage Server or Administrator permissions to deploy a live status widget.",
+          ...await reply("widgetDenied"),
         });
       }
       const targetChannelId = String(body.channel_id || "").trim();
       if (!targetChannelId) {
         return jsonResponse({
           flags: EPHEMERAL_FLAG,
-          content: "Run `/widget` inside the text channel where you want the live status widget posted.",
+          ...await reply("widgetChannel"),
         });
       }
       const actorId = String(member?.user?.id || body?.user?.id || "").trim();
@@ -884,10 +688,7 @@ export async function handleInteraction(
               );
               if (!perm.valid) {
                 await editOriginalInteractionResponse(appId, interactionToken, {
-                  content:
-                    `⚠️ **Cannot Deploy Widget in <#${targetChannelId}>**\n` +
-                    `${perm.remediation || perm.error || "Missing required channel permissions."}`,
-                  embeds: [],
+                  ...await reply("previewDenied", { channel: `<#${targetChannelId}>`, error: perm.remediation || perm.error || "Missing permissions." }),
                   components: [],
                 });
                 return;
@@ -906,10 +707,7 @@ export async function handleInteraction(
               ? [...previewPayload.components]
               : [];
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content:
-                `**Live Status Widget Preview** *(Private — Only visible to you)*\n` +
-                `Confirm to post this auto-updating widget publicly in <#${targetChannelId}>. No roles will be mentioned, and it will update in-place whenever limited stock or catalog data changes.`,
-              embeds: previewPayload.embeds,
+              ...await reply("preview", { channel: `<#${targetChannelId}>` }, previewPayload.embeds),
               components: [
                 ...actionRows.slice(0, 1),
                 {
@@ -933,8 +731,7 @@ export async function handleInteraction(
             });
           } catch (err: any) {
             await editOriginalInteractionResponse(appId, interactionToken, {
-              content: `⚠️ Failed to generate status widget preview: ${err?.message || "Unexpected error."}`,
-              embeds: [],
+              ...await reply("previewFailed", { error: err?.message || "Unexpected error." }),
               components: [],
             });
           }
@@ -944,6 +741,6 @@ export async function handleInteraction(
     }
 
     default:
-      return jsonResponse({ flags: EPHEMERAL_FLAG, content: "Unknown command." });
+      return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("unknown") });
   }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-14 — Discord command response editor
+
+- Share the platform embed editor and Discord serialization across admin-managed command replies. Store overrides by outcome and fall back to built-in replies when storage or expanded templates fail.
+- Keep permissions, ephemeral delivery, confirmation controls and widget payloads in the interaction handler. Template changes send no messages and cannot enable mentions.
+
 ## 2026-12-14 - Verify Discord event subscriptions in Onboarding
 
 - Verify signed raw ping bytes, check bot identity and preserve existing event types when connecting the configured public endpoint. Reject conflicting URLs.
@@ -489,6 +494,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.6 | 2026-12-14 | A clearer Discord command guide
+
+Open /help to see your alert channel, notification roles and check schedule together.
+
+### Improvements
+
+- Find setup and monitoring commands in separate groups.
+- Administrators can preview and customize command replies in Bot Control before saving them.
 
 ## 2026.12.14.5 | 2026-12-14 | Check the setup event connection
 

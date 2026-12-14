@@ -1,7 +1,7 @@
 import { getD1Database, getMonitorStateValue, setMonitorStateValue } from "./d1";
 import { fetchDiscordWithRetry } from "./discord";
 import { buildGuildInstallUrl } from "./shared/discordInstall";
-import { DEFAULT_PLATFORM_EMBED, type PlatformServerConfig, type PlatformEmbed } from "./shared/platformServer";
+import { DEFAULT_PLATFORM_EMBED, type PlatformServerConfig, cleanEmbed, discordEmbed } from "./shared/platformServer";
 
 const KEY = "platform-server";
 type Environment = Parameters<typeof getD1Database>[0] & { DISCORD_BOT_TOKEN?: string; DISCORD_APPLICATION_ID?: string; DISCORD_CLIENT_ID?: string };
@@ -10,32 +10,6 @@ export async function readPlatformServer(env: Environment): Promise<PlatformServ
   return (db && await getMonitorStateValue<PlatformServerConfig>(db, KEY)) || {
     guildId: null, channelId: null, joinUrl: null, messageId: null, embed: structuredClone(DEFAULT_PLATFORM_EMBED),
   };
-}
-
-function cleanEmbed(value: unknown): PlatformEmbed {
-  const input = value as PlatformEmbed;
-  if (!input || typeof input !== "object") throw new Error("Provide an embed draft.");
-  const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
-  const link = (value: unknown) => {
-    const result = text(value, 2048);
-    if (result && !/^https:\/\//i.test(result)) throw new Error("Embed links must use HTTPS.");
-    if (result) new URL(result);
-    return result;
-  };
-  const embed: PlatformEmbed = {
-    title: text(input.title, 256), description: text(input.description, 4096), url: link(input.url),
-    color: /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : "#18181B",
-    author: { name: text(input.author?.name, 256), url: link(input.author?.url), iconUrl: link(input.author?.iconUrl) },
-    thumbnailUrl: link(input.thumbnailUrl), imageUrl: link(input.imageUrl),
-    footer: { text: text(input.footer?.text, 2048), iconUrl: link(input.footer?.iconUrl) },
-    fields: Array.isArray(input.fields) ? input.fields.slice(0, 25).map(field => ({ name: text(field.name, 256), value: text(field.value, 1024), inline: field.inline === true })) : [],
-    timestamp: input.timestamp === true, buttonLabel: text(input.buttonLabel, 80) || "Add to My Server",
-  };
-  if (!embed.title && !embed.description) throw new Error("Provide an embed title or description.");
-  if (embed.fields.some(field => !field.name || !field.value)) throw new Error("Every field needs a name and value.");
-  const length = embed.title.length + embed.description.length + embed.author.name.length + embed.footer.text.length + embed.fields.reduce((sum, field) => sum + field.name.length + field.value.length, 0);
-  if (length > 6000) throw new Error("Embed text must total at most 6,000 characters.");
-  return embed;
 }
 
 // Invoked only after the shared administrator and mutation-origin checks.
@@ -92,15 +66,7 @@ export async function handlePlatformServer(request: Request, env: Environment, u
     if (request.method === "POST" && url.pathname.endsWith("/publish")) {
       await verify(config.guildId, config.channelId);
       const e = cleanEmbed(config.embed);
-      const embed = {
-        title: e.title || undefined, description: e.description || undefined, url: e.url || undefined,
-        color: parseInt(e.color.slice(1), 16), fields: e.fields,
-        author: e.author.name ? { name: e.author.name, url: e.author.url || undefined, icon_url: e.author.iconUrl || undefined } : undefined,
-        footer: e.footer.text ? { text: e.footer.text, icon_url: e.footer.iconUrl || undefined } : undefined,
-        thumbnail: e.thumbnailUrl ? { url: e.thumbnailUrl } : undefined,
-        image: e.imageUrl ? { url: e.imageUrl } : undefined,
-        timestamp: e.timestamp ? new Date().toISOString() : undefined,
-      };
+      const embed = discordEmbed(e);
       const message = await discord(`/channels/${config.channelId}/messages${config.messageId ? `/${config.messageId}` : ""}`, config.messageId ? "PATCH" : "POST", {
         embeds: [embed], allowed_mentions: { parse: [] },
         components: [{ type: 1, components: [{ type: 2, style: 5, label: e.buttonLabel, url: buildGuildInstallUrl(env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID) }] }],
