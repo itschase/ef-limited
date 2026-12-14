@@ -112,9 +112,11 @@ export function AboutPageSections({
               </div>
               <div className="space-y-2 min-w-0">
                 <h2 className="text-xl font-bold text-white">{about.missionHeading}</h2>
-                <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-300">
-                  {about.missionBody}
-                </p>
+                <div className="space-y-3 text-sm leading-relaxed text-zinc-300">
+                  {about.missionBody.split(/\n\s*\n/).map((paragraph, index) => (
+                    <p key={index} className="whitespace-pre-line [overflow-wrap:anywhere]">{paragraph}</p>
+                  ))}
+                </div>
               </div>
             </div>
           </Card>
@@ -177,7 +179,7 @@ export function AboutPageSections({
                   />
                   <h2 className="text-lg font-semibold text-white">{about.architectureHeading}</h2>
                 </div>
-                <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-300">
+                <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-300 [overflow-wrap:anywhere]">
                   {about.architectureBody}
                 </p>
               </Card>
@@ -193,7 +195,7 @@ export function AboutPageSections({
                   />
                   <h2 className="text-lg font-semibold text-white">{about.disclaimerHeading}</h2>
                 </div>
-                <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-300">
+                <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-300 [overflow-wrap:anywhere]">
                   {about.disclaimerBody}
                 </p>
               </Card>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Long-form website copy
+
+- Remove per-field body truncation in About and reusable page sections. Keep the existing publication size guard and safe text handling.
+
 ## 2026-12-14 - Opt-in welcome and reminder scheduling
 
 - Match one-hour pre-install requests to signed guild authorizations. Check due requests on the existing minute schedule, gate delivery on live authority and saved settings, and reserve each attempt atomically. Keep manual and automatic templates independent.
@@ -498,6 +502,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.9 | 2026-12-14 | Write longer website stories
+
+Write multi-paragraph About copy and longer custom sections without the old short text limits.
+
+### Improvements
+
+- Drafts and published pages keep the full body text and paragraph breaks.
 
 ## 2026.12.14.7 | 2026-12-14 | Choose when to receive setup help
 
