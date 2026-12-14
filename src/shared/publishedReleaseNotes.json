@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.18",
+    "title": "Confirm direct permission for one setup DM",
+    "summary": "For an older installation, the primary administrator can record permission the recipient gave directly.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Send one saved setup reminder to a verified recipient without asking them to use a command."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.17",
     "title": "No second request for a due setup reminder",
     "summary": "An administrator can send a due reminder using the permission granted during the invite.",
