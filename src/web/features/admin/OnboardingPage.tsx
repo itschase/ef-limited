@@ -473,9 +473,9 @@ function Workspace({
                 />
               </label>
               <p className="text-xs text-muted-foreground">
-                Choose 5 minutes to 6 days. Installers can allow setup DMs
-                while inviting the bot from Server Manager. No /help request
-                is needed. The welcome sends when Discord confirms the join.
+                Choose 5 minutes to 6 days. The note next to Invite Bot describes
+                the enabled setup DMs before the installer clicks. The welcome
+                sends when Discord confirms the join.
               </p>
               <p className="text-xs text-muted-foreground">
                 The reminder checks for an alert channel after the delay.
