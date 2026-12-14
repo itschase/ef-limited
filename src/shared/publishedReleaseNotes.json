@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.9",
+    "title": "Write longer website stories",
+    "summary": "Write multi-paragraph About copy and longer custom sections without the old short text limits.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Drafts and published pages keep the full body text and paragraph breaks."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.7",
     "title": "Choose when to receive setup help",
     "summary": "When available, request a welcome message, a delayed reminder or both for your server.",

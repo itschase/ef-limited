@@ -300,3 +300,38 @@ test("homepage community invites publish separately and can be reset to the gene
   const restored = await publishSite(env, cleared.revision);
   assert.equal(restored.published.pages.home.communityCtaUrl, "");
 });
+
+test("long About copy and custom page bodies survive draft save, publish, and reload", async () => {
+  const { bucket } = storage();
+  const env = { MEDIA_BUCKET: bucket };
+  const { state } = await ensureSiteState(env, async () => createDefaultPresentationConfig());
+  const narrative = "The first drop was a surprise. ".repeat(150) + "\n\nThe last paragraph stays.";
+  const about = {
+    ...state.draft.pages.about,
+    missionBody: narrative,
+    architectureBody: narrative,
+    disclaimerBody: narrative,
+    sectionText: { ...state.draft.pages.about.sectionText, customNote: narrative },
+    extraSections: [{
+      id: "extended-story", title: "Origin story", body: narrative, icon: "none" as const,
+      enabled: true, buttonLabel: "", buttonUrl: "", style: "subtle" as const,
+      alignment: "left" as const, spacing: "standard" as const,
+    }],
+  };
+  const site = {
+    ...state.draft.pages.site,
+    customPages: [{ id: "long-story", slug: "long-story", title: "Long story",
+      description: "A longer story", enabled: true, sections: about.extraSections }],
+  };
+  const draft = await saveSiteDraft(env, state.revision, { pages: { about, site } });
+  assert.equal(draft.draft.pages.about.missionBody, narrative);
+  assert.notEqual((await readPublishedSite(env))?.pages.about.missionBody, narrative);
+  await publishSite(env, draft.revision);
+  const published = await readPublishedSite(env);
+  assert.equal(published?.pages.about.missionBody, narrative);
+  assert.equal(published?.pages.about.architectureBody, narrative);
+  assert.equal(published?.pages.about.disclaimerBody, narrative);
+  assert.equal(published?.pages.about.sectionText?.customNote, narrative);
+  assert.equal(published?.pages.about.extraSections?.[0]?.body, narrative);
+  assert.equal(published?.pages.site.customPages[0]?.sections[0]?.body, narrative);
+});
