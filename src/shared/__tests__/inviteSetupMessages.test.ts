@@ -87,4 +87,28 @@ test("invite consent schedules immediate welcome and an independent delayed remi
     "Finish setting up alerts for Fixture 14",
     "Finish setting up alerts for Fixture 10",
   ]);
+
+  const legacy="100000000000000015", legacy2="100000000000000016";
+  joins.set(legacy,now); joins.set(legacy2,now);
+  await accept(legacy); await accept(legacy2);
+  const allowed = await (await admin({action:"review",guild:legacy})).json() as any;
+  assert.equal(allowed.directPermissionAvailable,true);
+  assert.deepEqual(allowed.grants,{});
+  const single = (guild:string,name:string) => ({
+    action:"send", guild, target:"owner", review:{id:recipient,name},
+    template:"reminder", message:defaultAutomation.reminder.message,
+  });
+  assert.equal((await admin(single(legacy,allowed.name))).status,409);
+  assert.equal((await admin({...single(legacy,allowed.name),directPermission:false})).status,400);
+  assert.equal((await admin({...single(legacy,allowed.name),directPermission:true,template:"welcome"})).status,400);
+  const other = await (await admin({action:"review",guild:legacy2})).json() as any;
+  const results = await Promise.all([
+    admin({...single(legacy,allowed.name),directPermission:true}),
+    admin({...single(legacy2,other.name),directPermission:true}),
+  ]);
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,409],"Concurrent submissions can only create one recovery DM.");
+  assert.equal(messages.length,5);
+  const spent = await (await admin({action:"review",guild:legacy})).json() as any;
+  assert.equal(spent.directPermissionAvailable,false);
+  assert.equal((await admin({...single(legacy,allowed.name),directPermission:true})).status,409);
 });
