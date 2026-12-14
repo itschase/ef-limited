@@ -13,7 +13,7 @@
 </p>
 
 [![Drop history: Browse archive](https://img.shields.io/badge/Drop%20history-Browse%20archive-315CA8?style=for-the-badge&labelColor=24283B)](https://everfall-limited-watcher.itschase.workers.dev/history)
-[![Support Chase on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Chase-A83B55?style=for-the-badge&logo=kofi&logoColor=white&labelColor=24283B)](https://ko-fi.com/itschase)
+[![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
 ![Alerts: Discord](https://img.shields.io/badge/Alerts-Discord-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
 [![Platform: Windows presence](https://img.shields.io/badge/Platform-Windows%20presence-6D4292?style=for-the-badge&labelColor=24283B)](desktop/windows/README.md)
 
