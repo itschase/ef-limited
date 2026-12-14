@@ -265,11 +265,17 @@ function Workspace({
           </div>
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">
-              How installer identification works
+              Which Discord events should I subscribe to?
             </summary>
             <p className="mt-2 break-words">
-              For future installs, subscribe to Application Authorized in the
-              Discord Developer Portal using the URL above. For older installs we
+              In the Discord Developer Portal, use the URL above and select both events.
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li><strong>Application Authorized</strong> identifies who installed the bot for future setup requests.</li>
+              <li><strong>Application Deauthorized</strong> cancels the user's pending setup requests across servers when they revoke access. Server settings stay intact.</li>
+            </ul>
+            <p className="mt-2">
+              For older installs we
               check available bot-add audit records. If no record is available,
               only a verified owner can receive a requested message.
             </p>

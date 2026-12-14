@@ -116,7 +116,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
     },
   });
   const stamp = String(Math.floor(Date.now() / 1000));
-  const webhook = (raw: string) =>
+  const webhook = (raw: string, signed = event) =>
     authorizationEvent(
       new Request(origin, {
         method: "POST",
@@ -125,7 +125,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
           "x-signature-timestamp": stamp,
           "x-signature-ed25519": sign(
             null,
-            Buffer.from(stamp + event),
+            Buffer.from(stamp + signed),
             privateKey,
           ).toString("hex"),
         },
@@ -207,25 +207,37 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   await interact("2", "setup_dm_cancel");
   assert.equal((await send("1")).status, 409);
   await setupPermission(db, guild, installer, true, "3");
-  const concurrent = await Promise.all([send("3"), send("3")]);
+  const revoke = JSON.stringify({ application_id: app, type: 1, event: {
+    type: "APPLICATION_DEAUTHORIZED", timestamp: new Date().toISOString(), data: {user:{id:installer}}
+  }});
+  await setupPermission(db, app, owner, true, "7");
+  assert.equal((await webhook(revoke)).status,401);
+  assert.equal((await webhook(revoke,revoke)).status,204);
+  assert.equal((await send("3")).status,409);
+  const other = await db.prepare("SELECT expires FROM setup_permission WHERE recipient=?").bind(owner).first<{expires:number}>();
+  assert.ok(other && other.expires > Date.now());
+  await setupPermission(db, guild, installer, true, "6");
+  await db.prepare("UPDATE setup_permission SET expires=expires+1000 WHERE recipient=?").bind(installer).run();
+  assert.equal((await webhook(revoke,revoke)).status,204);
+  const concurrent = await Promise.all([send("6"), send("6")]);
   assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
-  assert.equal((await send("3", true)).status, 409);
+  assert.equal((await send("6", true)).status, 409);
   await setupPermission(db, guild, owner, true, "4");
   assert.equal((await send("4", false, owner)).status, 409);
   blocked = true;
   assert.deepEqual(await (await send("4", true, owner)).json(), {
     status: "Blocked",
   });
-  await setupPermission(db, guild, installer, true, "5");
-  assert.equal((await send("5")).status, 409);
+  await setupPermission(db, guild, installer, true, "8");
+  assert.equal((await send("8")).status, 409);
   await setGuildConfig(env, guild, { channelId: "123", roleIds: [] });
-  assert.equal((await send("5", true)).status, 409);
+  assert.equal((await send("8", true)).status, 409);
   await setGuildConfig(env, guild, {
     channelId: "",
     roleIds: [],
     environment: "test",
   });
-  assert.equal((await send("5", true)).status, 409);
+  assert.equal((await send("8", true)).status, 409);
   assert.deepEqual(sent, [primary, installer, owner]);
   assert.deepEqual(links, Array(3).fill(origin + '/dashboard/servers/' + guild + '/settings'));
   const result = (await (await call()).json()) as any;
