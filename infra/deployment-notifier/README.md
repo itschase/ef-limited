@@ -1,5 +1,8 @@
 # Cloudflare build notifications
 
+![Platform: Cloudflare Workers](https://img.shields.io/badge/Platform-Cloudflare%20Workers-6D4292?style=for-the-badge&labelColor=24283B&logo=cloudflare&logoColor=white)
+![Delivery: Queue to Discord](https://img.shields.io/badge/Delivery-Queue%20to%20Discord-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
+
 This queue-only Worker sends Everfall Limited Watcher build statuses to the operator's Discord webhook. It follows the existing EmoteDepot notifier pattern but uses separate resources and a separate secret. It does not expose an HTTP receiver or change the application Worker.
 
 ## Provisioned resources
