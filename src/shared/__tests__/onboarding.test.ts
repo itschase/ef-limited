@@ -53,6 +53,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
       .toString("hex"),
   };
   const sent: string[] = [];
+  const links: string[] = [];
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -81,6 +82,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
       sent.push(JSON.parse(String(init?.body)).recipient_id);
       return Response.json({ id: "100000000000000006" });
     }
+    if (path.endsWith("/messages")) links.push(JSON.parse(String(init?.body)).components[0].components[0].url);
     if (path.endsWith("/messages"))
       return blocked
         ? new Response(null, { status: 403 })
@@ -96,7 +98,8 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
       env,
       { id, username: "Admin" },
       origin,
-      async () => [{ id: guild, name: "Sample" }],
+      async () => [{ id: guild, name: "Sample" }, { id: owner, name: "Other" }],
+      async id => id === primary ? [{ id: guild }] : [],
     );
   const event = JSON.stringify({
     application_id: app,
@@ -137,7 +140,11 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
     (await call({ action: "test", message, recipient: installer })).status,
     400,
   );
-  assert.equal((await call({ action: "test", message })).status, 200);
+  const overview = await (await call()).json() as any;
+  assert.deepEqual(overview.testServers, [{id:guild,name:"Sample"}]);
+  assert.equal((await call({action:"test",message,testServerId:owner})).status,403);
+  assert.equal((await call({ action: "test", message, testServerId:guild })).status, 200);
+  assert.equal(links[0], origin + "/dashboard/servers/" + guild + "/settings");
   assert.deepEqual(sent, [primary]);
   assert.equal((await call({ action: "test", message })).status, 409);
   const review = (await (
@@ -220,6 +227,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   });
   assert.equal((await send("5", true)).status, 409);
   assert.deepEqual(sent, [primary, installer, owner]);
+  assert.deepEqual(links, Array(3).fill(origin + '/dashboard/servers/' + guild + '/settings'));
   const result = (await (await call()).json()) as any;
   assert.equal(result.history.length, 3);
   assert.equal(result.servers[0].status, "Test server");

@@ -5,7 +5,9 @@ import {
 } from "@/components/common/DashboardSummary";
 import { WidgetPresentationGuide, VehicleCardsGuide } from "./PresentationGuide";
 import { ServerCustomizationsPanel } from "./ServerCustomizationsPanel";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
+import { serverFromPath } from "../../../shared/serverLinks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -1057,14 +1059,35 @@ export function DashboardPage() {
   const [filter, setFilter] = useState<
     "all" | "active" | "setup_required" | "not_installed"
   >("all");
-  const [expandedGuildId, setExpandedGuildId] = useState<string | null>(null);
+  const path = useLocation({ select: location => location.pathname });
+  const requested = serverFromPath(path);
+  const [expandedGuildId, setExpandedGuildId] = useState<string | null>(requested ?? null);
+  const targetCard = useRef<HTMLDivElement>(null);
+  const dashboardKey = ["dashboard-servers", session?.user?.id];
+
+  useEffect(() => {
+    setExpandedGuildId(requested ?? null);
+    setFilter("all");
+    setSearch("");
+  }, [requested]);
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ["dashboard-servers"],
+    queryKey: dashboardKey,
+    enabled: !!session?.user,
     queryFn: () => apiFetch<DashboardServersResponse>("/api/dashboard/servers"),
   });
 
   const servers = data?.servers || [];
+  const target = servers.find(server => server.id === requested);
+  const ready = !!target?.isInstalled && requested === expandedGuildId;
+  useEffect(() => {
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => {
+      targetCard.current?.scrollIntoView({ block: "start" });
+      targetCard.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [requested, ready]);
   const counts = useMemo(() => {
     return {
       total: servers.length,
@@ -1093,7 +1116,7 @@ export function DashboardPage() {
       const refreshed = await apiFetch<DashboardServersResponse>(
         "/api/dashboard/servers?refresh=1",
       );
-      queryClient.setQueryData(["dashboard-servers"], refreshed);
+      queryClient.setQueryData(dashboardKey, refreshed);
       toast.success("Server status refreshed from Discord");
     } catch {
       void startLogin({ refresh: true });
@@ -1131,6 +1154,15 @@ export function DashboardPage() {
         </div>
       }
     >
+      {requested && data && !target?.isInstalled && (
+        <Card className="mb-4 space-y-3 p-4 text-sm" role="status">
+          <p>{target ? "Everfall Limited Watcher is not installed on this server." :
+            "This server isn't available to your current Discord account. Check your account and Manage Server permission."}</p>
+          <Button variant="outline" size="sm" disabled={isLoggingIn} onClick={() => void startLogin({ refresh: true })}>
+            Re-sync Discord permissions
+          </Button>
+        </Card>
+      )}
       <SummaryGrid columns={3} className="mb-4">
         <SummaryMetric label="Managed servers" value={counts.total} />
         <SummaryMetric
@@ -1214,7 +1246,9 @@ export function DashboardPage() {
           {filteredServers.map((server) => {
             const isExpanded = expandedGuildId === server.id;
             return (
-              <Card key={server.id} className="overflow-hidden">
+              <Card key={server.id} className="scroll-mt-24 overflow-hidden"
+                ref={requested === server.id ? targetCard : undefined}
+                tabIndex={requested === server.id ? -1 : undefined}>
                 <div className="flex flex-col gap-4 p-4 @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-between">
                   <div className="flex items-center gap-3.5 min-w-0">
                     {server.iconUrl ? (
@@ -1313,6 +1347,7 @@ export function DashboardPage() {
 
                 {server.isInstalled && isExpanded && (
                   <ServerConfigPanel
+                    key={requested === server.id ? "settings-link" : "manual"}
                     server={server}
                     announcements={data?.announcements}
                     widgetDefault={

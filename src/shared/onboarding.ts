@@ -1,3 +1,5 @@
+import { serverSettingsPath } from "./serverLinks";
+
 export const defaultMessage = {
   accentColor: "#71717A",
   titlePrefix: "Choose an alert channel for {server_name}",
@@ -38,6 +40,7 @@ export type Server = {
 };
 export type Overview = {
   servers: Server[];
+  testServers: { id: string; name: string }[];
   history: Attempt[];
   admin: Contact;
   settings: { enabled: boolean; message: Message };
@@ -49,6 +52,7 @@ export function buildSetupMessage(
   guild: string,
   origin: string,
   test: boolean,
+  serverId?: string,
 ) {
   const name = guild.replace(/[\\*_~|`<>@\[\]]/g, "").replace(/https?:/gi, "");
   function render(input: string, limit: number) {
@@ -104,7 +108,7 @@ export function buildSetupMessage(
             type: 2,
             style: 5,
             label: render(template.storeButtonLabel, 80),
-            url: new URL("/dashboard", origin).href,
+            url: new URL(serverId ? serverSettingsPath(serverId) : "/dashboard", origin).href,
           },
         ],
       },

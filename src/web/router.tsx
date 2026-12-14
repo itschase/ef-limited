@@ -139,6 +139,12 @@ const dashboardRoute = createRoute({
   component: DashboardPage,
 });
 
+const serverSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/dashboard/servers/$serverId/settings",
+  component: DashboardPage,
+});
+
 const termsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/terms-of-service",
@@ -248,6 +254,7 @@ const routeTree = rootRoute.addChildren([
   aboutRoute,
   historyRoute.addChildren([historyIndexRoute, historyDetailRoute]),
   dashboardRoute,
+  serverSettingsRoute,
   termsRoute,
   privacyRoute,
   adminOverviewRoute,

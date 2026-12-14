@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.14.2",
+    "title": "Open the right server from a setup message",
+    "summary": "The dashboard button in new setup messages takes you directly to the server that needs attention.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Open Channel & roles with the correct server expanded, even if you need to sign in first.",
+      "See a permissions or installation notice when the server is unavailable."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.1",
     "title": "Request private setup help",
     "summary": "Server owners and bot installers can request help choosing their first alert channel.",
