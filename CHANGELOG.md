@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - One invite button for setup messages
+
+- Replace the invitation dialog with one server invite action and an inline explanation of what the single invite action authorizes. Keep the permission and cancellation checks on the server.
+
 ## 2026-12-14 - Respect a changed invite messaging choice
 
 - Cancel unused invite consents when the installer continues without setup DMs.
@@ -526,6 +530,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.16 | 2026-12-14 | One Invite Bot button
+
+Server Manager no longer opens a separate prompt to invite the bot.
+
+### Improvements
+
+- The note explains the limited setup DMs you agree to when you click Invite Bot. Uncheck the option to invite without DMs.
+- New-install links on the website lead to the same Server Manager flow.
 
 ## 2026.12.14.15 | 2026-12-14 | Keep no-DM invites quiet
 

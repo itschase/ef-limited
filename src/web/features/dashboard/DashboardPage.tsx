@@ -5,7 +5,7 @@ import {
 } from "@/components/common/DashboardSummary";
 import { WidgetPresentationGuide, VehicleCardsGuide } from "./PresentationGuide";
 import { ServerCustomizationsPanel } from "./ServerCustomizationsPanel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { serverFromPath } from "../../../shared/serverLinks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1062,35 +1062,30 @@ function InviteWithSetupMessages({ server, options }: {
   server: ManagedServer;
   options: NonNullable<DashboardServersResponse["setupOptions"]>;
 }) {
-  const [open, setOpen] = useState(false);
+  const disclosureId = useId();
   const consent = useMutation({
-    mutationFn: (allow: boolean) => apiFetch<{ inviteUrl: string }>(`/api/dashboard/servers/${server.id}/setup-invite`, {
+    mutationFn: () => apiFetch<{ inviteUrl: string }>(`/api/dashboard/servers/${server.id}/setup-invite`, {
       method: "POST",
-      body: JSON.stringify(allow ? { consent: true, welcome: options.welcome, reminder: options.reminder } : { consent: false }),
+      body: JSON.stringify({ consent: true, welcome: options.welcome, reminder: options.reminder }),
     }),
     onSuccess: ({ inviteUrl }) => { window.location.assign(inviteUrl); },
     onError: (error: Error) => toast.error(error.message),
   });
+  const messages = options.welcome && options.reminder
+    ? "one welcome DM when the bot joins and one reminder after " + options.delayMinutes.toLocaleString() + " minutes if no alert channel is set"
+    : options.welcome
+      ? "one welcome DM when the bot joins"
+      : "one reminder after " + options.delayMinutes.toLocaleString() + " minutes if no alert channel is set";
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Invite Bot</Button>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Invite Everfall Limited Watcher</DialogTitle>
-          <DialogDescription>Choose whether the bot can send you private setup messages for {server.name}.</DialogDescription>
-        </DialogHeader>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          {options.welcome && <li>One welcome DM when the bot joins.</li>}
-          {options.reminder && <li>One reminder after {options.delayMinutes.toLocaleString()} minutes, only if no alert channel is set.</li>}
-        </ul>
-        <DialogFooter>
-          <Button variant="outline" disabled={consent.isPending} onClick={() => consent.mutate(false)}>Invite without DMs</Button>
-          <Button disabled={consent.isPending} onClick={() => consent.mutate(true)}>
-            {consent.isPending ? "Opening Discord…" : "Invite and allow setup DMs"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div className="flex min-w-0 max-w-lg flex-col items-start gap-3 sm:flex-row sm:items-center">
+      <p id={disclosureId} className="text-xs leading-relaxed text-muted-foreground">
+        {options.reminder ? "The bot provides limited reminders to help you complete setup." : "The bot sends a welcome message to help you get started."}
+        {" "}By clicking Invite Bot, you agree to receive {messages}.
+      </p>
+      <Button variant="secondary" size="sm" aria-describedby={disclosureId} disabled={consent.isPending} onClick={() => consent.mutate()}>
+        {consent.isPending ? "Opening Discord…" : "Invite Bot"}
+      </Button>
+    </div>
   );
 }
 

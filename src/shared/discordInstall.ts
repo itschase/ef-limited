@@ -17,6 +17,8 @@ export const GUILD_INSTALL_PERMISSIONS = {
 export const BOT_PERMISSIONS = Object.values(GUILD_INSTALL_PERMISSIONS)
   .reduce((mask, permission) => mask | permission, 0n).toString();
 
+export const SERVER_MANAGER_INVITE_PATH = "/dashboard";
+
 export function buildGuildInstallUrl(appId = "1571958001928245378", guildId?: string): string {
   const params = new URLSearchParams({
     client_id: appId,
