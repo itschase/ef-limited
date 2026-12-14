@@ -1064,9 +1064,9 @@ function InviteWithSetupMessages({ server, options }: {
 }) {
   const [open, setOpen] = useState(false);
   const consent = useMutation({
-    mutationFn: () => apiFetch<{ inviteUrl: string }>(`/api/dashboard/servers/${server.id}/setup-invite`, {
+    mutationFn: (allow: boolean) => apiFetch<{ inviteUrl: string }>(`/api/dashboard/servers/${server.id}/setup-invite`, {
       method: "POST",
-      body: JSON.stringify({ consent: true, welcome: options.welcome, reminder: options.reminder }),
+      body: JSON.stringify(allow ? { consent: true, welcome: options.welcome, reminder: options.reminder } : { consent: false }),
     }),
     onSuccess: ({ inviteUrl }) => { window.location.assign(inviteUrl); },
     onError: (error: Error) => toast.error(error.message),
@@ -1084,8 +1084,8 @@ function InviteWithSetupMessages({ server, options }: {
           {options.reminder && <li>One reminder after {options.delayMinutes.toLocaleString()} minutes, only if no alert channel is set.</li>}
         </ul>
         <DialogFooter>
-          <Button variant="outline" asChild><a href={server.inviteUrl}>Invite without DMs</a></Button>
-          <Button disabled={consent.isPending} onClick={() => consent.mutate()}>
+          <Button variant="outline" disabled={consent.isPending} onClick={() => consent.mutate(false)}>Invite without DMs</Button>
+          <Button disabled={consent.isPending} onClick={() => consent.mutate(true)}>
             {consent.isPending ? "Opening Discord…" : "Invite and allow setup DMs"}
           </Button>
         </DialogFooter>

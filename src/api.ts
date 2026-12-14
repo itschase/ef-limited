@@ -1,6 +1,6 @@
 import { handleCommandReply } from "./commandReply";
 import type { ReplyId } from "./shared/commandReplies";
-import { onboardingApi, requestInviteMessages, setupOptions } from "./onboarding";
+import { cancelInviteMessages, onboardingApi, requestInviteMessages, setupOptions } from "./onboarding";
 import { generatedBannerUrl, singleSoldOutArtworkUrl, widgetCompositeUrl } from "./widgetArtwork";
 import { decodeListingImage } from "./eventImage";
 import { readAutomaticWidgetSlot, readWidgetArtworkChoice, readWidgetArtworkRules, saveWidgetArtworkChoice, saveWidgetArtworkDefault, widgetPhotoUrl } from "./widgetArtworkSource";
@@ -1185,10 +1185,14 @@ export async function handleApiRequest(
     const guilds = await getManagedGuildsForUser(env, user.id);
     if (!guilds.some(guild => guild.id === guildId)) return json({ error: "Manage Server permission required." }, 403);
     const body = await request.json().catch(() => null) as { consent?: unknown; welcome?: unknown; reminder?: unknown } | null;
+    const botId = env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID;
+    if (!getD1Database(env) || !botId) return json({ error: "Invite messaging is unavailable. Try again shortly." }, 503);
+    if (body?.consent === false) {
+      await cancelInviteMessages(env.DB, guildId, user.id);
+      return json({ inviteUrl: buildGuildInstallUrl(botId, guildId) });
+    }
     if (body?.consent !== true || typeof body.welcome !== "boolean" || typeof body.reminder !== "boolean" || (!body.welcome && !body.reminder))
       return json({ error: "Explicit permission for the listed setup messages is required." }, 400);
-    const botId = env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID;
-    if (!getD1Database(env) || !botId) return json({ error: "Invite messaging is unavailable. You can still invite without DMs." }, 503);
     const membership = await checkBotMembership(env, guildId).catch(() => undefined);
     if (membership !== "absent" && membership !== "not-visible") return json({ error: "The bot is already installed, or Discord couldn’t verify installation status. You can still invite without DMs." }, 409);
     const ok = await requestInviteMessages(env.DB, guildId, user.id,

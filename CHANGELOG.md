@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Respect a changed invite messaging choice
+
+- Cancel unused invite consents when the installer continues without setup DMs.
+
 ## 2026-12-14 - Setup messages from the invite flow
 
 - Let installers grant permission while inviting a bot, and schedule the welcome and incomplete setup reminder independently. Verify the signed install and check for an alert channel before the reminder.
@@ -522,6 +526,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.15 | 2026-12-14 | Keep no-DM invites quiet
+
+Choosing Invite without DMs cancels an unused messaging choice from an earlier invite attempt.
+
+### Fixes
+
+- A canceled invite preference no longer carries over to your next invitation.
 
 ## 2026.12.14.14 | 2026-12-14 | Choose setup DMs when inviting the bot
 
