@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Setup messages from the invite flow
+
+- Let installers grant permission while inviting a bot, and schedule the welcome and incomplete setup reminder independently. Verify the signed install and check for an alert channel before the reminder.
+
 ## 2026-12-14 - Reset verified Discord reinstalls
 
 - Reset stale per-server settings and detach old widgets only after Discord confirms removal or a more recent membership start. Leave test designation and delivery history intact.
@@ -518,6 +522,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.14 | 2026-12-14 | Choose setup DMs when inviting the bot
+
+There is no separate command to run when you allow setup DMs from Server Manager.
+
+### Improvements
+
+- Get a welcome DM when the bot joins, plus a reminder only if you have not picked an alert channel by the end of the delay. You can also invite without DMs.
 
 ## 2026.12.14.13 | 2026-12-14 | Fresh settings after reinstalling the bot
 

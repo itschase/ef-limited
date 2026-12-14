@@ -365,6 +365,7 @@ export interface DashboardServersResponse {
   widgetTemplates?: WidgetTemplateConfig[];
   announcements?: PublicPresentationResponse["announcements"];
   previewListings?: ListingItem[];
+  setupOptions?: { welcome: boolean; reminder: boolean; delayMinutes: number };
   monitorStatus?: MonitorStatus | null;
   refreshedAt: number;
 }

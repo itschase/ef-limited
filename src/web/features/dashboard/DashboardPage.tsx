@@ -1058,6 +1058,42 @@ function ServerConfigPanel({
   );
 }
 
+function InviteWithSetupMessages({ server, options }: {
+  server: ManagedServer;
+  options: NonNullable<DashboardServersResponse["setupOptions"]>;
+}) {
+  const [open, setOpen] = useState(false);
+  const consent = useMutation({
+    mutationFn: () => apiFetch<{ inviteUrl: string }>(`/api/dashboard/servers/${server.id}/setup-invite`, {
+      method: "POST",
+      body: JSON.stringify({ consent: true, welcome: options.welcome, reminder: options.reminder }),
+    }),
+    onSuccess: ({ inviteUrl }) => { window.location.assign(inviteUrl); },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Invite Bot</Button>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Invite Everfall Limited Watcher</DialogTitle>
+          <DialogDescription>Choose whether the bot can send you private setup messages for {server.name}.</DialogDescription>
+        </DialogHeader>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          {options.welcome && <li>One welcome DM when the bot joins.</li>}
+          {options.reminder && <li>One reminder after {options.delayMinutes.toLocaleString()} minutes, only if no alert channel is set.</li>}
+        </ul>
+        <DialogFooter>
+          <Button variant="outline" asChild><a href={server.inviteUrl}>Invite without DMs</a></Button>
+          <Button disabled={consent.isPending} onClick={() => consent.mutate()}>
+            {consent.isPending ? "Opening Discord…" : "Invite and allow setup DMs"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function DashboardPage() {
   const siteCopy = useSiteContent();
   const queryClient = useQueryClient();
@@ -1339,6 +1375,8 @@ export function DashboardPage() {
                           <ChevronDown className="h-4 w-4" />
                         )}
                       </Button>
+                    ) : data?.setupOptions?.welcome || data?.setupOptions?.reminder ? (
+                      <InviteWithSetupMessages server={server} options={data.setupOptions} />
                     ) : (
                       <Button variant="secondary" size="sm" asChild>
                         <a

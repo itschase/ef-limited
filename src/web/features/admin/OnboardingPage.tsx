@@ -473,14 +473,14 @@ function Workspace({
                 />
               </label>
               <p className="text-xs text-muted-foreground">
-                Choose 5 minutes to 6 days. Automatic delivery requires a
-                request in /help. The queue runs every minute. Only one live
-                setup DM can be sent per server.
+                Choose 5 minutes to 6 days. Installers can allow setup DMs
+                while inviting the bot from Server Manager. No /help request
+                is needed. The welcome sends when Discord confirms the join.
               </p>
               <p className="text-xs text-muted-foreground">
-                Choosing a channel stops delivery. Duplicate protection is
-                always on. Disabling a message cancels pending requests for it.
-                Delay changes apply to new requests.
+                The reminder checks for an alert channel after the delay.
+                Each message can send once per installation. Disabling a
+                message cancels its pending delivery. Delay changes apply to new invites.
               </p>
               <Button
                 disabled={!dirty || busy}

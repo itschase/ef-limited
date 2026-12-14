@@ -114,7 +114,10 @@ export async function authorizationEvent(request: Request, env: any, ctx?: Pick<
   const reconcile = (async () => {
     try {
       const joinedAt = await checkBotMembership(env, data.guild.id);
-      if (typeof joinedAt === "number") await resetGuildSetupBefore(env, data.guild.id, joinedAt);
+      if (typeof joinedAt === "number") {
+        await resetGuildSetupBefore(env, data.guild.id, joinedAt);
+        await activateInviteRequests(env, data.guild.id, joinedAt);
+      }
     } catch (error) {
       // API errors are not proof of a reinstall. Server Manager retries on
       // its next successful membership lookup.
@@ -639,6 +642,7 @@ async function deliver(
   recipient: string,
   payload: ReturnType<typeof buildSetupMessage>,
   stillEligible?: () => Promise<boolean>,
+  suppressLegacyRequests = true,
 ) {
   let status = "Failed";
   try {
@@ -680,11 +684,11 @@ async function deliver(
     .prepare("UPDATE setup_attempt SET status=? WHERE token=?")
     .bind(status, token)
     .run();
-  if (stillEligible && (status === "Accepted" || status === "Uncertain")) {
+  if (suppressLegacyRequests && stillEligible && (status === "Accepted" || status === "Uncertain")) {
     await db
       .prepare(
         `UPDATE setup_auto SET state='suppressed' WHERE state IN ('waiting','queued')
-      AND guild=(SELECT guild FROM setup_attempt WHERE token=?) AND token<>?`,
+      AND guild=(SELECT guild FROM setup_attempt WHERE token=?) AND token<>? AND token NOT LIKE 'invite:%'`,
       )
       .bind(token, token)
       .run();
@@ -761,6 +765,45 @@ export async function requestAutomatic(
   );
 }
 
+// The installer must explicitly choose the invite-with-DMs action. An admin
+// switch enables a message type; it can never grant recipient permission.
+export async function requestInviteMessages(db: D1Database, guild: string, recipient: string, requested: AutoKind[]) {
+  if (!snowflake(guild) || !snowflake(recipient)) return false;
+  const config = await settings(db);
+  const auto = config.automation;
+  if (!auto) return false;
+  const selected = autoKinds.filter(kind => requested.includes(kind) && auto[kind].enabled);
+  if (selected.length === 0 || selected.length !== requested.length) return false;
+  const created = Date.now();
+  const id = crypto.randomUUID();
+  await db.batch(selected.flatMap(kind => [
+    db.prepare("UPDATE setup_auto SET state='expired' WHERE guild=? AND recipient=? AND kind=? AND state='waiting' AND created<?")
+      .bind(guild, recipient, kind, created - 3600000),
+    db.prepare(`INSERT OR IGNORE INTO setup_auto(token,guild,recipient,kind,created,delay,due,state)
+      SELECT ?,?,?,?,?,?,NULL,'waiting' WHERE EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
+      AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND environment='test')`)
+      .bind("invite:" + kind + ":" + id, guild, recipient, kind, created, kind === "welcome" ? 0 : auto.delayMinutes * 60000, key, JSON.stringify(config), guild),
+  ]));
+  const rows = await db.prepare(`SELECT kind FROM setup_auto WHERE guild=? AND recipient=?
+    AND token LIKE 'invite:%' AND state='waiting' AND created>=?`)
+    .bind(guild, recipient, created - 3600000).all<{ kind: AutoKind }>();
+  return selected.every(kind => rows.results.some(row => row.kind === kind));
+}
+
+async function activateInviteRequests(env: any, guild: string, joined: number) {
+  const db: D1Database = env.DB;
+  const install = await db.prepare("SELECT recipient,at FROM setup_install WHERE guild=?").bind(guild)
+    .first<{ recipient: string; at: number }>();
+  if (!install || Math.abs(install.at - joined) > 60000) return;
+  const now = Date.now();
+  await db.prepare(`UPDATE setup_auto SET state='queued', due=?+delay WHERE guild=? AND recipient=?
+    AND token LIKE 'invite:%' AND state='waiting' AND created<=? AND created>=?`)
+    .bind(joined, guild, install.recipient, Math.min(install.at, joined), joined - 3600000).run();
+  const welcome = await db.prepare(`SELECT * FROM setup_auto WHERE guild=? AND recipient=? AND kind='welcome'
+    AND token LIKE 'invite:%' AND state='queued' AND due=?`).bind(guild, install.recipient, joined).first<AutoRequest>();
+  if (welcome) await processOne(env, db, welcome, now);
+}
+
 export async function processSetupMessages(env: any) {
   const db: D1Database = env.DB;
   await ensureD1Schema(db);
@@ -768,17 +811,26 @@ export async function processSetupMessages(env: any) {
   const rows = await db
     .prepare(
       `SELECT * FROM setup_auto WHERE
-    (state='queued' AND due<=? AND retry_at<=?) OR (state='waiting' AND created<?) ORDER BY due LIMIT 4`,
+    (state='queued' AND due<=? AND retry_at<=?) OR (state='waiting' AND (
+      created<? OR (retry_at<=? AND token LIKE 'invite:%' AND EXISTS(
+        SELECT 1 FROM setup_install i WHERE i.guild=setup_auto.guild AND i.recipient=setup_auto.recipient
+          AND i.at>=setup_auto.created AND i.at<=setup_auto.created+3600000))))
+      ORDER BY COALESCE(due,created) LIMIT 4`,
     )
-    .bind(now, now, now - 3600000)
+    .bind(now, now, now - 3600000, now)
     .all<AutoRequest>();
   for (const row of rows.results) {
     try {
-      await processOne(env, db, row, now);
+      if (row.state === "waiting" && row.created >= now - 3600000) {
+        const joined = await checkBotMembership(env, row.guild);
+        if (typeof joined === "number") await activateInviteRequests(env, row.guild, joined);
+        await db.prepare("UPDATE setup_auto SET retry_at=? WHERE token=? AND state='waiting'")
+          .bind(now + 60000, row.token).run();
+      } else await processOne(env, db, row, now);
     } catch {
       await db
         .prepare(
-          "UPDATE setup_auto SET retry_at=? WHERE token=? AND state='queued'",
+          "UPDATE setup_auto SET retry_at=? WHERE token=? AND state IN ('waiting','queued')",
         )
         .bind(now + 300000, row.token)
         .run();
@@ -794,6 +846,8 @@ async function processOne(
   now: number,
 ) {
   const { guild, recipient, token, kind } = row;
+  const invite = token.startsWith("invite:");
+  const needsChannelMissing = !invite || kind === "reminder";
   const finish = async (state: string) =>
     db
       .prepare(
@@ -814,7 +868,7 @@ async function processOne(
   const config = await settings(db);
   if (!config.automation?.[kind]?.enabled) return finish("cancelled");
   const cfg = await getGuildConfig(env, guild);
-  if (cfg?.channelId || cfg?.environment === "test") return finish("cancelled");
+  if ((needsChannelMissing && cfg?.channelId) || cfg?.environment === "test") return finish("cancelled");
   const { info, owner, installer, joined } = await verifiedContacts(env, guild);
   const contact =
     owner.id === recipient
@@ -822,8 +876,9 @@ async function processOne(
       : installer?.id === recipient
         ? installer
         : null;
-  if (!contact || joined > row.due - row.delay + 60000)
-    return finish("ineligible");
+  if (!contact || (invite
+    ? installer?.id !== recipient || joined !== row.due - row.delay
+    : joined > row.due - row.delay + 60000)) return finish("ineligible");
   if (owner.id !== recipient) {
     const member = await lookup(
       env,
@@ -846,16 +901,21 @@ async function processOne(
     guild,
   );
   // Recheck the request, settings and destination together with the unique send claim.
-  const gate = `EXISTS(SELECT 1 FROM setup_auto WHERE token=? AND state='queued') AND ${liveGate}`;
+  const gate = `EXISTS(SELECT 1 FROM setup_auto WHERE token=? AND state='queued') AND ${
+    needsChannelMissing ? liveGate : liveGate.replace("channel_id<>'' OR ", "")
+  }`;
+  const dedup = invite ? `NOT EXISTS(SELECT 1 FROM setup_attempt a JOIN setup_auto q ON a.token=q.token
+    WHERE a.guild=? AND a.test=0 AND q.token LIKE 'invite:%' AND q.kind=? AND q.due-q.delay=?
+    AND a.status IN ('Pending','Accepted','Uncertain'))` : unsent;
   const args = [token, guild, key, JSON.stringify(config)];
   const claim = await db
     .prepare(
       `INSERT OR IGNORE INTO setup_attempt(token,guild,recipient,name,at,status,test)
     SELECT ?,?,?,?,?,'Pending',0 WHERE ${gate}
-    AND ${unsent}
-    AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=? AND test=0 AND status='Blocked')`,
+    AND ${dedup}
+    AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=? AND recipient=? AND test=0 AND status='Blocked')`,
     )
-    .bind(token, guild, recipient, contact.name, now, ...args, guild, guild)
+    .bind(token, guild, recipient, contact.name, now, ...args, ...(invite ? [guild, kind, joined] : [guild]), guild, recipient)
     .run();
   if (!claim.meta.changes) {
     if (
@@ -878,6 +938,7 @@ async function processOne(
         .prepare("SELECT 1 WHERE " + gate)
         .bind(...args)
         .first()),
+    !invite,
   );
   await finish("processed");
 }
