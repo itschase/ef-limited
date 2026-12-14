@@ -1,3 +1,4 @@
+import { CommandControls } from "./CommandControls";
 import { CopyValue } from "@/components/common/CopyValue";
 import { ConfirmOperation } from "@/components/common/ConfirmOperation";
 import { ActionMenu } from "@/components/common/ActionMenu";
@@ -125,7 +126,7 @@ export function AdminBotPage() {
   const { data, error, isLoading, isFetching, refetch } =
     useQuery<AdminBotStateResponse>({
       queryKey: ADMIN_BOT_KEY,
-      enabled: tab !== "platform-server",
+      enabled: !tab,
       queryFn: () => apiFetch<AdminBotStateResponse>("/api/admin/bot"),
     });
 
@@ -293,8 +294,8 @@ export function AdminBotPage() {
     <AppShell
       requireAdmin
       title="Bot Control"
-      description="Check the bot connection, command availability, and server readiness."
-      actions={tab !== "platform-server" && (
+      description="Manage Discord connections, command responses, and server readiness."
+      actions={!tab && (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -338,12 +339,14 @@ export function AdminBotPage() {
       )}
     >
       <Tabs value={tab ?? "overview"} onValueChange={(value) => void navigate({
-        search: value === "platform-server" ? { tab: "platform-server" } : {},
+        search: value === "platform-server" || value === "commands" ? { tab: value } : {},
       })}>
         <TabsList aria-label="Bot Control sections">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="commands">Commands</TabsTrigger>
           <TabsTrigger value="platform-server">Platform Server</TabsTrigger>
         </TabsList>
+        <TabsContent value="commands"><CommandControls /></TabsContent>
         <TabsContent value="platform-server"><PlatformServerControls /></TabsContent>
         <TabsContent value="overview">
       <ConfirmOperation

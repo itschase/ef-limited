@@ -208,8 +208,8 @@ const adminImagesRoute = createRoute({
 const adminBotRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/bot",
-  validateSearch: (search: Record<string, unknown>): { tab?: "platform-server" } =>
-    search.tab === "platform-server" ? { tab: "platform-server" } : {},
+  validateSearch: (search: Record<string, unknown>): { tab?: "platform-server" | "commands" } =>
+    search.tab === "platform-server" || search.tab === "commands" ? { tab: search.tab } : {},
   component: AdminBotPage,
 });
 

@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.14.6",
+    "title": "A clearer Discord command guide",
+    "summary": "Open /help to see your alert channel, notification roles and check schedule together.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Find setup and monitoring commands in separate groups.",
+      "Administrators can preview and customize command replies in Bot Control before saving them."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.5",
     "title": "Check the setup event connection",
     "summary": "The primary administrator can confirm the app connection from Onboarding.",

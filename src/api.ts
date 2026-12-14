@@ -1,3 +1,5 @@
+import { handleCommandReply } from "./commandReply";
+import type { ReplyId } from "./shared/commandReplies";
 import { onboardingApi } from "./onboarding";
 import { generatedBannerUrl, singleSoldOutArtworkUrl, widgetCompositeUrl } from "./widgetArtwork";
 import { decodeListingImage } from "./eventImage";
@@ -1695,6 +1697,9 @@ export async function handleApiRequest(
   if (url.pathname.startsWith("/api/admin/")) {
     if (!user) return json({ error: "Authentication required." }, 401);
     if (!user.isAdmin) return json({ error: "Master administrator access required." }, 403);
+    if (url.pathname.startsWith("/api/admin/command-replies/")) {
+      return handleCommandReply(request, env, url.pathname.slice("/api/admin/command-replies/".length) as ReplyId);
+    }
     if (url.pathname === "/api/admin/platform-server" || url.pathname.startsWith("/api/admin/platform-server/")) {
       return handlePlatformServer(request, env, url);
     }
