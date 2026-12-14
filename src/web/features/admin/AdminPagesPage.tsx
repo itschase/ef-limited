@@ -877,7 +877,7 @@ export function AdminPagesPage() {
     const isDirty = dirtyTabs[tab];
     return (
       <Card className={cn(isDirty && "border-amber-500/40")}>
-        <CardContent className="flex flex-col gap-3 px-4 pt-3 pb-3 sm:px-4 sm:pt-3 sm:pb-3 @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-between">
+        <div data-slot="page-actions" className="flex flex-col gap-3 px-4 py-3 @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-between">
           <div aria-live="polite" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <FileText className="h-3.5 w-3.5 text-zinc-400" />
             <span>
@@ -934,7 +934,7 @@ export function AdminPagesPage() {
               )}
             </Button>
           </div>
-        </CardContent>
+        </div>
       </Card>
     );
   };
