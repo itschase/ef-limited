@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Reset verified Discord reinstalls
+
+- Reset stale per-server settings and detach old widgets only after Discord confirms removal or a more recent membership start. Leave test designation and delivery history intact.
+
 ## 2026-12-14 - Match Server Manager previews to Features
 
 - Share preview artwork selection for vehicle cards and live widgets, including the deploy confirmation. No changes to Discord delivery.
@@ -514,6 +518,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.13 | 2026-12-14 | Fresh settings after reinstalling the bot
+
+Reinstalling the bot no longer carries over the old alert channel, notification roles, or live widgets.
+
+### Fixes
+
+- Server Manager starts fresh after a verified removal or reinstall. Temporary Discord errors do not clear settings.
 
 ## 2026.12.14.12 | 2026-12-14 | Consistent widget previews
 

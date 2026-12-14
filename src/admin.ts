@@ -7,6 +7,7 @@ import {
   getAllGuildIds,
   getCreatorProfileFromStore,
   getGuildConfig,
+  resetGuildSetupBefore,
   getEmbedConfig,
   getListingHistory,
   getMonitorStatus,
@@ -177,20 +178,40 @@ const BOT_GUILDS_CACHE_STATE_KEY = "cache:bot_guilds";
 const dashboardCacheScope = (env: any) =>
   `${env.PUBLIC_ORIGIN || "local"}:${env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID || "default"}`;
 type BotGuildCache = { guilds: BotGuild[]; fetchedAt: number };
-type GuildControlsCache = { channels: GuildChannelOption[]; roles: GuildRoleOption[] };
+type GuildControlsCache = { channels: GuildChannelOption[]; roles: GuildRoleOption[]; botJoinedAt?: number };
 const botGuildsMemoryCache = new Map<string, BotGuildCache>();
 const guildControlsMemoryCache = new Map<string, { value: GuildControlsCache; cachedAt: number }>();
 const inFlightBotGuilds = new Map<string, Promise<BotGuild[]>>();
 const inFlightGuildControls = new Map<
   string,
-  Promise<{ channels: GuildChannelOption[]; roles: GuildRoleOption[]; error?: string }>
+  Promise<GuildControlsCache & { error?: string }>
 >();
+
+export function readBotJoinedAt(member: DiscordMemberLike | null, botUserId: string): number | undefined {
+  if (!member || !botUserId || (member.user?.id && member.user.id !== botUserId) || typeof member.joined_at !== "string") return;
+  const ms = Date.parse(member.joined_at);
+  return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : undefined;
+}
+
+export async function checkBotMembership(env: any, guildId: string): Promise<number | "absent" | "not-visible" | undefined> {
+  const id = String(env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID || "");
+  if (!env.DISCORD_BOT_TOKEN || !/^\d{17,20}$/.test(id) || !/^\d{17,20}$/.test(guildId)) return;
+  const res = await fetchDiscordWithRetry("https://discord.com/api/v10/guilds/" + guildId + "/members/" + id, {
+    headers: { Authorization: "Bot " + env.DISCORD_BOT_TOKEN },
+    signal: AbortSignal.timeout(6000),
+  }, { maxRetries: 0 });
+  const data = await res.json().catch(() => null);
+  if (res.ok) return readBotJoinedAt(data, id);
+  // Missing Access alone is ambiguous; require a specific Discord error.
+  if (res.status === 404 && (data?.code === 10004 || data?.code === 10007)) return "absent";
+  if (res.status === 403 && data?.code === 50001) return "not-visible";
+}
 
 export async function getGuildControlOptions(
   env: any,
   guildId: string,
   forceRefresh = false
-): Promise<{ channels: GuildChannelOption[]; roles: GuildRoleOption[]; error?: string }> {
+): Promise<GuildControlsCache & { error?: string }> {
   const token = env.DISCORD_BOT_TOKEN;
   if (!token) return { channels: [], roles: [], error: "DISCORD_BOT_TOKEN is not configured." };
 
@@ -216,7 +237,7 @@ export async function getGuildControlOptions(
       let cached: any = null;
       if (db) cached = await getMonitorStateValue(db, cacheKey);
       if (Array.isArray(cached?.channels) && Array.isArray(cached?.roles)) {
-        stale = { channels: cached.channels, roles: cached.roles };
+        stale = { channels: cached.channels, roles: cached.roles, botJoinedAt: cached.botJoinedAt };
         const cachedAt = typeof cached.cachedAt === "number" ? cached.cachedAt : Date.now();
         guildControlsMemoryCache.set(memoryKey, { value: stale, cachedAt });
         if (Date.now() - cachedAt < GUILD_CONTROLS_CACHE_TTL_MS) return stale;
@@ -274,6 +295,8 @@ export async function getGuildControlOptions(
           ? ((await memberResponse.json().catch(() => null)) as DiscordMemberLike | null)
           : null;
 
+      const botJoinedAt = readBotJoinedAt(rawMember, botUserId);
+      if (botJoinedAt) await resetGuildSetupBefore(env, guildId, botJoinedAt);
       const canComputePerms = Boolean(
         rawGuild &&
           typeof rawGuild.id === "string" &&
@@ -330,7 +353,7 @@ export async function getGuildControlOptions(
         return stale ? { ...stale, error } : { channels, roles, error };
       }
 
-      const value = { channels, roles };
+      const value = { channels, roles, botJoinedAt };
       const cachedAt = Date.now();
       guildControlsMemoryCache.set(memoryKey, { value, cachedAt });
       try {
@@ -683,6 +706,7 @@ export async function getBotGuilds(env: any, forceRefresh = false): Promise<BotG
         return cached.guilds;
       }
 
+      const observedAt = Date.now();
       let after = "";
       for (;;) {
         const params = new URLSearchParams({ limit: "200" });
@@ -698,11 +722,40 @@ export async function getBotGuilds(env: any, forceRefresh = false): Promise<BotG
           );
         }
         const page = (await response.json()) as BotGuild[];
+        if (!Array.isArray(page) || page.some(guild => !guild || typeof guild.id !== "string")) {
+          throw new Error("Discord bot guilds list was incomplete.");
+        }
         guilds.push(...page);
         if (page.length < 200) break;
         after = page[page.length - 1].id;
       }
 
+      // The cached roster is from a previous successful full listing. Only
+      // act on missing guilds after another successful full listing and an
+      // independent membership lookup; errors never imply removal.
+      if (db && cached) {
+        const installed = new Set(guilds.map(guild => guild.id));
+        const candidates = cached.guilds.filter(guild => !installed.has(guild.id));
+        let pendingRemoval = false;
+        for (let index = 0; index < candidates.length; index += 4) {
+          await Promise.all(candidates.slice(index, index + 4).map(async prior => {
+            try {
+              const membership = await checkBotMembership(env, prior.id);
+              if (membership === "absent" || membership === "not-visible") {
+                await resetGuildSetupBefore(env, prior.id, observedAt);
+              } else if (typeof membership === "number") {
+                await resetGuildSetupBefore(env, prior.id, membership);
+                pendingRemoval = true;
+              } else pendingRemoval = true;
+            } catch (error) {
+              pendingRemoval = true;
+              console.warn("Could not reconcile a removed Discord installation.", error);
+            }
+          }));
+        }
+        // Retry unconfirmed candidates on the next fresh roster read.
+        if (pendingRemoval) return guilds;
+      }
       const fetchedAt = Date.now();
       cached = { guilds, fetchedAt };
       botGuildsMemoryCache.set(memoryKey, cached);

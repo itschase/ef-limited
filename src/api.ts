@@ -1066,10 +1066,10 @@ export async function handleApiRequest(
     const servers = await Promise.all(
       managedGuilds.map(async (g) => {
         const isInstalled = botGuildIds.has(g.id);
-        const config = await getGuildConfig(env, g.id);
         const controls = isInstalled
           ? await getGuildControlOptions(env, g.id, forceRefresh)
-          : { channels: [], roles: [] };
+          : { channels: [], roles: [], botJoinedAt: undefined };
+        const config = isInstalled ? await getGuildConfig(env, g.id) : null;
 
         const configuredChannel = config?.channelId
           ? controls.channels.find((c) => c.id === config.channelId) || null
@@ -1141,7 +1141,9 @@ export async function handleApiRequest(
             customizations: normalizeCustomizations(config?.customizations),
             automationStatus: automationState ? { eventId: automationState.eventId, error: automationState.error, checkedAt: automationState.checkedAt, lastSuccessAt: automationState.lastSuccessAt, nextStickyAt: automationState.nextStickyAt, failures: automationState.failures } : null,
           },
-          widgets: widgetsByGuild.get(g.id) || [],
+          widgets: isInstalled ? (widgetsByGuild.get(g.id) || []).filter(
+            widget => !controls.botJoinedAt || widget.deployedAt >= controls.botJoinedAt,
+          ) : [],
           channels: controls.channels,
           roles: controls.roles,
           controlsError: controls.error || null,

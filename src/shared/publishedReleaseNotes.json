@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.13",
+    "title": "Fresh settings after reinstalling the bot",
+    "summary": "Reinstalling the bot no longer carries over the old alert channel, notification roles, or live widgets.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [],
+    "fixes": [
+      "Server Manager starts fresh after a verified removal or reinstall. Temporary Discord errors do not clear settings."
+    ]
+  },
+  {
     "version": "2026.12.14.12",
     "title": "Consistent widget previews",
     "summary": "Server Manager previews show the same artwork choices as Features.",
