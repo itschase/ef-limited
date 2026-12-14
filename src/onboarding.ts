@@ -1,13 +1,14 @@
 import { verifyKey } from "discord-interactions";
-import {
-  ensureD1Schema,
-  getMonitorStateValue,
-  setMonitorStateValue,
-} from "./d1";
+import { ensureD1Schema, getMonitorStateValue } from "./d1";
 import { getGuildConfig } from "./kv";
 import {
   buildSetupMessage,
   defaultMessage,
+  defaultAutomation,
+  autoKinds,
+  type AutoKind,
+  type AutoRequest,
+  type Automation,
   type Contact,
   type Overview,
   type Server,
@@ -31,24 +32,38 @@ export async function authorizationEvent(request: Request, env: any) {
   const stamp = request.headers.get("x-signature-timestamp") || "";
   const signature = request.headers.get("x-signature-ed25519") || "";
   const raw = new Uint8Array(await request.arrayBuffer());
-  if (!/^\d+$/.test(stamp) || Math.abs(Date.now() - Number(stamp) * 1000) > 300000 ||
-      !/^[a-f0-9]{128}$/i.test(signature) || !env.DISCORD_PUBLIC_KEY)
-    return new Response(null, {status:401});
-  const valid = await verifyKey(raw, signature, stamp, env.DISCORD_PUBLIC_KEY).catch(() => false);
+  if (
+    !/^\d+$/.test(stamp) ||
+    Math.abs(Date.now() - Number(stamp) * 1000) > 300000 ||
+    !/^[a-f0-9]{128}$/i.test(signature) ||
+    !env.DISCORD_PUBLIC_KEY
+  )
+    return new Response(null, { status: 401 });
+  const valid = await verifyKey(
+    raw,
+    signature,
+    stamp,
+    env.DISCORD_PUBLIC_KEY,
+  ).catch(() => false);
   let body;
   try {
     body = JSON.parse(new TextDecoder().decode(raw));
   } catch {
-    return new Response(null, {status:valid ? 400 : 401});
+    return new Response(null, { status: valid ? 400 : 401 });
   }
   if (!valid) {
-    if (body?.type === 0) console.warn("Discord ping signature rejected", {
-      application: body.application_id === appId(env) ? "expected" : "different or missing"
-    });
-    return new Response(null, {status:401});
+    if (body?.type === 0)
+      console.warn("Discord ping signature rejected", {
+        application:
+          body.application_id === appId(env)
+            ? "expected"
+            : "different or missing",
+      });
+    return new Response(null, { status: 401 });
   }
   if (body?.type === 0 && body.application_id == null) return ack();
-  if (body?.application_id !== appId(env)) return new Response(null, {status:403});
+  if (body?.application_id !== appId(env))
+    return new Response(null, { status: 403 });
   if (body.type === 0) return ack();
   const event = body.event,
     data = event?.data;
@@ -61,14 +76,26 @@ export async function authorizationEvent(request: Request, env: any) {
   if (!Number.isFinite(at)) return ack();
   if (event.type === "APPLICATION_DEAUTHORIZED") {
     await ensureD1Schema(env.DB);
+    await env.DB.prepare(
+      "UPDATE setup_auto SET state='cancelled' WHERE recipient=? AND created<=? AND state IN ('waiting','queued')",
+    )
+      .bind(data.user.id, at)
+      .run();
     // Discord identifies the person, not a guild. Keep newer requests on retries.
     await env.DB.prepare(
       "UPDATE setup_permission SET expires=0 WHERE recipient=? AND expires>0 AND expires<=?",
-    ).bind(data.user.id, at + week).run();
+    )
+      .bind(data.user.id, at + week)
+      .run();
     return ack();
   }
-  if (event.type !== "APPLICATION_AUTHORIZED" || data.integration_type !== 0 ||
-      !data.scopes?.includes("bot") || !snowflake(data.guild?.id)) return ack();
+  if (
+    event.type !== "APPLICATION_AUTHORIZED" ||
+    data.integration_type !== 0 ||
+    !data.scopes?.includes("bot") ||
+    !snowflake(data.guild?.id)
+  )
+    return ack();
   await ensureD1Schema(env.DB);
   await env.DB.prepare(
     `INSERT INTO setup_install(guild,recipient,name,at) VALUES(?,?,?,?)
@@ -76,6 +103,12 @@ export async function authorizationEvent(request: Request, env: any) {
     WHERE excluded.at>setup_install.at`,
   )
     .bind(data.guild.id, data.user.id, data.user.username, at)
+    .run();
+  await env.DB.prepare(
+    `UPDATE setup_auto SET state='queued',due=?+delay
+    WHERE guild=? AND recipient=? AND state='waiting' AND created BETWEEN ? AND ?`,
+  )
+    .bind(at, data.guild.id, data.user.id, at - 3600000, at)
     .run();
   return ack();
 }
@@ -90,6 +123,7 @@ export async function setupPermission(
 ) {
   await ensureD1Schema(db);
   const now = Date.now();
+  if (!allow) await cancelAutomatic(db, guild, user);
   await db
     .prepare(
       `INSERT INTO setup_permission(guild,recipient,token,expires) VALUES(?,?,?,?)
@@ -178,29 +212,49 @@ const setupEvents = ["APPLICATION_AUTHORIZED", "APPLICATION_DEAUTHORIZED"];
 
 async function eventConnection(env: any, connect: boolean) {
   const origin = env.PUBLIC_ORIGIN;
-  if (!origin || new URL(origin).protocol !== "https:") return fail("Configure the public HTTPS origin first.");
+  if (!origin || new URL(origin).protocol !== "https:")
+    return fail("Configure the public HTTPS origin first.");
   const url = new URL("/discord/events", origin).href;
   const app = await lookup(env, "/applications/@me");
   if (app.id !== appId(env) || app.verify_key !== env.DISCORD_PUBLIC_KEY)
-    return fail("The bot application's ID or public key does not match this deployment.");
+    return fail(
+      "The bot application's ID or public key does not match this deployment.",
+    );
   if (app.event_webhooks_url && app.event_webhooks_url !== url)
-    return fail("Discord already uses a different webhook URL. Review it in the Developer Portal before changing it.");
-  const active = (value: any) => value.event_webhooks_url === url && value.event_webhooks_status === 2 &&
-    setupEvents.every(type => value.event_webhooks_types?.includes(type));
-  if (!connect || active(app)) return reply({connected:active(app)});
+    return fail(
+      "Discord already uses a different webhook URL. Review it in the Developer Portal before changing it.",
+    );
+  const active = (value: any) =>
+    value.event_webhooks_url === url &&
+    value.event_webhooks_status === 2 &&
+    setupEvents.every((type) => value.event_webhooks_types?.includes(type));
+  if (!connect || active(app)) return reply({ connected: active(app) });
   const result = await fetch("https://discord.com/api/v10/applications/@me", {
-    method:"PATCH",
-    headers:{Authorization:"Bot " + env.DISCORD_BOT_TOKEN, "Content-Type":"application/json"},
-    body:JSON.stringify({
-      event_webhooks_url:url,
-      event_webhooks_status:2,
-      event_webhooks_types:[...new Set([...(app.event_webhooks_types || []), ...setupEvents])],
+    method: "PATCH",
+    headers: {
+      Authorization: "Bot " + env.DISCORD_BOT_TOKEN,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      event_webhooks_url: url,
+      event_webhooks_status: 2,
+      event_webhooks_types: [
+        ...new Set([...(app.event_webhooks_types || []), ...setupEvents]),
+      ],
     }),
-    signal:AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(12000),
   });
-  if (!result.ok) return fail("Discord rejected webhook setup (HTTP " + result.status + "). Check the application's Webhooks page.");
-  if (!active(await result.json())) return fail("Discord did not confirm both subscriptions. Check the connection again.");
-  return reply({connected:true});
+  if (!result.ok)
+    return fail(
+      "Discord rejected webhook setup (HTTP " +
+        result.status +
+        "). Check the application's Webhooks page.",
+    );
+  if (!active(await result.json()))
+    return fail(
+      "Discord did not confirm both subscriptions. Check the connection again.",
+    );
+  return reply({ connected: true });
 }
 
 async function settings(db: D1Database) {
@@ -208,6 +262,7 @@ async function settings(db: D1Database) {
     (await getMonitorStateValue<Overview["settings"]>(db, key)) || {
       enabled: false,
       message: defaultMessage,
+      automation: defaultAutomation,
     }
   );
 }
@@ -244,6 +299,7 @@ export async function onboardingApi(
   try {
     await ensureD1Schema(db);
     const config = await settings(db);
+    const automation = config.automation ?? defaultAutomation;
     const admin = {
       id: primary,
       name: user.username,
@@ -251,8 +307,10 @@ export async function onboardingApi(
     };
     if (request.method === "GET") {
       const [guilds, mine] = await Promise.all([list(), managed(primary)]);
-      const ids = new Set(mine.map(server => server.id));
-      const testServers = guilds.filter(g => ids.has(g.id)).map(({id,name}) => ({id,name}));
+      const ids = new Set(mine.map((server) => server.id));
+      const testServers = guilds
+        .filter((g) => ids.has(g.id))
+        .map(({ id, name }) => ({ id, name }));
       const states = await db
         .prepare(
           "SELECT guild_id, channel_id, environment, config_json FROM guilds",
@@ -298,11 +356,27 @@ export async function onboardingApi(
       const history = (
         await db
           .prepare(
-            "SELECT guild,recipient,name,at,status,test FROM setup_attempt ORDER BY at DESC",
+            "SELECT a.guild,a.recipient,a.name,a.at,a.status,a.test,q.kind FROM setup_attempt a LEFT JOIN setup_auto q ON q.token=a.token ORDER BY a.at DESC",
           )
           .all<Attempt>()
       ).results;
-      return reply({ applicationId: appId(env), servers, testServers, admin, settings: config, history, origin });
+      const queue = (
+        await db
+          .prepare(
+            "SELECT * FROM setup_auto WHERE state IN ('waiting','queued') ORDER BY due",
+          )
+          .all<AutoRequest>()
+      ).results;
+      return reply({
+        applicationId: appId(env),
+        servers,
+        testServers,
+        admin,
+        settings: { ...config, automation },
+        history,
+        queue,
+        origin,
+      });
     }
     if (request.method !== "POST") return fail("Method not allowed", 405);
     const body = (await request.json()) as any;
@@ -316,6 +390,7 @@ export async function onboardingApi(
             "testServerId",
             "message",
             "enabled",
+            "automation",
             "guild",
             "target",
             "review",
@@ -326,18 +401,59 @@ export async function onboardingApi(
       return fail("Invalid request", 400);
     const { action, guild, target } = body;
     if (action === "checkEvents" || action === "connectEvents") {
-      if (Object.keys(body).length !== 1) return fail("Unexpected connection options.", 400);
-      try { return await eventConnection(env, action === "connectEvents"); }
-      catch { return fail("Could not confirm Discord settings. Check the connection again.", 503); }
+      if (Object.keys(body).length !== 1)
+        return fail("Unexpected connection options.", 400);
+      try {
+        return await eventConnection(env, action === "connectEvents");
+      } catch {
+        return fail(
+          "Could not confirm Discord settings. Check the connection again.",
+          503,
+        );
+      }
     }
     if (action === "save") {
       if (typeof body.enabled !== "boolean")
         return fail("Choose a delivery mode.", 400);
       buildSetupMessage(body.message, "Sample server", origin, false);
-      await setMonitorStateValue(db, key, {
+      const next: Automation =
+        body.automation === undefined ? automation : body.automation;
+      if (
+        !next ||
+        !Number.isInteger(next.delayMinutes) ||
+        next.delayMinutes < 5 ||
+        next.delayMinutes > 8640
+      )
+        return fail(
+          "Choose a reminder delay between 5 minutes and 6 days.",
+          400,
+        );
+      for (const kind of autoKinds) {
+        if (typeof next[kind]?.enabled !== "boolean")
+          return fail("Invalid automatic delivery mode.", 400);
+        buildSetupMessage(next[kind].message, "Sample server", origin, false);
+      }
+      const saved = {
         enabled: body.enabled,
         message: body.message,
-      });
+        automation: next,
+      };
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO monitor_state(key,updated_at,value_json) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET updated_at=excluded.updated_at,value_json=excluded.value_json",
+          )
+          .bind(key, Date.now(), JSON.stringify(saved)),
+        ...autoKinds
+          .filter((k) => !next[k].enabled)
+          .map((k) =>
+            db
+              .prepare(
+                "UPDATE setup_auto SET state='cancelled' WHERE kind=? AND state IN ('waiting','queued')",
+              )
+              .bind(k),
+          ),
+      ]);
       return reply({ ok: true });
     }
     const test = action === "test";
@@ -347,16 +463,21 @@ export async function onboardingApi(
     let contact: Contact = admin,
       name = "Sample server",
       token = crypto.randomUUID() as string;
-    if (!test && "testServerId" in body) return fail("Invalid test selection.", 400);
+    if (!test && "testServerId" in body)
+      return fail("Invalid test selection.", 400);
     if (test) {
       if ("guild" in body || "target" in body || "review" in body)
         return fail("Test recipient cannot be changed.", 400);
       if ("testServerId" in body) {
         const id = body.testServerId;
-        if (!snowflake(id) || !(await managed(primary)).some(server => server.id === id))
+        if (
+          !snowflake(id) ||
+          !(await managed(primary)).some((server) => server.id === id)
+        )
           return fail("Select a server you manage.", 403);
         const server = await lookup(env, "/guilds/" + id);
-        if (server.id !== id || !server.name) return fail("Server unavailable.");
+        if (server.id !== id || !server.name)
+          return fail("Server unavailable.");
         name = server.name;
       }
     } else {
@@ -465,37 +586,7 @@ export async function onboardingApi(
       return fail(
         "Already sent, pending, or no longer eligible. Refresh and review delivery history.",
       );
-    let status = "Failed";
-    try {
-      const dm = await discord(env, "/users/@me/channels", {
-        recipient_id: contact.id,
-      });
-      if (dm.ok) {
-        const channel = (await dm.json()) as any;
-        if (snowflake(channel.id)) {
-          status = "Uncertain";
-          const result = await discord(
-            env,
-            "/channels/" + channel.id + "/messages",
-            payload,
-          );
-          if (result.ok) status = "Accepted";
-          else if (result.status < 500)
-            status =
-              result.status === 403
-                ? "Blocked"
-                : result.status === 429
-                  ? "Rate limited"
-                  : "Rejected";
-        }
-      } else status = dm.status === 403 ? "Blocked" : "Failed";
-    } catch {
-      /* Never retry a potentially accepted message POST. */
-    }
-    await db
-      .prepare("UPDATE setup_attempt SET status=? WHERE token=?")
-      .bind(status, token)
-      .run();
+    const status = await deliver(env, db, token, contact.id, payload);
     return reply({ status });
   } catch (error) {
     return fail(
@@ -506,4 +597,258 @@ export async function onboardingApi(
       503,
     );
   }
+}
+
+async function deliver(
+  env: any,
+  db: D1Database,
+  token: string,
+  recipient: string,
+  payload: ReturnType<typeof buildSetupMessage>,
+  stillEligible?: () => Promise<boolean>,
+) {
+  let status = "Failed";
+  try {
+    const dm = await discord(env, "/users/@me/channels", {
+      recipient_id: recipient,
+    });
+    if (dm.ok) {
+      const channel = (await dm.json()) as any;
+      if (snowflake(channel.id)) {
+        if (stillEligible && !(await stillEligible())) {
+          await db
+            .prepare(
+              "UPDATE setup_attempt SET status='Cancelled' WHERE token=?",
+            )
+            .bind(token)
+            .run();
+          return "Cancelled";
+        }
+        status = "Uncertain";
+        const result = await discord(
+          env,
+          "/channels/" + channel.id + "/messages",
+          payload,
+        );
+        if (result.ok) status = "Accepted";
+        else if (result.status < 500)
+          status =
+            result.status === 403
+              ? "Blocked"
+              : result.status === 429
+                ? "Rate limited"
+                : "Rejected";
+      }
+    } else status = dm.status === 403 ? "Blocked" : "Failed";
+  } catch {
+    /* Never retry a potentially accepted message POST. */
+  }
+  await db
+    .prepare("UPDATE setup_attempt SET status=? WHERE token=?")
+    .bind(status, token)
+    .run();
+  return status;
+}
+
+export async function setupOptions(db: D1Database) {
+  const auto = (await settings(db)).automation ?? defaultAutomation;
+  return {
+    welcome: auto.welcome.enabled,
+    reminder: auto.reminder.enabled,
+    delayMinutes: auto.delayMinutes,
+  };
+}
+
+export async function cancelAutomatic(
+  db: D1Database,
+  guild: string,
+  user: string,
+) {
+  await db
+    .prepare(
+      "UPDATE setup_auto SET state='cancelled' WHERE guild=? AND recipient=? AND state IN ('waiting','queued')",
+    )
+    .bind(guild, user)
+    .run();
+}
+
+export async function requestAutomatic(
+  db: D1Database,
+  guild: string,
+  user: string,
+  kind: AutoKind,
+  delayMinutes: number,
+  waiting: boolean,
+  requestId: string,
+) {
+  const config = await settings(db);
+  const auto = config.automation;
+  if (
+    !autoKinds.includes(kind) ||
+    !auto?.[kind].enabled ||
+    delayMinutes !== (kind === "welcome" ? 0 : auto.delayMinutes)
+  )
+    return "That option changed. Refresh your setup choices.";
+  const now = Date.now(),
+    delay = delayMinutes * 60000;
+  const result = await db
+    .prepare(
+      `INSERT OR IGNORE INTO setup_auto(token,guild,recipient,kind,created,delay,due,state)
+    SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
+    AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment='test'))`,
+    )
+    .bind(
+      kind + ":" + requestId,
+      guild,
+      user,
+      kind,
+      now,
+      delay,
+      waiting ? null : now + delay,
+      waiting ? "waiting" : "queued",
+      key,
+      JSON.stringify(config),
+      guild,
+    )
+    .run();
+  if (!result.meta.changes) return "Already requested or no longer available.";
+  return waiting
+    ? "Request saved. Invite the bot within an hour using this account."
+    : "Requested one " +
+        kind +
+        " DM if you are the installer or owner and still need a channel. Cancel in /help.";
+}
+
+export async function processSetupMessages(env: any) {
+  const db: D1Database = env.DB;
+  await ensureD1Schema(db);
+  const now = Date.now();
+  const rows = await db
+    .prepare(
+      `SELECT * FROM setup_auto WHERE
+    (state='queued' AND due<=? AND retry_at<=?) OR (state='waiting' AND created<?) ORDER BY due LIMIT 4`,
+    )
+    .bind(now, now, now - 3600000)
+    .all<AutoRequest>();
+  for (const row of rows.results) {
+    try {
+      await processOne(env, db, row, now);
+    } catch {
+      await db
+        .prepare(
+          "UPDATE setup_auto SET retry_at=? WHERE token=? AND state='queued'",
+        )
+        .bind(now + 300000, row.token)
+        .run();
+      console.warn("Setup request verification unavailable.");
+    }
+  }
+}
+
+async function processOne(
+  env: any,
+  db: D1Database,
+  row: AutoRequest,
+  now: number,
+) {
+  const { guild, recipient, token, kind } = row;
+  const finish = async (state: string) =>
+    db
+      .prepare(
+        "UPDATE setup_auto SET state=? WHERE token=? AND state IN ('waiting','queued')",
+      )
+      .bind(state, token)
+      .run();
+  if (row.due === null || now > row.due + 3600000) return finish("expired");
+  const previous = await db
+    .prepare("SELECT status,at FROM setup_attempt WHERE token=?")
+    .bind(token)
+    .first<{ status: string; at: number }>();
+  if (previous) {
+    if (previous.status !== "Pending" || now - previous.at > 120000)
+      await finish("processed");
+    return;
+  }
+  const config = await settings(db);
+  if (!config.automation?.[kind]?.enabled) return finish("cancelled");
+  const cfg = await getGuildConfig(env, guild);
+  if (cfg?.channelId || cfg?.environment === "test") return finish("cancelled");
+  const { info, owner, installer, joined } = await verifiedContacts(env, guild);
+  const contact =
+    owner.id === recipient
+      ? owner
+      : installer?.id === recipient
+        ? installer
+        : null;
+  if (!contact || joined > row.due - row.delay + 60000)
+    return finish("ineligible");
+  if (owner.id !== recipient) {
+    const member = await lookup(
+      env,
+      "/guilds/" + guild + "/members/" + recipient,
+    );
+    if (
+      !info.roles.some(
+        (role: any) =>
+          (role.id === guild || member.roles.includes(role.id)) &&
+          (BigInt(role.permissions) & 40n) !== 0n,
+      )
+    )
+      return finish("ineligible");
+  }
+  const payload = buildSetupMessage(
+    config.automation[kind].message,
+    info.name,
+    env.PUBLIC_ORIGIN,
+    false,
+    guild,
+  );
+  // Recheck the request, settings and destination together with the unique send claim.
+  const gate = `EXISTS(SELECT 1 FROM setup_auto WHERE token=? AND state='queued')
+    AND EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
+    AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment<>'production' OR NOT json_valid(config_json)))`;
+  const args = [token, key, JSON.stringify(config), guild];
+  const claim = await db
+    .prepare(
+      `INSERT OR IGNORE INTO setup_attempt(token,guild,recipient,name,at,status,test)
+    SELECT ?,?,?,?,?,'Pending',0 WHERE ${gate}
+    AND NOT EXISTS(SELECT 1 FROM setup_attempt a LEFT JOIN setup_auto q ON a.token=q.token
+      WHERE a.guild=? AND a.test=0 AND a.at>=? AND a.status IN ('Pending','Accepted','Uncertain','Blocked')
+      AND (q.kind IS NULL OR q.kind=? OR a.status IN ('Pending','Uncertain','Blocked')))`,
+    )
+    .bind(
+      token,
+      guild,
+      recipient,
+      contact.name,
+      now,
+      ...args,
+      guild,
+      joined,
+      kind,
+    )
+    .run();
+  if (!claim.meta.changes) {
+    if (
+      !(await db
+        .prepare("SELECT 1 FROM setup_attempt WHERE token=?")
+        .bind(token)
+        .first())
+    )
+      await finish("suppressed");
+    return;
+  }
+  await deliver(
+    env,
+    db,
+    token,
+    recipient,
+    payload,
+    async () =>
+      !!(await db
+        .prepare("SELECT 1 WHERE " + gate)
+        .bind(...args)
+        .first()),
+  );
+  await finish("processed");
 }

@@ -21,6 +21,12 @@ const SCHEMA_STATEMENTS = [
     guild TEXT NOT NULL, recipient TEXT NOT NULL, token TEXT NOT NULL, expires INTEGER NOT NULL,
     PRIMARY KEY(guild, recipient)
   )`,
+  `CREATE TABLE IF NOT EXISTS setup_auto (
+    token TEXT PRIMARY KEY, guild TEXT NOT NULL, recipient TEXT NOT NULL, kind TEXT NOT NULL,
+    created INTEGER NOT NULL, delay INTEGER NOT NULL, due INTEGER, state TEXT NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS setup_due ON setup_auto(state,due)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS setup_one_request ON setup_auto(guild,recipient,kind) WHERE state IN ('waiting','queued')`,
   `CREATE TABLE IF NOT EXISTS setup_attempt (
     token TEXT PRIMARY KEY, guild TEXT NOT NULL, recipient TEXT NOT NULL, name TEXT NOT NULL,
     at INTEGER NOT NULL, status TEXT NOT NULL, test INTEGER NOT NULL

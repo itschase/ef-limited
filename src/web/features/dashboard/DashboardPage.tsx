@@ -1111,6 +1111,15 @@ export function DashboardPage() {
     });
   }, [filter, search, servers]);
 
+  const setup = data?.setupOptions;
+  const setupRequest = useMutation({
+    mutationFn: ({id,kind}:{id:string;kind:string}) =>
+      apiFetch<{message:string}>(`/api/dashboard/servers/${id}/setup-dm`,{
+        method:"POST",body:JSON.stringify({kind,delayMinutes:kind==="reminder"?setup?.delayMinutes:0})
+      }),
+    onSuccess: result=>toast.info(result.message),
+    onError: error=>toast.error(error.message),
+  });
   const refreshLive = async () => {
     try {
       const refreshed = await apiFetch<DashboardServersResponse>(
@@ -1345,6 +1354,16 @@ export function DashboardPage() {
                   </div>
                 </div>
 
+                {!server.isInstalled && server.status === "not_installed" && (setup?.welcome || setup?.reminder) && (
+                  <div className="space-y-2 border-t p-4 text-xs">
+                    <p>Optional private setup messages for {server.name}. Request before inviting the bot. Only this account can receive them, and only while no alert channel is set.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {setup.welcome && <Button size="sm" variant="outline" disabled={setupRequest.isPending} onClick={()=>setupRequest.mutate({id:server.id,kind:"welcome"})}>DM me after install</Button>}
+                      {setup.reminder && <Button size="sm" variant="outline" disabled={setupRequest.isPending} onClick={()=>setupRequest.mutate({id:server.id,kind:"reminder"})}>Remind me after {setup.delayMinutes} min</Button>}
+                      <Button size="sm" variant="ghost" disabled={setupRequest.isPending} onClick={()=>setupRequest.mutate({id:server.id,kind:"cancel"})}>Cancel requests</Button>
+                    </div>
+                  </div>
+                )}
                 {server.isInstalled && isExpanded && (
                   <ServerConfigPanel
                     key={requested === server.id ? "settings-link" : "manual"}

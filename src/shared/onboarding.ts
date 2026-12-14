@@ -20,6 +20,38 @@ export const defaultMessage = {
   storeButtonLabel: "Open dashboard",
 };
 export type Message = typeof defaultMessage;
+export const autoKinds = ["welcome", "reminder"] as const;
+export type AutoKind = (typeof autoKinds)[number];
+export const defaultAutomation = {
+  welcome: {
+    enabled: false,
+    message: {
+      ...defaultMessage,
+      titlePrefix: "Welcome to Everfall Limited Watcher, {server_name}!",
+    },
+  },
+  reminder: {
+    enabled: false,
+    message: {
+      ...defaultMessage,
+      titlePrefix: "Finish setting up alerts for {server_name}",
+      customDescription:
+        "You asked for a reminder if your server still needed an alert channel. Here's how to finish setup.",
+    },
+  },
+  delayMinutes: 1440,
+};
+export type Automation = typeof defaultAutomation;
+export type AutoRequest = {
+  guild: string;
+  recipient: string;
+  kind: AutoKind;
+  due: number | null;
+  token: string;
+  created: number;
+  delay: number;
+  state: string;
+};
 export type Contact = { id: string; name: string; source: string };
 export type Attempt = {
   guild: string;
@@ -28,6 +60,7 @@ export type Attempt = {
   at: number;
   status: string;
   test: number;
+  kind?: AutoKind;
 };
 export type Server = {
   id: string;
@@ -43,8 +76,9 @@ export type Overview = {
   servers: Server[];
   testServers: { id: string; name: string }[];
   history: Attempt[];
+  queue: AutoRequest[];
   admin: Contact;
-  settings: { enabled: boolean; message: Message };
+  settings: { enabled: boolean; message: Message; automation: Automation };
   origin: string;
 };
 
@@ -109,7 +143,10 @@ export function buildSetupMessage(
             type: 2,
             style: 5,
             label: render(template.storeButtonLabel, 80),
-            url: new URL(serverId ? serverSettingsPath(serverId) : "/dashboard", origin).href,
+            url: new URL(
+              serverId ? serverSettingsPath(serverId) : "/dashboard",
+              origin,
+            ).href,
           },
         ],
       },
