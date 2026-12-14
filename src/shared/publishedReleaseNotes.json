@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.4",
+    "title": "Cancel pending setup requests on disconnect",
+    "summary": "When Discord reports that you revoked access, pending setup requests are cancelled across your servers.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Your servers keep their channel and role settings. You can request help again later."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.3",
     "title": "Copy setup details in one click",
     "summary": "Administrators can copy the Webhook Events URL directly from Onboarding.",

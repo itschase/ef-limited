@@ -45,21 +45,23 @@ export async function authorizationEvent(request: Request, env: any) {
     return new Response(null, { status: 403 });
   const event = body.event,
     data = event?.data;
-  if (
-    body.type !== 1 ||
-    event?.type !== "APPLICATION_AUTHORIZED" ||
-    data?.integration_type !== 0 ||
-    !data.scopes?.includes("bot") ||
-    !snowflake(data.guild?.id) ||
-    !snowflake(data.user?.id)
-  )
-    return ack();
+  if (body.type !== 1 || !snowflake(data?.user?.id)) return ack();
   const at = Date.parse(
     /[zZ]|[+-]\d\d:\d\d$/.test(event.timestamp)
       ? event.timestamp
       : event.timestamp + "Z",
   );
   if (!Number.isFinite(at)) return ack();
+  if (event.type === "APPLICATION_DEAUTHORIZED") {
+    await ensureD1Schema(env.DB);
+    // Discord identifies the person, not a guild. Keep newer requests on retries.
+    await env.DB.prepare(
+      "UPDATE setup_permission SET expires=0 WHERE recipient=? AND expires>0 AND expires<=?",
+    ).bind(data.user.id, at + week).run();
+    return ack();
+  }
+  if (event.type !== "APPLICATION_AUTHORIZED" || data.integration_type !== 0 ||
+      !data.scopes?.includes("bot") || !snowflake(data.guild?.id)) return ack();
   await ensureD1Schema(env.DB);
   await env.DB.prepare(
     `INSERT INTO setup_install(guild,recipient,name,at) VALUES(?,?,?,?)

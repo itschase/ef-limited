@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Cancel setup permissions on Discord deauthorization
+
+- Apply signed user revocations to requests issued before the event, preserving newer requests, guild configuration and send history.
+
 ## 2026-12-14 - Shared admin copy controls
 
 - Reuse clipboard feedback for onboarding, bot configuration and monitoring. Copy the exact command JSON shown in the preview.
@@ -481,6 +485,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.4 | 2026-12-14 | Cancel pending setup requests on disconnect
+
+When Discord reports that you revoked access, pending setup requests are cancelled across your servers.
+
+### Improvements
+
+- Your servers keep their channel and role settings. You can request help again later.
 
 ## 2026.12.14.3 | 2026-12-14 | Copy setup details in one click
 
