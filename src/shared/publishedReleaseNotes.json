@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.10",
+    "title": "Align the page editing toolbar",
+    "summary": "The current page label and actions are easier to scan.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [],
+    "fixes": [
+      "Centered the page label, reset button and save controls."
+    ]
+  },
+  {
     "version": "2026.12.14.9",
     "title": "Write longer website stories",
     "summary": "Write multi-paragraph About copy and longer custom sections without the old short text limits.",
