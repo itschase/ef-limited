@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.14.16",
+    "title": "One Invite Bot button",
+    "summary": "Server Manager no longer opens a separate prompt to invite the bot.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "The note explains the limited setup DMs you agree to when you click Invite Bot. Uncheck the option to invite without DMs.",
+      "New-install links on the website lead to the same Server Manager flow."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.15",
     "title": "Keep no-DM invites quiet",
     "summary": "Choosing Invite without DMs cancels an unused messaging choice from an earlier invite attempt.",

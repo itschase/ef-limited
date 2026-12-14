@@ -1,4 +1,4 @@
-import { buildGuildInstallUrl } from "../../../shared/discordInstall";
+import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -103,9 +103,7 @@ export function HomePage() {
   const homePageCopy =
     presentationData?.pages?.home || DEFAULT_SITE_PAGES_CONFIG.home;
 
-  const botInstallUrl =
-    session?.inviteUrl ||
-    buildGuildInstallUrl();
+  const botInstallUrl = SERVER_MANAGER_INVITE_PATH;
 
   const openInspect = (listing: ListingItem) => {
     setModalImgIdx(0);
