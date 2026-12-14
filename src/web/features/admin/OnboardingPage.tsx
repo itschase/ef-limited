@@ -132,6 +132,7 @@ function Workspace({
   const testServer = data.testServers.find((s) => s.id === testServerId);
   const [test, setTest] = useState(false);
   const [repeat, acknowledge] = useState(false);
+  const [directPermission, confirmDirectPermission] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
   const [template, setTemplate] = useState<"manual" | AutoKind>("reminder");
   const [dispatch, setDispatch] = useState<"manual" | AutoKind>("reminder");
@@ -158,6 +159,7 @@ function Workspace({
   const contact = test ? data.admin : selected?.[target];
   const token = contact && selected?.grants[contact.id];
   const invitePermission = token?.startsWith("invite:reminder:") === true;
+  const canAttest = !test && !token && !!contact && selected?.directPermissionAvailable === true && dispatch === "reminder";
   const previous = data.history.filter(
     (h) =>
       Boolean(h.test) === test &&
@@ -172,6 +174,7 @@ function Workspace({
     select(null);
     setTest(false);
     acknowledge(false);
+    confirmDirectPermission(false);
   };
   const review = useMutation({
     mutationFn: async (server: Server) => ({
@@ -188,6 +191,7 @@ function Workspace({
           : "owner",
       );
       setDispatch("reminder");
+      confirmDirectPermission(false);
       select(server);
       void refresh();
     },
@@ -211,6 +215,7 @@ function Workspace({
                 target,
                 guild: selected?.id,
                 review: { id: contact?.id, token, name: selected?.name },
+                ...(canAttest && directPermission ? { directPermission: true } : {}),
                 template: dispatch,
               }),
       }),
@@ -741,7 +746,7 @@ function Workspace({
               <select
                 className="w-full rounded-md border bg-background p-2"
                 value={dispatch}
-                onChange={(e) => setDispatch(e.target.value as typeof dispatch)}
+                onChange={(e) => { setDispatch(e.target.value as typeof dispatch); confirmDirectPermission(false); }}
               >
                 <option value="reminder">Incomplete setup reminder</option>
                 <option value="welcome" disabled={invitePermission}>Welcome DM</option>
@@ -768,6 +773,7 @@ function Workspace({
                       choose(role);
                       if (person && selected.grants[person.id]?.startsWith("invite:reminder:")) setDispatch("reminder");
                       acknowledge(false);
+                      confirmDirectPermission(false);
                     }}
                   />
                   <span>
@@ -786,6 +792,13 @@ function Workspace({
                 </label>
               );
             })}
+          {canAttest && (
+            <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
+              <input type="checkbox" className="mt-1" checked={directPermission}
+                onChange={(event) => confirmDirectPermission(event.target.checked)} />
+              <span>I received this recipient’s explicit permission to send this one-time setup DM, verbally or in writing.</span>
+            </label>
+          )}
           {contact && (
             <strong>
               To {contact.name} ·{" "}
@@ -840,7 +853,7 @@ function Workspace({
               busy ||
               !contact ||
               (warned && (!test || !repeat)) ||
-              (!test && (!token || dirty || !data.settings.enabled))
+              (!test && ((!token && !(canAttest && directPermission)) || dirty || !data.settings.enabled))
             }
             onClick={() => submit.mutate(test ? "test" : "send")}
           >
