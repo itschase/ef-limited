@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.14",
+    "title": "Choose setup DMs when inviting the bot",
+    "summary": "There is no separate command to run when you allow setup DMs from Server Manager.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Get a welcome DM when the bot joins, plus a reminder only if you have not picked an alert channel by the end of the delay. You can also invite without DMs."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.13",
     "title": "Fresh settings after reinstalling the bot",
     "summary": "Reinstalling the bot no longer carries over the old alert channel, notification roles, or live widgets.",

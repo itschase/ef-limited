@@ -745,7 +745,7 @@ export async function setGuildConfig(env: any, guildId: string, cfg: GuildConfig
       )
       .run();
     if (cfg.channelId || cfg.environment === "test") {
-      await db.prepare("UPDATE setup_auto SET state='cancelled' WHERE guild=? AND state IN ('waiting','queued')").bind(guildId).run();
+      await db.prepare("UPDATE setup_auto SET state='cancelled' WHERE guild=? AND state IN ('waiting','queued') AND (?=1 OR kind='reminder' OR token NOT LIKE 'invite:%')").bind(guildId, cfg.environment === "test" ? 1 : 0).run();
     }
     if (revision) {
       await releaseQueueRequest(env, "/destination/confirm", { guildId, revision, destination: getReleaseDestination(cfg) });
