@@ -48,11 +48,10 @@ export function websiteDraftErrors(
       if (
         typeof item.title !== "string" ||
         item.title.length > 160 ||
-        typeof item.body !== "string" ||
-        item.body.length > 2400
+        typeof item.body !== "string"
       )
         errors.push(
-          `${label}: section headings or text exceed the supported length.`,
+          `${label}: use a section heading of up to 160 characters and a text body.`,
         );
       if (item.buttonUrl && !safePageDestination(item.buttonUrl))
         errors.push(
