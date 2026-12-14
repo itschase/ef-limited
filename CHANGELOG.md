@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Align Pages editor controls
+
+- Give the page status and actions symmetric vertical padding without changing other cards.
+
 ## 2026-12-14 - Long-form website copy
 
 - Remove per-field body truncation in About and reusable page sections. Keep the existing publication size guard and safe text handling.
@@ -502,6 +506,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.10 | 2026-12-14 | Align the page editing toolbar
+
+The current page label and actions are easier to scan.
+
+### Fixes
+
+- Centered the page label, reset button and save controls.
 
 ## 2026.12.14.9 | 2026-12-14 | Write longer website stories
 
