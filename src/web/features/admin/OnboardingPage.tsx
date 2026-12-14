@@ -1,3 +1,4 @@
+import { CopyValue } from "@/components/common/CopyValue";
 import { useSession } from "@/features/auth/useAuthActions";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -258,14 +259,17 @@ function Workspace({
             current ownership and available installation records. Requests
             expire after seven days.
           </p>
+          <div className="min-w-0 space-y-1.5">
+            <h3 className="text-sm font-medium">Webhook Events URL</h3>
+            <CopyValue label="Webhook Events URL" value={new URL("/discord/events", data.origin).href} />
+          </div>
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">
               How installer identification works
             </summary>
             <p className="mt-2 break-words">
               For future installs, subscribe to Application Authorized in the
-              Discord Developer Portal using the Webhook Events URL{" "}
-              <code>{data.origin}/discord/events</code>. For older installs we
+              Discord Developer Portal using the URL above. For older installs we
               check available bot-add audit records. If no record is available,
               only a verified owner can receive a requested message.
             </p>
@@ -286,7 +290,7 @@ function Workspace({
                     <p className="text-sm font-medium">Setup DM requested</p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    {server.id} · {server.status}
+                    <CopyValue inline label="Server ID" value={server.id} /> · {server.status}
                   </p>
                 </div>
                 <div className="min-w-48 flex-1">
@@ -461,7 +465,7 @@ function Workspace({
                       h.guild}
                 </strong>
                 <p>
-                  {h.name} · {h.recipient}
+                  {h.name} · <CopyValue inline label="Recipient ID" value={h.recipient} />
                 </p>
               </div>
               <div>
@@ -533,7 +537,7 @@ function Workspace({
             })}
           {contact && (
             <strong>
-              To {contact.name} · {contact.id}
+              To {contact.name} · <CopyValue inline label="Recipient ID" value={contact.id} />
             </strong>
           )}
           <Preview

@@ -1,3 +1,4 @@
+import { CopyValue } from "@/components/common/CopyValue";
 import { ConfirmOperation } from "@/components/common/ConfirmOperation";
 import { ActionMenu } from "@/components/common/ActionMenu";
 import { QueryState } from "@/components/common/QueryState";
@@ -14,7 +15,6 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
-  Copy,
   Database,
   ExternalLink,
   HardDrive,
@@ -63,11 +63,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { RichPresenceControls } from "./RichPresenceControls";
 
 export const ADMIN_BOT_KEY = ["admin-bot-state"] as const;
@@ -261,14 +256,28 @@ export function AdminBotPage() {
     },
   });
 
-  const copyText = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast.success(`${label} copied to clipboard.`);
-    } catch {
-      toast.error("Unable to copy to clipboard.");
-    }
-  };
+  const commandJson = selectedCommand ? JSON.stringify(
+      {
+        name: selectedCommand.name,
+        type: selectedCommand.type ?? 1,
+        description: selectedCommand.description,
+        ...(selectedCommand.defaultMemberPermissions
+          ? {
+              default_member_permissions:
+                selectedCommand.defaultMemberPermissions,
+            }
+          : {}),
+        integration_types: selectedCommand.integrationTypes ?? [
+          0,
+        ],
+        contexts: selectedCommand.contexts ?? [0],
+        ...(selectedCommand.options.length > 0
+          ? { options: selectedCommand.options }
+          : {}),
+      },
+      null,
+      2,
+    ) : "";
 
   const anyMutating =
     refreshBotMutation.isPending ||
@@ -719,24 +728,8 @@ export function AdminBotPage() {
                         {data.identity.ok ? "Authenticated" : "Unverified"}
                       </Badge>
                     </div>
-                    <p className="mt-0.5 select-text truncate font-mono text-xs text-muted-foreground">
-                      ID: {data.identity.appId}
-                    </p>
+                    <CopyValue inline label="Application ID" value={data.identity.appId} />
                   </div>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          void copyText("Application ID", data.identity.appId)
-                        }
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Copy Application ID</TooltipContent>
-                  </Tooltip>
                 </div>
 
                 {data.identity.error && (
@@ -750,23 +743,8 @@ export function AdminBotPage() {
                     <span className="text-muted-foreground">
                       Interactions Endpoint
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void copyText(
-                          "Interactions Endpoint URL",
-                          data.identity.application?.interactionsEndpointUrl ||
-                            data.environment.interactionsUrl,
-                        )
-                      }
-                      className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 font-mono text-zinc-200 hover:text-white"
-                    >
-                      <span className="min-w-0 break-all text-left">
-                        {data.identity.application?.interactionsEndpointUrl ||
-                          data.environment.interactionsUrl}
-                      </span>
-                      <Copy className="h-3 w-3 shrink-0 text-muted-foreground" />
-                    </button>
+                    <CopyValue label="Interactions Endpoint URL"
+                      value={data.identity.application?.interactionsEndpointUrl || data.environment.interactionsUrl} />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -1526,48 +1504,15 @@ export function AdminBotPage() {
                     </Badge>
                     {selectedCommand.liveId && (
                       <span className="select-text font-mono text-muted-foreground">
-                        Command ID: {selectedCommand.liveId}
+                        Command ID <CopyValue inline label="Command ID" value={selectedCommand.liveId} />
                       </span>
                     )}
                   </div>
                   <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-zinc-950 p-3.5 font-mono text-xs text-zinc-200 select-text">
-                    {JSON.stringify(
-                      {
-                        name: selectedCommand.name,
-                        type: selectedCommand.type ?? 1,
-                        description: selectedCommand.description,
-                        ...(selectedCommand.defaultMemberPermissions
-                          ? {
-                              default_member_permissions:
-                                selectedCommand.defaultMemberPermissions,
-                            }
-                          : {}),
-                        integration_types: selectedCommand.integrationTypes ?? [
-                          0,
-                        ],
-                        contexts: selectedCommand.contexts ?? [0],
-                        ...(selectedCommand.options.length > 0
-                          ? { options: selectedCommand.options }
-                          : {}),
-                      },
-                      null,
-                      2,
-                    )}
+                    {commandJson}
                   </pre>
                   <div className="flex justify-end gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        void copyText(
-                          `/${selectedCommand.name} schema`,
-                          JSON.stringify(selectedCommand, null, 2),
-                        )
-                      }
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy JSON
-                    </Button>
+                    <CopyValue action="Copy JSON" label={`/${selectedCommand.name} schema`} value={commandJson} />
                     <Button
                       size="sm"
                       onClick={() => {

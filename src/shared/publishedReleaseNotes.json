@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.3",
+    "title": "Copy setup details in one click",
+    "summary": "Administrators can copy the Webhook Events URL directly from Onboarding.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Copy server and recipient IDs, endpoint URLs and command details with clear confirmation when copying succeeds."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.2",
     "title": "Open the right server from a setup message",
     "summary": "The dashboard button in new setup messages takes you directly to the server that needs attention.",
