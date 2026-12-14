@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Reuse invitation permission for reminder dispatch
+
+- Let the primary administrator send a due, already-authorized reminder without another request. Share its existing schedule and duplicate-protection token.
+
 ## 2026-12-14 - One invite button for setup messages
 
 - Replace the invitation dialog with one server invite action and an inline explanation of what the single invite action authorizes. Keep the permission and cancellation checks on the server.
@@ -530,6 +534,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.17 | 2026-12-14 | No second request for a due setup reminder
+
+An administrator can send a due reminder using the permission granted during the invite.
+
+### Improvements
+
+- Manual and automatic delivery share one reminder; sending it either way prevents a duplicate.
 
 ## 2026.12.14.16 | 2026-12-14 | One Invite Bot button
 

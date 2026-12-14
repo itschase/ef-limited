@@ -99,7 +99,7 @@ export function OnboardingPage() {
     <AppShell
       requireAdmin
       title="Onboarding"
-      description="Review missing alert channels and send requested setup instructions privately."
+      description="Review missing alert channels and send authorized setup instructions privately."
     >
       {query.error ? (
         <p role="alert">{query.error.message}</p>
@@ -157,10 +157,11 @@ function Workspace({
   const fields = message.customSections;
   const contact = test ? data.admin : selected?.[target];
   const token = contact && selected?.grants[contact.id];
+  const invitePermission = token?.startsWith("invite:reminder:") === true;
   const previous = data.history.filter(
     (h) =>
       Boolean(h.test) === test &&
-      (test ? h.recipient === contact?.id : h.guild === selected?.id),
+      (test ? h.recipient === contact?.id : !invitePermission && h.guild === selected?.id),
   );
   const prior = previous.find((h) => h.status === "Accepted");
   const uncertain = previous.find((h) =>
@@ -280,7 +281,7 @@ function Workspace({
             >
               <option value="">All servers</option>
               <option value="Requested">
-                Pending requests (
+                Eligible recipients (
                 {data.servers.filter((s) => s.requested).length})
               </option>
               {["No channel", "Optional role", "Configured", "Test server"].map(
@@ -298,9 +299,9 @@ function Workspace({
             </Button>
           </div>
           <p className="text-muted-foreground">
-            The installer or owner can request one DM in /help. Review checks
-            current ownership and available installation records. Requests
-            expire after seven days.
+            A due reminder authorized when inviting the bot is ready without
+            another request. Older installations can request one DM in /help.
+            Review checks the current recipient and permission before sending.
           </p>
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -388,8 +389,8 @@ function Workspace({
               >
                 <div className="min-w-0 flex-1 break-words">
                   <strong>{server.name}</strong>
-                  {server.requested && !last && (
-                    <p className="text-sm font-medium">Setup DM requested</p>
+                  {server.requested && (
+                    <p className="text-sm font-medium">Setup DM permission available</p>
                   )}
                   <p className="text-xs text-muted-foreground">
                     <CopyValue inline label="Server ID" value={server.id} /> ·{" "}
@@ -415,10 +416,10 @@ function Workspace({
                 </div>
                 <Button
                   variant="outline"
-                  disabled={busy || !!last || server.status !== "No channel"}
+                  disabled={busy || (!!last && !server.requested) || server.status !== "No channel"}
                   onClick={() => review.mutate(server)}
                 >
-                  {last ? "Dispatch locked" : "Review recipient"}
+                  {last && !server.requested ? "Dispatch locked" : "Review recipient"}
                 </Button>
               </div>
             );
@@ -743,11 +744,13 @@ function Workspace({
                 onChange={(e) => setDispatch(e.target.value as typeof dispatch)}
               >
                 <option value="reminder">Incomplete setup reminder</option>
-                <option value="welcome">Welcome DM</option>
-                <option value="manual">Manual setup</option>
+                <option value="welcome" disabled={invitePermission}>Welcome DM</option>
+                <option value="manual" disabled={invitePermission}>Manual setup</option>
               </select>
               <span className="text-xs text-muted-foreground">
-                One live message per server. Sending locks further setup DMs.
+                {invitePermission
+                  ? "The installer already authorized this reminder. Sending now uses the same one-time delivery as the scheduled send."
+                  : "One live message per server. Sending locks further manual setup DMs."}
               </span>
             </label>
           )}
@@ -763,6 +766,7 @@ function Workspace({
                     disabled={!person}
                     onChange={() => {
                       choose(role);
+                      if (person && selected.grants[person.id]?.startsWith("invite:reminder:")) setDispatch("reminder");
                       acknowledge(false);
                     }}
                   />
@@ -774,8 +778,8 @@ function Workspace({
                     {person && (
                       <span className="block text-xs">
                         {selected.grants[person.id]
-                          ? "Requested one DM"
-                          : "No active request"}
+                          ? "Permission on file"
+                          : "No active permission"}
                       </span>
                     )}
                   </span>

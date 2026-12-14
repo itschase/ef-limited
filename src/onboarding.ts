@@ -282,6 +282,23 @@ async function settings(db: D1Database) {
     }
   );
 }
+// An invite authorizes one reminder for this installer and this installation,
+// after the disclosed delay. Manual recovery and the scheduler share its token.
+const dueInviteReminder = `q.token LIKE 'invite:%' AND q.kind='reminder'
+ AND q.state='queued' AND q.due BETWEEN ? AND ? AND q.retry_at<=?
+ AND EXISTS(SELECT 1 FROM setup_install i WHERE i.guild=q.guild AND i.recipient=q.recipient
+   AND ABS(i.at-(q.due-q.delay))<=60000)
+ AND NOT EXISTS(SELECT 1 FROM setup_attempt a WHERE a.token=q.token)`;
+const invitePrefix = "invite:reminder:";
+function reminderWindow(now: number) {
+  return [now - 3600000, now, now] as const;
+}
+async function readyInviteReminder(db: D1Database, guild: string, installer: string, joined: number) {
+  return db.prepare(`SELECT q.* FROM setup_auto q WHERE q.guild=? AND q.recipient=?
+    AND q.due-q.delay=? AND ${dueInviteReminder} ORDER BY q.created DESC LIMIT 1`)
+    .bind(guild, installer, joined, ...reminderWindow(Date.now())).first<AutoRequest>();
+}
+
 async function grants(db: D1Database, guild: string, joined: number) {
   const rows = await db
     .prepare(
@@ -351,6 +368,9 @@ export async function onboardingApi(
         .bind(Date.now())
         .all<{ guild: string }>();
       const pending = new Set(requests.results.map((row) => row.guild));
+      const invitePending = await db.prepare(`SELECT DISTINCT q.guild FROM setup_auto q WHERE ${dueInviteReminder}`)
+        .bind(...reminderWindow(Date.now())).all<{ guild: string }>();
+      for (const row of invitePending.results) pending.add(row.guild);
       const servers: Server[] = guilds.map(({ id, name }) => {
         const state = byId.get(id);
         const status =
@@ -518,6 +538,10 @@ export async function onboardingApi(
         if (id !== contacts.installer?.id && id !== contacts.owner.id)
           delete permissions[id];
       }
+      const invitedReminder = contacts.installer && automation.reminder.enabled
+        ? await readyInviteReminder(db, guild, contacts.installer.id, contacts.joined)
+        : null;
+      if (invitedReminder) permissions[invitedReminder.recipient] = invitedReminder.token;
       if (action === "review")
         return reply({
           installer: contacts.installer,
@@ -533,9 +557,12 @@ export async function onboardingApi(
             ? contacts.owner
             : null;
       if (!chosen || !permissions[chosen.id])
-        return fail("A fresh one-time request from this person is required.");
+        return fail("This recipient has no active permission for a setup DM.");
       contact = chosen;
       token = permissions[chosen.id];
+      if (token.startsWith(invitePrefix) && template !== "reminder") {
+        return fail("This invitation permission only covers the saved incomplete-setup reminder.", 400);
+      }
       if (contact.id !== contacts.owner.id) {
         const member = await lookup(
           env,
@@ -559,6 +586,13 @@ export async function onboardingApi(
         return fail(
           "Details changed. Review the recipient and saved message again.",
         );
+      if (invitedReminder && token === invitedReminder.token) {
+        await processOne(env, db, invitedReminder, Date.now());
+        const attempt = await db.prepare("SELECT status FROM setup_attempt WHERE token=?")
+          .bind(token).first<{ status: string }>();
+        return attempt ? reply({ status: attempt.status })
+          : fail("The reminder was cancelled or is no longer eligible. Refresh before retrying.");
+      }
     }
     const payload = buildSetupMessage(
       test ? body.message : liveMessage,
