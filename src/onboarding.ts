@@ -290,6 +290,10 @@ const dueInviteReminder = `q.token LIKE 'invite:%' AND q.kind='reminder'
    AND ABS(i.at-(q.due-q.delay))<=60000)
  AND NOT EXISTS(SELECT 1 FROM setup_attempt a WHERE a.token=q.token)`;
 const invitePrefix = "invite:reminder:";
+const directPermissionToken = "direct-recipient-permission:one-time";
+const directPermissionGate = "NOT EXISTS(SELECT 1 FROM setup_auto WHERE guild=? AND recipient=? AND token LIKE 'invite:%' AND state IN ('waiting','queued','cancelled'))"
+  + " AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE recipient=? AND test=0 AND status='Blocked')"
+  + " AND NOT EXISTS(SELECT 1 FROM setup_permission WHERE guild=? AND recipient=? AND expires=0)";
 function reminderWindow(now: number) {
   return [now - 3600000, now, now] as const;
 }
@@ -433,6 +437,7 @@ export async function onboardingApi(
             "review",
             "repeat",
             "template",
+            "directPermission",
           ].includes(k),
       )
     )
@@ -496,6 +501,9 @@ export async function onboardingApi(
     }
     const test = action === "test";
     const template = body.template ?? "reminder";
+    const direct = body.directPermission === true;
+    if ("directPermission" in body && (!direct || action !== "send" || template !== "reminder"))
+      return fail("Direct permission covers only one incomplete-setup reminder.", 400);
     if (!["manual", "welcome", "reminder"].includes(template))
       return fail("Unknown setup template.", 400);
     const liveMessage =
@@ -547,6 +555,7 @@ export async function onboardingApi(
           installer: contacts.installer,
           owner: contacts.owner,
           grants: permissions,
+          directPermissionAvailable: !await db.prepare("SELECT 1 FROM setup_attempt WHERE token=?").bind(directPermissionToken).first(),
           name,
         });
       if (!config.enabled) return fail("Live delivery is paused.");
@@ -556,10 +565,11 @@ export async function onboardingApi(
           : target === "owner"
             ? contacts.owner
             : null;
-      if (!chosen || !permissions[chosen.id])
+      if (!chosen || (!direct && !permissions[chosen.id]))
         return fail("This recipient has no active permission for a setup DM.");
+      if (direct && permissions[chosen.id]) return fail("Use the permission that is already on file.");
       contact = chosen;
-      token = permissions[chosen.id];
+      token = direct ? directPermissionToken : permissions[chosen.id];
       if (token.startsWith(invitePrefix) && template !== "reminder") {
         return fail("This invitation permission only covers the saved incomplete-setup reminder.", 400);
       }
@@ -579,7 +589,7 @@ export async function onboardingApi(
       }
       if (
         body.review?.id !== contact.id ||
-        body.review?.token !== token ||
+        (direct ? body.review?.token !== undefined : body.review?.token !== token) ||
         body.review?.name !== name ||
         JSON.stringify(body.message) !== JSON.stringify(liveMessage)
       )
@@ -603,13 +613,11 @@ export async function onboardingApi(
     );
     const at = Date.now();
     const scope = test ? "test" : guild;
-    const gate = `EXISTS(SELECT 1 FROM setup_permission WHERE guild=? AND recipient=? AND token=? AND expires>?)
-        AND ${liveGate}`;
+    const permissionGate = direct ? directPermissionGate
+      : "EXISTS(SELECT 1 FROM setup_permission WHERE guild=? AND recipient=? AND token=? AND expires>?)";
+    const gate = permissionGate + " AND " + liveGate;
     const args = (time: number) => [
-      scope,
-      contact.id,
-      token,
-      time,
+      ...(direct ? [scope, contact.id, contact.id, scope, contact.id] : [scope, contact.id, token, time]),
       scope,
       key,
       JSON.stringify(config),

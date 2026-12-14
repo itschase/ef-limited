@@ -67,6 +67,7 @@ export type Server = {
   name: string;
   status: string;
   requested?: boolean;
+  directPermissionAvailable?: boolean;
   installer?: Contact;
   owner?: Contact;
   grants: Record<string, string>;

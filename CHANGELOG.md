@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Record directly granted reminder permission
+
+- Limit administrator-attested direct permission to one verified recipient and one saved reminder. Recheck configuration, recipient identity, and prior deliveries before sending.
+
 ## 2026-12-14 - Reuse invitation permission for reminder dispatch
 
 - Let the primary administrator send a due, already-authorized reminder without another request. Share its existing schedule and duplicate-protection token.
@@ -534,6 +538,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.18 | 2026-12-14 | Confirm direct permission for one setup DM
+
+For an older installation, the primary administrator can record permission the recipient gave directly.
+
+### Improvements
+
+- Send one saved setup reminder to a verified recipient without asking them to use a command.
 
 ## 2026.12.14.17 | 2026-12-14 | No second request for a due setup reminder
 
