@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { createLocalD1 } from "../../localD1";
 import { setMonitorStateValue } from "../../d1";
 import { setGuildConfig } from "../../kv";
-import { authorizationEvent, processSetupMessages, requestInviteMessages } from "../../onboarding";
+import { authorizationEvent, cancelInviteMessages, processSetupMessages, requestInviteMessages } from "../../onboarding";
 import { defaultAutomation, defaultMessage } from "../onboarding";
 
 test("invite consent schedules immediate welcome and an independent delayed reminder only when needed", async (t) => {
@@ -49,7 +49,8 @@ test("invite consent schedules immediate welcome and an independent delayed remi
     ...defaultAutomation,delayMinutes:5,
     welcome:{...defaultAutomation.welcome,enabled:true},reminder:{...defaultAutomation.reminder,enabled:true},
   }},now);
-  for (const id of [guild,configured,otherInstaller]) assert.equal(await requestInviteMessages(db,id,recipient,["welcome","reminder"]),true);
+  for (const id of [guild,configured,unconsented,otherInstaller]) assert.equal(await requestInviteMessages(db,id,recipient,["welcome","reminder"]),true);
+  await cancelInviteMessages(db,unconsented,recipient);
   now+=5000;
   [guild,configured,unconsented,otherInstaller].forEach(id=>joins.set(id,now));
   await setGuildConfig(env,configured,{channelId:channel,roleIds:[]});
