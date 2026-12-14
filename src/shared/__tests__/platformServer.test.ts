@@ -20,6 +20,7 @@ async function setup() {
     DISCORD_PRIMARY_ADMINISTRATOR: adminId,
     DISCORD_BOT_TOKEN: "fixture",
     DISCORD_APPLICATION_ID: "576666666666666666",
+    PUBLIC_ORIGIN: "https://public.example.test",
   };
   const cookie = async (id: string) =>
     `everfall_session=${await createSessionToken(id, "fixture", "", secret)}`;
@@ -103,10 +104,16 @@ test("saving a platform server creates its public invite; publishing edits one s
     const button = last.body.components[0].components[0];
     assert.equal(button.label, embed.buttonLabel);
     const install = new URL(button.url);
-    assert.equal(install.searchParams.get("client_id"), env.DISCORD_APPLICATION_ID);
-    assert.equal(install.searchParams.get("integration_type"), "0");
+    assert.equal(install.href, "https://public.example.test/dashboard");
     assert.equal(install.searchParams.has("guild_id"), false);
   }
+
+  env.PUBLIC_ORIGIN = "";
+  const fallback = await request(route + "/publish", "POST", {});
+  assert.equal(fallback.status, 200);
+  const direct = new URL(sends.at(-1)!.body.components[0].components[0].url);
+  assert.equal(direct.origin, "https://discord.com");
+  assert.equal(direct.searchParams.get("client_id"), env.DISCORD_APPLICATION_ID);
 
   actualGuild = otherGuild;
   const before = sends.length;

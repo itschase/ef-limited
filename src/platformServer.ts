@@ -67,8 +67,8 @@ export async function handlePlatformServer(request: Request, env: Environment, u
       await verify(config.guildId, config.channelId);
       const e = cleanEmbed(config.embed);
       const embed = discordEmbed(e);
-      const site = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : url;
-      const botInvite = site.protocol === "https:"
+      const site = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
+      const botInvite = site?.protocol === "https:"
         ? new URL(SERVER_MANAGER_INVITE_PATH, site).href
         : buildGuildInstallUrl(env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID);
       const message = await discord(`/channels/${config.channelId}/messages${config.messageId ? `/${config.messageId}` : ""}`, config.messageId ? "PATCH" : "POST", {
