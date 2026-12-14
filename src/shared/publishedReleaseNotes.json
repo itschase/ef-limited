@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.12",
+    "title": "Consistent widget previews",
+    "summary": "Server Manager previews show the same artwork choices as Features.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [],
+    "fixes": [
+      "The live widget, deploy confirmation, and vehicle cards display the artwork chosen by their templates."
+    ]
+  },
+  {
     "version": "2026.12.14.11",
     "title": "One setup message per server",
     "summary": "Server Manager keeps the invite and settings controls together without private message options.",

@@ -43,6 +43,8 @@ import { DEFAULT_WIDGET_TEMPLATE, normalizeWidgetTemplateConfig } from "../../..
 import { useAuthActions, useSession } from "@/features/auth/useAuthActions";
 import { AppShell } from "@/components/layout/AppShell";
 import { WidgetPreviewCard } from "@/components/discord/DiscordMessagePreview";
+import { galleryPreviewRequest, resolveWidgetPreviewArtwork } from "../../../shared/galleryPreview";
+import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { DiscordProfileAvatar } from "@/components/layout/DiscordProfileVisuals";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -137,6 +139,11 @@ function ServerWidgetsSection({
     const configured = widgetTemplates.find(template => template.id === deployTemplateId);
     return deployTemplateId === "default" || !configured ? defaults : normalizeWidgetTemplateConfig(configured, defaults);
   }, [deployTemplateId, widgetDefault, widgetTemplates]);
+
+  const { data: galleryArtwork } = useGalleryPreviewArtwork(
+    galleryPreviewRequest(previewListings, selectedDeployTemplate),
+  );
+  const featuredArtworkUrl = resolveWidgetPreviewArtwork(selectedDeployTemplate, previewListings, galleryArtwork);
 
   const selectedDeployChannel = server.channels.find(
     (c) => c.id === deployChannelId,
@@ -279,7 +286,7 @@ function ServerWidgetsSection({
         </Button>
       </div>
 
-      <WidgetPresentationGuide template={selectedDeployTemplate} listings={previewListings} monitorStatus={monitorStatus} portalOrigin={publicOrigin} />
+      <WidgetPresentationGuide template={selectedDeployTemplate} listings={previewListings} monitorStatus={monitorStatus} portalOrigin={publicOrigin} featuredArtworkUrl={featuredArtworkUrl} />
       {server.channels.length === 0 && <p role="status" className="text-sm text-muted-foreground">No destination channels are available. Check the bot’s channel access in Discord, then refresh servers.</p>}
       {widgets.length === 0 ? (
         <div className="rounded-lg border border-border bg-zinc-950/70 p-4 text-xs text-muted-foreground">
@@ -468,6 +475,7 @@ function ServerWidgetsSection({
               </Label>
               <WidgetPreviewCard
                 template={selectedDeployTemplate}
+                featuredArtworkUrl={featuredArtworkUrl}
                 listings={previewListings}
                 monitorStatus={monitorStatus}
                 portalOrigin={publicOrigin}
