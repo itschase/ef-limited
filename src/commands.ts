@@ -192,7 +192,7 @@ export async function handleInteraction(
         return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("dmDenied") });
       }
       if (auto) {
-        const content = await requestAutomatic(env.DB,guild_id,member.user.id,auto[1] as "welcome"|"reminder",Number(auto[2]),false,body.id);
+        const content = await requestAutomatic(env.DB,guild_id,member.user.id,auto[1] as "welcome"|"reminder",Number(auto[2]),body.id);
         return jsonResponse({flags:EPHEMERAL_FLAG,content});
       }
       await setupPermission(env.DB, guild_id, member.user.id, allow, body.id);
@@ -522,7 +522,7 @@ export async function handleInteraction(
         const buttons = [{ type: 2, style: 2, custom_id: "setup_dm_cancel", label: "Cancel setup DM" }];
         if (!cfg?.channelId && cfg?.environment !== "test") {
           const options = env.DB ? await setupOptions(env.DB) : null;
-          if (!options?.welcome) buttons.unshift({ type: 2, style: 2, custom_id: "setup_dm_request", label: "Request one setup DM within 7 days" });
+          buttons.unshift({ type: 2, style: 2, custom_id: "setup_dm_request", label: "Request one setup DM within 7 days" });
           if (options?.reminder) buttons.unshift({type:2,style:2,custom_id:"setup_auto:reminder:"+options.delayMinutes,label:"Remind me in "+options.delayMinutes+" min if no channel"});
           if (options?.welcome) buttons.unshift({type:2,style:2,custom_id:"setup_auto:welcome:0",label:"DM me setup instructions now"});
         }
