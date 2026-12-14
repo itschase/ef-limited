@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.15",
+    "title": "Keep no-DM invites quiet",
+    "summary": "Choosing Invite without DMs cancels an unused messaging choice from an earlier invite attempt.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [],
+    "fixes": [
+      "A canceled invite preference no longer carries over to your next invitation."
+    ]
+  },
+  {
     "version": "2026.12.14.14",
     "title": "Choose setup DMs when inviting the bot",
     "summary": "There is no separate command to run when you allow setup DMs from Server Manager.",
