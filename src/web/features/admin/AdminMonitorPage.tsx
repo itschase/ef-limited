@@ -1,3 +1,4 @@
+import { CopyValue } from "@/components/common/CopyValue";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -239,15 +240,6 @@ export function AdminMonitorPage() {
   const cronEndpointUrl =
     typeof window !== "undefined" ? `${window.location.origin}/cron` : "/cron";
 
-  const copyCronEndpoint = async () => {
-    try {
-      await navigator.clipboard.writeText(cronEndpointUrl);
-      toast.success("Copied HTTP Cron endpoint URL");
-    } catch {
-      toast.info(cronEndpointUrl);
-    }
-  };
-
   const copyMonitorLog = async (entry: MonitorLogEntry) => {
     const payload = JSON.stringify(
       {
@@ -416,10 +408,7 @@ export function AdminMonitorPage() {
                     : `No automated sync recorded yet — expected cadence: ${intervalShort.toLowerCase()}.`}
                 </p>
               </div>
-              <Button variant="outline" size="sm" onClick={() => void copyCronEndpoint()} className="shrink-0">
-                <Copy className="h-3.5 w-3.5" />
-                Copy /cron URL
-              </Button>
+              <CopyValue action="Copy /cron URL" label="HTTP Cron endpoint URL" value={cronEndpointUrl} />
             </div>
           </Card>
         )}
