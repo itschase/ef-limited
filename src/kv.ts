@@ -767,6 +767,42 @@ export async function setGuildConfig(env: any, guildId: string, cfg: GuildConfig
   }
 }
 
+// Only call with an authoritative membership observation. Compare with the
+// saved timestamp so a late or retried observation cannot erase fresh setup.
+export async function resetGuildSetupBefore(env: any, guildId: string, cutoff: number): Promise<void> {
+  const db = getD1Database(env);
+  if (!db || !/^\d{17,20}$/.test(guildId) || !Number.isSafeInteger(cutoff) || cutoff <= 0 || cutoff > Date.now()) return;
+  const kv = env.DISCORD_BOT as KVNamespace | undefined;
+  await Promise.all([ensureGuildsMigrated(db, kv), ensureWidgetsMigrated(db, kv)]);
+  const old = await db.prepare("SELECT environment FROM guilds WHERE guild_id=? AND updated_at<?")
+    .bind(guildId, cutoff).first<{ environment: string }>();
+  const widgets = await db.prepare("SELECT id FROM widgets WHERE guild_id=? AND deployed_at<?")
+    .bind(guildId, cutoff).all<{ id: string }>();
+  if (!old && widgets.results.length === 0) return;
+  const revision = old && env.RELEASE_QUEUE ? crypto.randomUUID() : null;
+  if (revision) await releaseQueueRequest(env, "/destination/suspend", { guildId, revision });
+  try {
+    if (env.RELEASE_QUEUE) for (const widget of widgets.results) {
+      await releaseQueueRequest(env, "/discord-widget-invalidate", { widgetId: widget.id });
+    }
+    // Preserve the administrator's test/production designation and all
+    // delivery history. Only detach live configuration and expired previews.
+    await db.batch([
+      db.prepare(`UPDATE guilds SET channel_id='', widget_template_id=NULL,
+        config_json=json_object('channelId','','roleIds',json_array(),'environment',environment,'notificationRole',json('{"enabled":false}')),
+        updated_at=? WHERE guild_id=? AND updated_at<?`).bind(cutoff, guildId, cutoff),
+      db.prepare("DELETE FROM widgets WHERE guild_id=? AND deployed_at<?").bind(guildId, cutoff),
+      db.prepare(`DELETE FROM pending_widget_confirmations
+        WHERE json_extract(record_json,'$.guildId')=? AND json_extract(record_json,'$.createdAt')<?`)
+        .bind(guildId, cutoff),
+    ]);
+  } finally {
+    if (revision) await releaseQueueRequest(env, "/destination/confirm", {
+      guildId, revision, destination: getReleaseDestination(await getGuildConfig(env, guildId)),
+    });
+  }
+}
+
 export async function getAllGuildIds(env: any): Promise<string[]> {
   const db = getD1Database(env);
   const kv = env.DISCORD_BOT as KVNamespace | undefined;

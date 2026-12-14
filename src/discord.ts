@@ -134,6 +134,7 @@ export interface DiscordGuildLike {
 
 export interface DiscordMemberLike {
   user?: { id?: string };
+  joined_at?: string | null;
   roles?: string[];
 }
 
