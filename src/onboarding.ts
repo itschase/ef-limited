@@ -767,6 +767,12 @@ export async function requestAutomatic(
 
 // The installer must explicitly choose the invite-with-DMs action. An admin
 // switch enables a message type; it can never grant recipient permission.
+export async function cancelInviteMessages(db: D1Database, guild: string, recipient: string) {
+  await ensureD1Schema(db);
+  await db.prepare("UPDATE setup_auto SET state='cancelled' WHERE guild=? AND recipient=? AND token LIKE 'invite:%' AND state='waiting'")
+    .bind(guild, recipient).run();
+}
+
 export async function requestInviteMessages(db: D1Database, guild: string, recipient: string, requested: AutoKind[]) {
   if (!snowflake(guild) || !snowflake(recipient)) return false;
   const config = await settings(db);
