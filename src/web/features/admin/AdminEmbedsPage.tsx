@@ -1,3 +1,4 @@
+import { EmbedAccent, SectionBody } from "@/components/discord/EmbedFields";
 import { getWidgetGalleryMode, usesAnnouncementWidgetArtwork } from "../../../shared/presentation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -210,27 +211,7 @@ function AnnouncementEditorForm({
       )}
 
       <div className="grid gap-4 @xl/main:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label>Accent Color (Hex)</Label>
-          <div className="flex items-center gap-2">
-            <input
-              type="color"
-              value={/^#[0-9A-F]{6}$/i.test(normalized.accentColor) ? normalized.accentColor : "#F59E0B"}
-              onChange={(e) =>
-                onChange({ ...normalized, accentColor: e.target.value.toUpperCase() })
-              }
-              className="h-9 w-10 cursor-pointer rounded border border-border bg-zinc-950 p-0.5"
-            />
-            <Input
-              value={normalized.accentColor}
-              maxLength={7}
-              onChange={(e) =>
-                onChange({ ...normalized, accentColor: e.target.value.toUpperCase() })
-              }
-              className="h-9 font-mono text-xs"
-            />
-          </div>
-        </div>
+        <EmbedAccent value={normalized.accentColor} onChange={(accentColor) => onChange({ ...normalized, accentColor })} />
 
         <div className="space-y-1.5">
           <Label>Title Prefix</Label>
@@ -708,19 +689,8 @@ function AnnouncementEditorForm({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Section Body</Label>
-                  <textarea
-                    rows={2}
-                    value={cs.content}
-                    maxLength={1000}
-                    onChange={(e) => updateCustomSection(cs.id, { content: e.target.value })}
-                    {...bindFocus(`Custom Section #${idx + 1} Body`, (next) =>
-                      updateCustomSection(cs.id, { content: next })
-                    )}
-                    className="w-full rounded-md border border-border bg-zinc-950 p-2 font-mono text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                </div>
+                <SectionBody value={cs.content} onChange={(content) => updateCustomSection(cs.id, { content })}
+                  {...bindFocus(`Custom Section #${idx + 1} Body`, (content) => updateCustomSection(cs.id, { content }))} />
               </div>
             ))}
           </div>

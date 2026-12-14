@@ -109,6 +109,8 @@ export function AdminServersPage() {
       title="Connected Discord Servers"
       description="Inspect bot installations, alert channel readiness, role counts, and notification delivery logs."
       actions={
+        <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline" size="sm"><a href="/admin/onboarding">Onboarding</a></Button>
         <Button
           variant="secondary"
           size="sm"
@@ -120,6 +122,7 @@ export function AdminServersPage() {
           />
           Sync Guilds
         </Button>
+        </div>
       }
     >
       <div className="mb-5 flex flex-col gap-3 @xl/main:flex-row @xl/main:items-center @xl/main:justify-between">

@@ -1,0 +1,573 @@
+import { useSession } from "@/features/auth/useAuthActions";
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { AppShell } from "@/components/layout/AppShell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmbedAccent, SectionBody } from "@/components/discord/EmbedFields";
+import {
+  DiscordButtonChip,
+  DiscordRichText,
+} from "@/components/discord/DiscordMessagePreview";
+import { apiFetch } from "@/lib/api";
+import {
+  buildSetupMessage,
+  defaultMessage,
+  type Overview,
+  type Message,
+  type Server,
+} from "../../../shared/onboarding";
+
+const url = "/api/admin/onboarding";
+const post = <T,>(body: unknown) =>
+  apiFetch<T>(url, { method: "POST", body: JSON.stringify(body) });
+const date = (at: number) => new Date(at).toLocaleString();
+const panel = "rounded-xl border bg-card p-4 space-y-4";
+function Preview({
+  message,
+  name,
+  origin,
+  test,
+}: {
+  message: Message;
+  name: string;
+  origin: string;
+  test: boolean;
+}) {
+  try {
+    const payload = buildSetupMessage(message, name, origin, test);
+    const embed = payload.embeds[0];
+    return (
+      <div className="space-y-3 rounded-lg bg-[#313338] p-4 text-sm text-zinc-100 [overflow-wrap:anywhere]">
+        <strong>Everfall Limited Watcher</strong>
+        {payload.content && <p>{payload.content}</p>}
+        <div
+          className="space-y-3 whitespace-pre-wrap rounded border-l-4 bg-[#2b2d31] p-3"
+          style={{ borderColor: message.accentColor }}
+        >
+          <h3 className="font-bold">
+            <DiscordRichText content={embed.title} />
+          </h3>
+          <DiscordRichText content={embed.description} />
+          {embed.fields.map((field, i) => (
+            <div key={i}>
+              <div className="font-semibold">{field.name}</div>
+              <DiscordRichText content={field.value} />
+            </div>
+          ))}
+          <div className="text-xs">{embed.footer.text}</div>
+        </div>
+        <DiscordButtonChip btn={payload.components[0].components[0]} />
+      </div>
+    );
+  } catch (e) {
+    return <p role="alert">{(e as Error).message}</p>;
+  }
+}
+
+export function OnboardingPage() {
+  const { data: session } = useSession();
+  const query = useQuery({
+    queryKey: ["onboarding", session?.user?.id],
+    enabled: !!session?.user?.isAdmin,
+    queryFn: () => apiFetch<Overview>(url),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  return (
+    <AppShell
+      requireAdmin
+      title="Onboarding"
+      description="Review missing alert channels and send requested setup instructions privately."
+    >
+      {query.error ? (
+        <p role="alert">{query.error.message}</p>
+      ) : query.data ? (
+        <Workspace data={query.data} refresh={() => query.refetch()} />
+      ) : (
+        <p>Loading servers…</p>
+      )}
+    </AppShell>
+  );
+}
+
+function Workspace({
+  data,
+  refresh,
+}: {
+  data: Overview;
+  refresh: () => Promise<unknown>;
+}) {
+  const [draft, setDraft] = useState(data.settings);
+  const [filter, setFilter] = useState("No channel");
+  const [search, setSearch] = useState("");
+  const [selected, select] = useState<Server | null>(null);
+  const [target, choose] = useState<"installer" | "owner">("installer");
+  const [test, setTest] = useState(false);
+  const [repeat, acknowledge] = useState(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
+  const message = draft.message;
+  const patch = (change: Partial<Message>) =>
+    setDraft({ ...draft, message: { ...message, ...change } });
+  const fields = message.customSections;
+  const contact = test ? data.admin : selected?.[target];
+  const token = contact && selected?.grants[contact.id];
+  const previous = data.history.filter(
+    (h) =>
+      Boolean(h.test) === test &&
+      (h.guild === selected?.id || h.recipient === contact?.id),
+  );
+  const prior = previous.find((h) => h.status === "Accepted");
+  const uncertain = previous.find((h) =>
+    ["Pending", "Uncertain"].includes(h.status),
+  );
+  const warned = !!(prior || uncertain);
+  const close = () => {
+    select(null);
+    setTest(false);
+    acknowledge(false);
+  };
+  const review = useMutation({
+    mutationFn: async (server: Server) => ({
+      ...server,
+      ...(await post<Partial<Server>>({ action: "review", guild: server.id })),
+    }),
+    onSuccess: (server) => {
+      choose(
+        server.installer &&
+          (server.grants[server.installer.id] ||
+            !server.owner ||
+            !server.grants[server.owner.id])
+          ? "installer"
+          : "owner",
+      );
+      select(server);
+      void refresh();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const submit = useMutation({
+    mutationFn: (action: "test" | "send" | "save") =>
+      post<{ status?: string }>({
+        action,
+        message,
+        ...(action === "save"
+          ? { enabled: draft.enabled }
+          : action === "test"
+            ? { repeat }
+            : {
+                target,
+                guild: selected?.id,
+                review: { id: contact?.id, token, name: selected?.name },
+                repeat,
+              }),
+      }),
+    onSuccess: ({ status }) => {
+      if (!status) toast.success("Settings saved. No message sent.");
+      else if (status === "Accepted")
+        toast.success("Discord accepted the DM for " + contact?.name);
+      else toast.error("Delivery status • " + status);
+    },
+    onError: (e) => toast.error(e.message),
+    onSettled: async () => {
+      close();
+      await refresh();
+    },
+  });
+  const busy = review.isPending || submit.isPending;
+  const servers = data.servers.filter(
+    (s) =>
+      (!filter ||
+        s.status === filter ||
+        (filter === "Requested" && s.requested)) &&
+      (s.name + " " + s.id + " " + (s.installer?.name || ""))
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
+  const name = test ? "Sample server" : selected?.name || "Sample server";
+  return (
+    <div className="space-y-5 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span>
+          {data.settings.enabled
+            ? "Manual delivery enabled"
+            : "Live delivery paused"}{" "}
+          · {data.servers.filter((s) => s.status === "No channel").length}{" "}
+          missing a channel
+        </span>
+        <Button variant="outline" disabled={busy} onClick={() => setTest(true)}>
+          Test DM to {data.admin.name}
+        </Button>
+      </div>
+      <Tabs defaultValue="servers">
+        <TabsList>
+          <TabsTrigger value="servers">Servers</TabsTrigger>
+          <TabsTrigger value="message">Message & delivery</TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
+        </TabsList>
+        <TabsContent value="servers" className={panel}>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="max-w-sm"
+              placeholder="Search servers, IDs or installers"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select
+              aria-label="Setup status"
+              className="rounded-md border bg-background px-3 py-2"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">All servers</option>
+              <option value="Requested">
+                Pending requests (
+                {data.servers.filter((s) => s.requested).length})
+              </option>
+              {["No channel", "Optional role", "Configured", "Test server"].map(
+                (v) => (
+                  <option key={v}>{v}</option>
+                ),
+              )}
+            </select>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void refresh()}
+            >
+              Refresh
+            </Button>
+          </div>
+          <p className="text-muted-foreground">
+            The installer or owner can request one DM in /help. Review checks
+            current ownership and available installation records. Requests
+            expire after seven days.
+          </p>
+          <details className="text-muted-foreground">
+            <summary className="cursor-pointer">
+              How installer identification works
+            </summary>
+            <p className="mt-2 break-words">
+              For future installs, subscribe to Application Authorized in the
+              Discord Developer Portal using the Webhook Events URL{" "}
+              <code>{data.origin}/discord/events</code>. For older installs we
+              check available bot-add audit records. If no record is available,
+              only a verified owner can receive a requested message.
+            </p>
+          </details>
+          {!servers.length && <p>No matching servers.</p>}
+          {servers.map((server) => {
+            const last = data.history.find(
+              (h) => h.guild === server.id && h.status === "Accepted",
+            );
+            return (
+              <div
+                key={server.id}
+                className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              >
+                <div className="min-w-0 flex-1 break-words">
+                  <strong>{server.name}</strong>
+                  {server.requested && (
+                    <p className="text-sm font-medium">Setup DM requested</p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {server.id} · {server.status}
+                  </p>
+                </div>
+                <div className="min-w-48 flex-1">
+                  <div>
+                    {server.installer
+                      ? "Installer · " + server.installer.name
+                      : "Installer unconfirmed"}
+                  </div>
+                  {last ? (
+                    <p className="text-amber-400">
+                      Sent to {last.name} · {date(last.at)}
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground">No confirmed send</p>
+                  )}
+                </div>
+                <Button
+                  variant="outline"
+                  disabled={busy || server.status !== "No channel"}
+                  onClick={() => review.mutate(server)}
+                >
+                  Review recipient
+                </Button>
+              </div>
+            );
+          })}
+        </TabsContent>
+        <TabsContent value="message" className="grid gap-4 lg:grid-cols-2">
+          <div className={panel}>
+            <label className="flex items-center gap-3">
+              <Switch
+                checked={draft.enabled}
+                onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+              />
+              Allow manual delivery
+            </label>
+            <p className="text-muted-foreground">
+              Use {"{server_name}"} for the selected server. Saving never sends
+              a DM.
+            </p>
+            <EmbedAccent
+              value={message.accentColor}
+              onChange={(accentColor) => patch({ accentColor })}
+            />
+            <label className="block">
+              Title
+              <Input
+                value={message.titlePrefix}
+                onChange={(e) => patch({ titlePrefix: e.target.value })}
+              />
+            </label>
+            <label className="block">
+              Description
+              <textarea
+                className="mt-1 block w-full rounded-md border bg-background p-2"
+                rows={4}
+                value={message.customDescription}
+                onChange={(e) => patch({ customDescription: e.target.value })}
+              />
+            </label>
+            {fields.map((field, i) => (
+              <div key={i} className="space-y-2 rounded-md border p-3">
+                <Input
+                  aria-label="Section heading"
+                  value={field.title}
+                  onChange={(e) =>
+                    patch({
+                      customSections: fields.map((f, j) =>
+                        i === j ? { ...f, title: e.target.value } : f,
+                      ),
+                    })
+                  }
+                />
+                <SectionBody
+                  value={field.content}
+                  onChange={(content) =>
+                    patch({
+                      customSections: fields.map((f, j) =>
+                        i === j ? { ...f, content } : f,
+                      ),
+                    })
+                  }
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!i}
+                  onClick={() => {
+                    const copy = [...fields];
+                    copy.splice(i - 1, 0, ...copy.splice(i, 1));
+                    patch({ customSections: copy });
+                  }}
+                >
+                  Move up
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    patch({ customSections: fields.filter((_, j) => i !== j) })
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              disabled={fields.length >= 8}
+              onClick={() =>
+                patch({
+                  customSections: [
+                    ...fields,
+                    { title: "Instructions", content: "" },
+                  ],
+                })
+              }
+            >
+              Add section
+            </Button>
+            <label className="block">
+              Footer
+              <Input
+                value={message.footerText}
+                onChange={(e) => patch({ footerText: e.target.value })}
+              />
+            </label>
+            <label className="block">
+              Dashboard button
+              <Input
+                value={message.storeButtonLabel}
+                onChange={(e) => patch({ storeButtonLabel: e.target.value })}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={!dirty || busy}
+                onClick={() => submit.mutate("save")}
+              >
+                Save settings
+              </Button>
+              <Button variant="ghost" onClick={() => patch(defaultMessage)}>
+                Restore template
+              </Button>
+            </div>
+          </div>
+          <div>
+            <Preview
+              message={message}
+              name="Sample server"
+              origin={data.origin}
+              test={false}
+            />
+          </div>
+        </TabsContent>
+        <TabsContent value="history" className={panel}>
+          <p>
+            Accepted means Discord received the message. Read status is
+            unavailable.
+          </p>
+          {!data.history.length && <p>No attempts recorded.</p>}
+          {data.history.map((h, i) => (
+            <div
+              key={i}
+              className="flex flex-wrap justify-between gap-2 border-t pt-3"
+            >
+              <div>
+                <strong>
+                  {h.test
+                    ? "Admin test"
+                    : data.servers.find((s) => s.id === h.guild)?.name ||
+                      h.guild}
+                </strong>
+                <p>
+                  {h.name} · {h.recipient}
+                </p>
+              </div>
+              <div>
+                {h.status}
+                <p className="text-muted-foreground">{date(h.at)}</p>
+              </div>
+            </div>
+          ))}
+        </TabsContent>
+      </Tabs>
+      <Dialog
+        open={test || !!selected}
+        onOpenChange={(open) => {
+          if (!open && !busy) close();
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogTitle>
+            {test ? "Review administrator test" : "Setup DM for " + name}
+          </DialogTitle>
+          <DialogDescription>
+            {test
+              ? "Only your configured primary administrator receives the draft."
+              : "Choose one verified contact. No fallback message is sent."}
+          </DialogDescription>
+          {selected &&
+            (["installer", "owner"] as const).map((role) => {
+              const person = selected[role];
+              return (
+                <label key={role} className="flex gap-2 rounded-md border p-3">
+                  <input
+                    type="radio"
+                    name="recipient"
+                    checked={target === role}
+                    disabled={!person}
+                    onChange={() => {
+                      choose(role);
+                      acknowledge(false);
+                    }}
+                  />
+                  <span>
+                    {role === "owner" ? "Owner" : "Installer"} ·{" "}
+                    {person
+                      ? person.name + " (" + person.id + ") · " + person.source
+                      : "Unknown"}
+                    {person && (
+                      <span className="block text-xs">
+                        {selected.grants[person.id]
+                          ? "Requested one DM"
+                          : "No active request"}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+          {contact && (
+            <strong>
+              To {contact.name} · {contact.id}
+            </strong>
+          )}
+          <Preview
+            message={message}
+            origin={data.origin}
+            name={name}
+            test={test}
+          />
+          {warned && (
+            <div
+              className="space-y-2 rounded-md border border-amber-500/50 p-3 text-amber-300"
+              role="alert"
+            >
+              {prior && (
+                <p>
+                  Already sent to {prior.name} ({prior.recipient}) on{" "}
+                  {date(prior.at)} for {prior.guild}.
+                </p>
+              )}
+              {uncertain && (
+                <p>
+                  Another attempt may have reached {uncertain.name} on{" "}
+                  {date(uncertain.at)}.
+                </p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={repeat}
+                  onChange={(e) => acknowledge(e.target.checked)}
+                />{" "}
+                I reviewed prior delivery and intend to send again.
+              </label>
+            </div>
+          )}
+          {!test && (dirty || !data.settings.enabled) && (
+            <p>
+              Save your settings with manual delivery enabled before sending.
+            </p>
+          )}
+          <Button
+            disabled={
+              busy ||
+              !contact ||
+              (warned && !repeat) ||
+              (!test && (!token || dirty || !data.settings.enabled))
+            }
+            onClick={() => submit.mutate(test ? "test" : "send")}
+          >
+            {test ? "Send test to me" : "Send one setup DM"}
+          </Button>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

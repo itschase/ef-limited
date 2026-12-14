@@ -1,0 +1,226 @@
+import { handleInteraction } from "../../commands";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createLocalD1 } from "../../localD1";
+import {
+  authorizationEvent,
+  onboardingApi,
+  setupPermission,
+} from "../../onboarding";
+import { buildSetupMessage, defaultMessage as message } from "../onboarding";
+import { setGuildConfig } from "../../kv";
+
+const primary = "100000000000000001",
+  installer = "100000000000000002",
+  owner = "100000000000000003",
+  guild = "100000000000000004",
+  app = "100000000000000005";
+const origin = "https://example.org";
+test("Setup embeds reject unknown variables, oversized text and mentions", () => {
+  assert.throws(() =>
+    buildSetupMessage(
+      { ...message, titlePrefix: "{vehicle}" },
+      "test",
+      origin,
+      false,
+    ),
+  );
+  assert.throws(() =>
+    buildSetupMessage(
+      { ...message, customDescription: "a".repeat(4097) },
+      "test",
+      origin,
+      false,
+    ),
+  );
+  const payload = buildSetupMessage(message, "@everyone", origin, true);
+  assert.deepEqual(payload.allowed_mentions.parse, []);
+  assert.ok(!payload.embeds[0].title.includes("@"));
+  assert.equal(payload.components[0].components[0].url, origin + "/dashboard");
+});
+test("Verified install, one-time grants, atomic claims, history, owner and isolated administrator tests", async (t) => {
+  const db = createLocalD1();
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const env = {
+    DB: db,
+    DISCORD_PRIMARY_ADMINISTRATOR: primary,
+    DISCORD_APPLICATION_ID: app,
+    DISCORD_BOT_TOKEN: "mock",
+    DISCORD_PUBLIC_KEY: publicKey
+      .export({ format: "der", type: "spki" })
+      .subarray(-32)
+      .toString("hex"),
+  };
+  const sent: string[] = [];
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+    db.close();
+  });
+  const joined = new Date(Date.now() - 10000).toISOString();
+  let blocked = false;
+  globalThis.fetch = async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/guilds/" + guild))
+      return Response.json({
+        id: guild,
+        name: "Sample",
+        owner_id: owner,
+        roles: [{ id: guild, permissions: "32" }],
+      });
+    if (path.includes("/members/"))
+      return Response.json({
+        user: { id: path.split("/").pop(), username: "Member" },
+        joined_at: joined,
+        roles: [],
+      });
+    if (path.includes("/audit-logs"))
+      return new Response(null, { status: 403 });
+    if (path.endsWith("/users/@me/channels")) {
+      sent.push(JSON.parse(String(init?.body)).recipient_id);
+      return Response.json({ id: "100000000000000006" });
+    }
+    if (path.endsWith("/messages"))
+      return blocked
+        ? new Response(null, { status: 403 })
+        : Response.json({ id: "1" });
+    throw Error("Unexpected request");
+  };
+  const call = (body?: unknown, id = primary) =>
+    onboardingApi(
+      new Request(origin, {
+        method: body ? "POST" : "GET",
+        body: JSON.stringify(body),
+      }),
+      env,
+      { id, username: "Admin" },
+      origin,
+      async () => [{ id: guild, name: "Sample" }],
+    );
+  const event = JSON.stringify({
+    application_id: app,
+    type: 1,
+    event: {
+      type: "APPLICATION_AUTHORIZED",
+      timestamp: joined,
+      data: {
+        user: { id: installer, username: "Installer" },
+        guild: { id: guild },
+        integration_type: 0,
+        scopes: ["bot"],
+      },
+    },
+  });
+  const stamp = String(Math.floor(Date.now() / 1000));
+  const webhook = (raw: string) =>
+    authorizationEvent(
+      new Request(origin, {
+        method: "POST",
+        body: raw,
+        headers: {
+          "x-signature-timestamp": stamp,
+          "x-signature-ed25519": sign(
+            null,
+            Buffer.from(stamp + event),
+            privateKey,
+          ).toString("hex"),
+        },
+      }),
+      env,
+    );
+  assert.equal((await webhook(event + " ")).status, 401);
+  assert.equal((await webhook(event)).status, 204);
+  assert.equal((await webhook(event)).status, 204);
+  assert.equal((await call(undefined, installer)).status, 403);
+  assert.equal(
+    (await call({ action: "test", message, recipient: installer })).status,
+    400,
+  );
+  assert.equal((await call({ action: "test", message })).status, 200);
+  assert.deepEqual(sent, [primary]);
+  assert.equal((await call({ action: "test", message })).status, 409);
+  const review = (await (
+    await call({ action: "review", guild })
+  ).json()) as any;
+  assert.equal(review.installer.id, installer);
+  assert.equal(review.owner.id, owner);
+  const send = (token: string, repeat = false, id = installer) =>
+    call({
+      action: "send",
+      guild,
+      target: id === owner ? "owner" : "installer",
+      review: { id, name: "Sample", token },
+      message,
+      repeat,
+    });
+  assert.equal((await send("1")).status, 409);
+  assert.equal(
+    (await call({ action: "save", enabled: true, message })).status,
+    200,
+  );
+  assert.equal((await send("1")).status, 409);
+  const interact = async (
+    id: string,
+    custom_id: string,
+    permissions = "32",
+  ) => {
+    const raw = JSON.stringify({
+      type: 3,
+      application_id: app,
+      id,
+      guild_id: guild,
+      member: { permissions, user: { id: installer } },
+      message: { author: { id: app } },
+      data: { custom_id },
+    });
+    const response = await handleInteraction(
+      new Request(origin, {
+        method: "POST",
+        body: raw,
+        headers: {
+          "x-signature-timestamp": stamp,
+          "x-signature-ed25519": sign(
+            null,
+            Buffer.from(stamp + raw),
+            privateKey,
+          ).toString("hex"),
+        },
+      }),
+      env,
+    );
+    const result = (await response.json()) as any;
+    assert.equal(result.data.flags, 64);
+  };
+  await interact("1", "setup_dm_request", "0");
+  assert.equal((await send("1")).status, 409);
+  await interact("1", "setup_dm_request");
+  const pending = (await (await call()).json()) as any;
+  assert.equal(pending.servers[0].requested, true);
+  await interact("2", "setup_dm_cancel");
+  assert.equal((await send("1")).status, 409);
+  await setupPermission(db, guild, installer, true, "3");
+  const concurrent = await Promise.all([send("3"), send("3")]);
+  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await send("3", true)).status, 409);
+  await setupPermission(db, guild, owner, true, "4");
+  assert.equal((await send("4", false, owner)).status, 409);
+  blocked = true;
+  assert.deepEqual(await (await send("4", true, owner)).json(), {
+    status: "Blocked",
+  });
+  await setupPermission(db, guild, installer, true, "5");
+  assert.equal((await send("5")).status, 409);
+  await setGuildConfig(env, guild, { channelId: "123", roleIds: [] });
+  assert.equal((await send("5", true)).status, 409);
+  await setGuildConfig(env, guild, {
+    channelId: "",
+    roleIds: [],
+    environment: "test",
+  });
+  assert.equal((await send("5", true)).status, 409);
+  assert.deepEqual(sent, [primary, installer, owner]);
+  const result = (await (await call()).json()) as any;
+  assert.equal(result.history.length, 3);
+  assert.equal(result.servers[0].status, "Test server");
+});

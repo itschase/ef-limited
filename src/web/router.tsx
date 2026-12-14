@@ -163,6 +163,12 @@ const adminServersRoute = createRoute({
   component: AdminServersPage,
 });
 
+const onboardingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/onboarding",
+  component: lazyRouteComponent(() => import("@/features/admin/OnboardingPage"), "OnboardingPage"),
+});
+
 const adminEmbedsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/embeds",
@@ -246,6 +252,7 @@ const routeTree = rootRoute.addChildren([
   privacyRoute,
   adminOverviewRoute,
   adminServersRoute,
+  onboardingRoute,
   adminEmbedsRoute,
   adminMonitorRoute,
   adminDispatchRoute,

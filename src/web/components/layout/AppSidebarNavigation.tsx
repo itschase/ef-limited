@@ -11,6 +11,7 @@ import {
   FlaskConical,
   History,
   Images,
+  Mail,
   LayoutDashboard,
   LayoutPanelTop,
   Palette,
@@ -60,6 +61,7 @@ export const GROUPS: NavGroup[] = [
     icon: Bot,
     items: [
       { label: "Bot Control", to: "/admin/bot", icon: Bot },
+      { label: "Onboarding", to: "/admin/onboarding", icon: Mail },
       { label: "Connected Servers", to: "/admin/servers", icon: Server },
       { label: "Status Widgets", to: "/admin/widgets", icon: LayoutPanelTop },
       { label: "Embed Manager", to: "/admin/embeds", icon: Palette },

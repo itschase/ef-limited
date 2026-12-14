@@ -1,5 +1,6 @@
 // commands.ts – Discord interaction handler with Deferred Responses, Permission Checks, and Rich Embeds
 
+import { setupPermission } from "./onboarding";
 import { InteractionResponseType, InteractionType, verifyKey } from "discord-interactions";
 import {
   getGuildConfig,
@@ -234,6 +235,18 @@ export async function handleInteraction(
   // 2. Handle Interactive Component Clicks (Buttons & Select Menus)
   if (type === (InteractionType.MESSAGE_COMPONENT || 3)) {
     const customId = data?.custom_id as string;
+    if (customId === "setup_dm_request" || customId === "setup_dm_cancel") {
+      const allow = customId === "setup_dm_request";
+      if (!guild_id || !member?.user?.id || member.user.bot || body.message?.author?.id !== appId ||
+          !/^\d+$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp) * 1000) > 300000 ||
+          !body.id || (allow && !hasManageServerPermission(member))) {
+        return jsonResponse({ flags: EPHEMERAL_FLAG, content: "Use /help as a server manager." });
+      }
+      await setupPermission(env.DB, guild_id, member.user.id, allow, body.id);
+      return jsonResponse({ flags: EPHEMERAL_FLAG, content: allow
+        ? "You requested one private setup DM within seven days if you are the installer or owner and no channel is configured. Cancel anytime in /help."
+        : "Your pending setup DM request has been cancelled." });
+    }
     if (customId === NOTIFICATION_TOGGLE_ID) {
       if (!guild_id || !member?.user?.id || member.user.bot || body.message?.author?.id !== appId) {
         return jsonResponse({ content: "Use this button on a listing posted by Everfall Limited Watcher inside your server.", flags: EPHEMERAL_FLAG });
@@ -623,6 +636,13 @@ export async function handleInteraction(
   switch (data?.name) {
     case "help": {
       const cfg = await getGuildConfig(env, guild_id);
+      if (hasManageServerPermission(member)) {
+        const buttons = [{ type: 2, style: 2, custom_id: "setup_dm_cancel", label: "Cancel setup DM" }];
+        if (!cfg?.channelId && cfg?.environment !== "test") {
+          buttons.unshift({ type: 2, style: 2, custom_id: "setup_dm_request", label: "Request one setup DM within 7 days" });
+        }
+        actionComponents.push({ type: 1, components: buttons } as any);
+      }
       return jsonResponse({
         flags: EPHEMERAL_FLAG,
         embeds: [buildHelpEmbed(cfg, getStoreCheckIntervalMs((await getPresentationConfig(env)).pages?.site))],

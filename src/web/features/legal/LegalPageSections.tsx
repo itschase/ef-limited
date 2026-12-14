@@ -11,6 +11,7 @@ export function LegalPageSections({
   kind,
   config,
   platformServerNotice,
+  setupNotice,
   previewMode = false,
   signInNotice,
   deliveryNotice,
@@ -20,6 +21,7 @@ export function LegalPageSections({
   kind: "privacy" | "terms";
   config: LegalPageContentConfig;
   platformServerNotice?: string;
+  setupNotice?: string;
   previewMode?: boolean;
   signInNotice?: string;
   deliveryNotice?: string;
@@ -87,6 +89,13 @@ export function LegalPageSections({
             <section className="space-y-2">
               <h2 className="text-base font-semibold text-white sm:text-lg">{config.deliveryHeading ?? "Alert delivery during interruptions"}</h2>
               <p>{deliveryNotice ?? config.deliveryNotice}</p>
+            </section>
+          )}
+
+          {setupNotice && (
+            <section className="space-y-2">
+              <h2 className="text-base font-semibold text-white sm:text-lg">Private setup messages</h2>
+              <p>{setupNotice}</p>
             </section>
           )}
 

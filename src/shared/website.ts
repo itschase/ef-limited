@@ -160,6 +160,7 @@ export const DEFAULT_WEBSITE_LINKS: WebsiteLink[] = [
   ...(
     [
       ["bot", "Bot Control", "bot", "Discord & Servers"],
+      ["onboarding", "Onboarding", "send", "Discord & Servers"],
       ["servers", "Connected Servers", "server", "Discord & Servers"],
       ["widgets", "Status Widgets", "layout-panel-top", "Discord & Servers"],
       ["embeds", "Embed Manager", "palette", "Discord & Servers"],
@@ -367,6 +368,10 @@ export function normalizeWebsiteLinks(
     )
   )
     links.push(structuredClone(DEFAULT_WEBSITE_LINKS.at(-1)!));
+  const onboarding = DEFAULT_WEBSITE_LINKS.find(item => item.id === "admin-onboarding")!;
+  const servers = links.findIndex(item => item.url === "/admin/servers");
+  if (servers >= 0 && !links.some(item => item.id === onboarding.id || item.url === onboarding.url))
+    links.splice(servers + 1, 0, structuredClone(onboarding));
   return links;
 }
 export function visibleWebsiteLinks(
