@@ -69,6 +69,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 function ServerStatusIndicator({ status }: { status: ServerStatus }) {
   if (status === "active") {
@@ -1078,11 +1079,20 @@ function InviteWithSetupMessages({ server, options }: {
       : "one reminder after " + options.delayMinutes.toLocaleString() + " minutes if no alert channel is set";
   return (
     <div className="flex min-w-0 max-w-lg flex-col items-start gap-3 sm:flex-row sm:items-center">
-      <p id={disclosureId} className="text-xs leading-relaxed text-muted-foreground">
-        {options.reminder ? "The bot provides limited reminders to help you complete setup." : "The bot sends a welcome message to help you get started."}
-        {" "}By clicking Invite Bot, you agree to receive {messages}.
-      </p>
-      <Button variant="secondary" size="sm" aria-describedby={disclosureId} disabled={consent.isPending} onClick={() => consent.mutate()}>
+      <TooltipProvider delayDuration={250}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <p id={disclosureId} tabIndex={0} className="cursor-help rounded-sm text-xs leading-relaxed text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2">
+              By inviting, you authorize the bot to DM you for simple reminders.
+            </p>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-xs">
+            The bot may send you {messages}. No other setup DMs are sent automatically.
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+      <span id={disclosureId + "-details"} className="sr-only">The bot may send you {messages}.</span>
+      <Button variant="secondary" size="sm" aria-describedby={disclosureId + " " + disclosureId + "-details"} disabled={consent.isPending} onClick={() => consent.mutate()}>
         {consent.isPending ? "Opening Discord…" : "Invite Bot"}
       </Button>
     </div>
