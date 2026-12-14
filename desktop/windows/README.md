@@ -1,5 +1,9 @@
 # EF Limited Presence for Windows
 
+![Platform: Windows](https://img.shields.io/badge/Platform-Windows-6D4292?style=for-the-badge&labelColor=24283B)
+![Discord: Presence companion](https://img.shields.io/badge/Discord-Presence%20companion-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
+[![Windows: Downloads](https://img.shields.io/badge/Windows-Downloads-315CA8?style=for-the-badge&labelColor=24283B)](https://github.com/itschase/ef-limited/releases)
+
 [Download a Windows release](https://github.com/itschase/ef-limited/releases) · [Project overview](../../README.md)
 
 EF Limited Presence can show verified limited drops on your personal Discord profile. An optional, separate relay can also keep the EF Limited bot's profile activity in sync for the bot operator. The app can handle either kind of presence without sending alerts, changing guild settings, or running store checks. The optional relay checks for activity changes every two minutes and does not need the Cloudflare Gateway Durable Object.
