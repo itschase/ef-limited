@@ -22,7 +22,7 @@ EF Limited monitors the [Everfall Community](https://everfallcommunity.com/) Lim
 
 ## Start here
 
-**Players:** See the latest drops on the site, or sign in to browse the history. **Discord server managers:** install the bot and choose a channel. **Operators:** deploy a test copy before connecting a live Discord server or store runner.
+**Players:** See the latest drops on the [live site](https://everfall-limited-watcher.itschase.workers.dev/) or sign in to search [Drop History](https://everfall-limited-watcher.itschase.workers.dev/history). **Discord server managers:** Follow the [Discord setup guide](#discord-setup) to install the bot and choose a channel. **Operators:** deploy a test copy before connecting a live Discord server or store runner.
 
 | Goal | Where to start |
 | --- | --- |
