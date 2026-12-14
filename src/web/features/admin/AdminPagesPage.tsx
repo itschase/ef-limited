@@ -2479,14 +2479,16 @@ export function AdminPagesPage() {
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Mission Narrative</Label>
+                      <Label htmlFor="about-mission-body">Mission Narrative</Label>
                       <textarea
-                        rows={4}
-                        maxLength={1200}
+                        id="about-mission-body"
+                        rows={10}
+                        aria-describedby="about-mission-help"
                         value={pagesDraft.about.missionBody}
                         onChange={(e) => patchAbout({ missionBody: e.target.value })}
                         className={TEXTAREA_CLS}
                       />
+                      <p id="about-mission-help" className="text-xs text-muted-foreground">Use a blank line to start a new paragraph.</p>
                     </div>
 
                     <div className="grid gap-3 border-t border-border pt-3 @xl/main:grid-cols-2">
@@ -2507,10 +2509,10 @@ export function AdminPagesPage() {
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Architecture Details</Label>
+                      <Label htmlFor="about-architecture-body">Architecture Details</Label>
                       <textarea
-                        rows={3}
-                        maxLength={1000}
+                        id="about-architecture-body"
+                        rows={5}
                         value={pagesDraft.about.architectureBody}
                         onChange={(e) => patchAbout({ architectureBody: e.target.value })}
                         className={TEXTAREA_CLS}
@@ -2535,10 +2537,10 @@ export function AdminPagesPage() {
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Disclaimer Details</Label>
+                      <Label htmlFor="about-disclaimer-body">Disclaimer Details</Label>
                       <textarea
-                        rows={3}
-                        maxLength={1000}
+                        id="about-disclaimer-body"
+                        rows={5}
                         value={pagesDraft.about.disclaimerBody}
                         onChange={(e) => patchAbout({ disclaimerBody: e.target.value })}
                         className={TEXTAREA_CLS}

@@ -2812,7 +2812,7 @@ export function normalizeSitePagesConfig(
       heading: sanitizePlainPageText(aboutSrc.heading, fallback.about.heading, 160),
       subheading: sanitizePlainPageText(aboutSrc.subheading, fallback.about.subheading, 400),
       missionHeading: sanitizePlainPageText(aboutSrc.missionHeading, fallback.about.missionHeading, 120),
-      missionBody: sanitizePlainPageText(aboutSrc.missionBody, fallback.about.missionBody, 1200),
+      missionBody: sanitizePlainPageText(aboutSrc.missionBody, fallback.about.missionBody, Number.POSITIVE_INFINITY),
       missionIcon: sanitizeSiteIconKey(
         aboutSrc.missionIcon,
         fallback.about.missionIcon || defAbout.missionIcon || "layers"
@@ -2832,13 +2832,13 @@ export function normalizeSitePagesConfig(
         fallback.about.architectureHeading,
         120
       ),
-      architectureBody: sanitizePlainPageText(aboutSrc.architectureBody, fallback.about.architectureBody, 1200),
+      architectureBody: sanitizePlainPageText(aboutSrc.architectureBody, fallback.about.architectureBody, Number.POSITIVE_INFINITY),
       architectureIcon: sanitizeSiteIconKey(
         aboutSrc.architectureIcon,
         fallback.about.architectureIcon || defAbout.architectureIcon || "database"
       ),
       disclaimerHeading: sanitizePlainPageText(aboutSrc.disclaimerHeading, fallback.about.disclaimerHeading, 120),
-      disclaimerBody: sanitizePlainPageText(aboutSrc.disclaimerBody, fallback.about.disclaimerBody, 1000),
+      disclaimerBody: sanitizePlainPageText(aboutSrc.disclaimerBody, fallback.about.disclaimerBody, Number.POSITIVE_INFINITY),
       disclaimerIcon: sanitizeSiteIconKey(
         aboutSrc.disclaimerIcon,
         fallback.about.disclaimerIcon || defAbout.disclaimerIcon || "shield-check"
