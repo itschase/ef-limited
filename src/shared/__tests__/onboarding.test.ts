@@ -43,6 +43,7 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   const db = createLocalD1();
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const env = {
+    PUBLIC_ORIGIN: origin,
     DB: db,
     DISCORD_PRIMARY_ADMINISTRATOR: primary,
     DISCORD_APPLICATION_ID: app,
@@ -61,8 +62,18 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   });
   const joined = new Date(Date.now() - 10000).toISOString();
   let blocked = false;
+  let patches = 0;
+  const application = {id:app, verify_key:env.DISCORD_PUBLIC_KEY, event_webhooks_types:["ENTITLEMENT_CREATE"], event_webhooks_url:""};
+
   globalThis.fetch = async (input, init) => {
     const path = String(input);
+    if (path.endsWith("/applications/@me")) {
+      if (init?.method === "PATCH") {
+        patches++;
+        Object.assign(application,JSON.parse(String(init.body)));
+      }
+      return Response.json(application);
+    }
     if (path.endsWith("/guilds/" + guild))
       return Response.json({
         id: guild,
@@ -132,6 +143,26 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
       }),
       env,
     );
+  for (const ping of [JSON.stringify({version:1,application_id:app,type:0}), '{"type":0}']) {
+    const response = await webhook(ping,ping);
+    assert.equal(response.status,204);
+    assert.equal(await response.text(),"");
+    assert.equal((await webhook(ping+" ",ping)).status,401);
+  }
+  const wrong = JSON.stringify({type:0,application_id:owner});
+  assert.equal((await webhook(wrong,wrong)).status,403);
+  assert.equal((await call({action:"connectEvents"},owner)).status,403);
+  assert.equal((await call({action:"connectEvents",url:"https://other.example"})).status,400);
+  assert.deepEqual(await (await call({action:"checkEvents"})).json(),{connected:false});
+  application.event_webhooks_url="https://other.example/events";
+  assert.equal((await call({action:"connectEvents"})).status,409);
+  application.event_webhooks_url="";
+  assert.equal(patches,0);
+  assert.deepEqual(await (await call({action:"connectEvents"})).json(),{connected:true});
+  assert.equal(application.event_webhooks_url,origin+"/discord/events");
+  assert.deepEqual(application.event_webhooks_types,["ENTITLEMENT_CREATE","APPLICATION_AUTHORIZED","APPLICATION_DEAUTHORIZED"]);
+  await call({action:"connectEvents"});
+  assert.equal(patches,1);
   assert.equal((await webhook(event + " ")).status, 401);
   assert.equal((await webhook(event)).status, 204);
   assert.equal((await webhook(event)).status, 204);

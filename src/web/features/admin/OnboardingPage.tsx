@@ -112,6 +112,9 @@ function Workspace({
   data: Overview;
   refresh: () => Promise<unknown>;
 }) {
+  const events = useMutation({
+    mutationFn: (action: "checkEvents" | "connectEvents") => post<{connected:boolean}>({action}),
+  });
   const [draft, setDraft] = useState(data.settings);
   const [filter, setFilter] = useState("No channel");
   const [search, setSearch] = useState("");
@@ -260,8 +263,22 @@ function Workspace({
             expire after seven days.
           </p>
           <div className="min-w-0 space-y-1.5">
-            <h3 className="text-sm font-medium">Webhook Events URL</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-medium">Webhook Events URL</h3>
+              <span className="text-xs text-muted-foreground">Application <CopyValue inline label="Application ID" value={data.applicationId} /></span>
+            </div>
             <CopyValue label="Webhook Events URL" value={new URL("/discord/events", data.origin).href} />
+          </div>
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={events.isPending} onClick={() => events.mutate("checkEvents")}>Check connection</Button>
+              <Button size="sm" variant="secondary" disabled={events.isPending || events.data?.connected} onClick={() => events.mutate("connectEvents")}>Connect events</Button>
+            </div>
+            <p className="text-xs text-muted-foreground" role="status">
+              {events.isPending ? "Waiting for Discord…" : events.error?.message ||
+                (events.data?.connected ? "Discord confirmed the URL and both subscriptions." :
+                (events.data ? "Setup incomplete. " : "") + "Connect events registers this URL and enables authorization and deauthorization events. No DM is sent.")}
+            </p>
           </div>
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">
