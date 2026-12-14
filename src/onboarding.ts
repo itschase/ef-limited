@@ -1,6 +1,7 @@
 import { verifyKey } from "discord-interactions";
 import { ensureD1Schema, getMonitorStateValue } from "./d1";
-import { getGuildConfig } from "./kv";
+import { getGuildConfig, resetGuildSetupBefore } from "./kv";
+import { checkBotMembership } from "./admin";
 import {
   buildSetupMessage,
   defaultMessage,
@@ -34,7 +35,7 @@ const fail = (error: string, status = 409) => reply({ error }, status);
 const ack = () => new Response(null, { status: 204 });
 const appId = (env: any) => env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID;
 
-export async function authorizationEvent(request: Request, env: any) {
+export async function authorizationEvent(request: Request, env: any, ctx?: Pick<ExecutionContext, "waitUntil">) {
   const stamp = request.headers.get("x-signature-timestamp") || "";
   const signature = request.headers.get("x-signature-ed25519") || "";
   const raw = new Uint8Array(await request.arrayBuffer());
@@ -110,6 +111,18 @@ export async function authorizationEvent(request: Request, env: any) {
   )
     .bind(data.guild.id, data.user.id, data.user.username, at)
     .run();
+  const reconcile = (async () => {
+    try {
+      const joinedAt = await checkBotMembership(env, data.guild.id);
+      if (typeof joinedAt === "number") await resetGuildSetupBefore(env, data.guild.id, joinedAt);
+    } catch (error) {
+      // API errors are not proof of a reinstall. Server Manager retries on
+      // its next successful membership lookup.
+      console.warn("Could not verify Discord installation after authorization.", error);
+    }
+  })();
+  if (ctx) ctx.waitUntil(reconcile);
+  else await reconcile;
   return ack();
 }
 
