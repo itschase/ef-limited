@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Match Server Manager previews to Features
+
+- Share preview artwork selection for vehicle cards and live widgets, including the deploy confirmation. No changes to Discord delivery.
+
 ## 2026-12-14 - One-time setup dispatch
 
 - Remove Server Manager DM enrollment and its endpoint. Default primary-admin dispatch to the saved reminder, validate the chosen template, and share server-level delivery checks across scheduled and manual sends.
@@ -510,6 +514,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.12 | 2026-12-14 | Consistent widget previews
+
+Server Manager previews show the same artwork choices as Features.
+
+### Fixes
+
+- The live widget, deploy confirmation, and vehicle cards display the artwork chosen by their templates.
 
 ## 2026.12.14.11 | 2026-12-14 | One setup message per server
 

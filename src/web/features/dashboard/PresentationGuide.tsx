@@ -1,4 +1,6 @@
 import { useId, useState } from "react";
+import { galleryPreviewRequest, resolveAnnouncementPreviewArtwork } from "../../../shared/galleryPreview";
+import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import {
   AnnouncementPreviewCard,
   WidgetPreviewCard,
@@ -22,6 +24,7 @@ import {
 
 export function WidgetPresentationGuide(props: {
   template: WidgetTemplateConfig;
+  featuredArtworkUrl?: string | null;
   listings: ListingItem[];
   monitorStatus: MonitorStatus | null;
   portalOrigin?: string;
@@ -53,9 +56,18 @@ export function VehicleCardsGuide({
   >(null);
   const mode = exampleMode || (listing?.isAvailable ? "in_stock" : "sold_out");
   const template = announcements?.[mode === "in_stock" ? "inStock" : "soldOut"];
+  const { data: artwork } = useGalleryPreviewArtwork(galleryPreviewRequest(
+    listing ? [listing] : [],
+    undefined,
+    mode === "in_stock" ? template : undefined,
+    mode === "sold_out" ? template : undefined,
+  ));
   const previewProps =
     listing && template
-      ? { mode, template, listing, monitorStatus, portalOrigin }
+      ? {
+        mode, template, listing, monitorStatus, portalOrigin,
+        widgetArtworkUrl: resolveAnnouncementPreviewArtwork(template, listing, mode === "sold_out", artwork),
+      }
       : null;
   return (
     <div className="space-y-5 pt-4">

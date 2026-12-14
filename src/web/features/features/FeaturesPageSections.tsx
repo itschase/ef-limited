@@ -1,3 +1,4 @@
+import { resolveAnnouncementPreviewArtwork, resolveWidgetPreviewArtwork, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { buildGuildInstallUrl } from "../../../shared/discordInstall";
 
 import { orderedPageSections } from "../../../shared/pageSections";
@@ -43,7 +44,7 @@ import {
   DEFAULT_SITE_PAGES_CONFIG,
   DEFAULT_SOLD_OUT_TEMPLATE,
   DEFAULT_WIDGET_TEMPLATE,
-  getWidgetGalleryMode, pickValidListingImage, usesAnnouncementWidgetArtwork,
+  getWidgetGalleryMode, usesAnnouncementWidgetArtwork,
 } from "../../../shared/presentation";
 import { formatScheduledCadence, SCHEDULED_CRON_INTERVAL_MS, refreshStoreMonitorCadenceCopy } from "../../../shared/appConfig";
 import { cn, formatLocalDateTime, safeExternalUrl } from "@/lib/utils";
@@ -123,7 +124,7 @@ export function FeaturesPageSections({
   publicOrigin?: string;
   inviteUrl?: string;
   isPreviewLoading?: boolean;
-  galleryArtwork?: {widget:Record<string,{url:string | null;slot:number | null}>;banner:string | null};
+  galleryArtwork?: GalleryPreviewArtwork;
   previewMode?: boolean;
 }) {
   const [previewTab, setPreviewTab] = useState<"in_stock" | "sold_out" | "widget">("in_stock");
@@ -162,16 +163,9 @@ export function FeaturesPageSections({
     return sortAndFilterFeatures(latestPresentation.effective.features, "card");
   }, [latestPresentation]);
 
-  const widgetSample = [...listings].sort((a,b)=>b.detectedAt-a.detectedAt).find(item=>item.isAvailable) ?? latestListing;
-  const resolveWidget = (listing: ListingItem | null, slot: number) => {
-    if (!listing || !galleryArtwork) return null;
-    const selected = galleryArtwork.widget[listing.id];
-    return selected?.url ?? pickValidListingImage(listing.images, selected?.slot ?? slot, {listingId:listing.id}) ?? null;
-  };
-  const announcementArtwork = (template: AnnouncementTemplate, soldOut: boolean) => template.galleryMode === "generated_banner" ? galleryArtwork?.banner ?? null :
-    usesAnnouncementWidgetArtwork(template,soldOut) ? resolveWidget(latestListing,3) : undefined;
-  const widgetArtwork = getWidgetGalleryMode(widgetTemplate) === "generated_banner" ? galleryArtwork?.banner ?? null :
-    getWidgetGalleryMode(widgetTemplate) === "widget_slot" ? resolveWidget(widgetSample,widgetTemplate.featuredImageSlot ?? 3) : undefined;
+  const announcementArtwork = (template: AnnouncementTemplate, soldOut: boolean) =>
+    resolveAnnouncementPreviewArtwork(template, latestListing, soldOut, galleryArtwork);
+  const widgetArtwork = resolveWidgetPreviewArtwork(widgetTemplate, listings, galleryArtwork);
   const galleryImages = latestListing?.images || [];
   const safeGalleryIdx =
     galleryImages.length > 0 ? Math.min(galleryIdx, galleryImages.length - 1) : 0;
