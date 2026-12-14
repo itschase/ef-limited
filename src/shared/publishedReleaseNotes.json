@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.17",
+    "title": "No second request for a due setup reminder",
+    "summary": "An administrator can send a due reminder using the permission granted during the invite.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Manual and automatic delivery share one reminder; sending it either way prevents a duplicate."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.16",
     "title": "One Invite Bot button",
     "summary": "Server Manager no longer opens a separate prompt to invite the bot.",
