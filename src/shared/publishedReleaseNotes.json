@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.14.1",
+    "title": "Request private setup help",
+    "summary": "Server owners and bot installers can request help choosing their first alert channel.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Use /help in your server to request a single private message within seven days or cancel a pending request.",
+      "Choosing an alert channel ends eligibility for a setup reminder. Role mentions remain optional."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.11.4",
     "title": "Check Discord drop activity now",
     "summary": "Open the Windows app to check stock and confirm what Discord received.",

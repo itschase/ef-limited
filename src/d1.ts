@@ -14,6 +14,17 @@ export function getD1Database(env: any): D1Database | null {
 }
 
 const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS setup_install (
+    guild TEXT PRIMARY KEY, recipient TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS setup_permission (
+    guild TEXT NOT NULL, recipient TEXT NOT NULL, token TEXT NOT NULL, expires INTEGER NOT NULL,
+    PRIMARY KEY(guild, recipient)
+  )`,
+  `CREATE TABLE IF NOT EXISTS setup_attempt (
+    token TEXT PRIMARY KEY, guild TEXT NOT NULL, recipient TEXT NOT NULL, name TEXT NOT NULL,
+    at INTEGER NOT NULL, status TEXT NOT NULL, test INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS listings (
     id TEXT PRIMARY KEY,
     first_seen_at INTEGER NOT NULL,

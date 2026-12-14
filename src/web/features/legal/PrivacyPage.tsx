@@ -21,6 +21,7 @@ export function PrivacyPage() {
         kind="privacy"
         config={config}
         signInNotice={[config.signInNotice ?? LEGAL_ADDITIONAL_COPY.privacy.signInNotice, "In a normal tab, sign-in uses first-party cookies. Embedded sign-in uses partitioned cookies where supported. Both modes use the same account information and session lifetime."].filter(Boolean).join(" ")}
+        setupNotice="For setup DMs we store server and installer IDs, Discord names, authorization times, one-time requests and cancellation records. We may check server ownership, membership and bot installation audit entries. We retain recipient IDs, names, send times and outcomes for duplicate warnings and support until deleted. We do not store private conversation history."
         platformServerNotice="We store the selected Discord server and channel IDs, the public invite link, the promotional message content, and its Discord message ID. We use these details to show the invite on the website and update the announcement in Discord. Anyone who can view the homepage invite can share it."
         notificationNotice={config.notificationNotice ?? LEGAL_ADDITIONAL_COPY.privacy.notificationNotice}
         notificationSourceNotice={config.notificationSourceNotice ?? LEGAL_ADDITIONAL_COPY.privacy.notificationSourceNotice}

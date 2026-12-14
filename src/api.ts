@@ -1,3 +1,4 @@
+import { onboardingApi } from "./onboarding";
 import { generatedBannerUrl, singleSoldOutArtworkUrl, widgetCompositeUrl } from "./widgetArtwork";
 import { decodeListingImage } from "./eventImage";
 import { readAutomaticWidgetSlot, readWidgetArtworkChoice, readWidgetArtworkRules, saveWidgetArtworkChoice, saveWidgetArtworkDefault, widgetPhotoUrl } from "./widgetArtworkSource";
@@ -445,6 +446,14 @@ export async function handleApiRequest(
 
   if (method !== "GET" && method !== "HEAD" && !isSameOriginMutation(request)) {
     return json({ error: "Cross-origin state-changing request rejected." }, 403);
+  }
+
+  if (url.pathname === "/api/admin/onboarding") {
+    return onboardingApi(request, env, await getCurrentSessionUser(request, env),
+      resolvePublicOrigin(env, origin), async () => {
+        await getAllGuildIds(env);
+        return getBotGuilds(env, true);
+      });
   }
 
   // 1. Public Session & Operational Status

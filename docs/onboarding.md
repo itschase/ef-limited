@@ -1,0 +1,21 @@
+# Manual setup messages
+
+Only the account configured by DISCORD_PRIMARY_ADMINISTRATOR can use /admin/onboarding. Live delivery starts paused. There is no scheduled dispatch. Discord must accept a private message before it counts as accepted.
+
+## Before enabling
+
+1. Deploy the application, leaving the existing /interactions endpoint in place. The normal database bootstrap creates the setup tables. No new token, OAuth scope or bot permission is required.
+2. For new installer attribution, set the application's **Webhook Events URL** to the deployed public origin followed by /discord/events. Subscribe to **Application Authorized**. Confirm Discord accepts the signed ping. This endpoint is separate from the interactions endpoint. A staging and production installation should not compete for the same webhook URL.
+3. In **Onboarding → Message & delivery**, preview the template. Use **Test DM** and verify the displayed primary administrator name and ID. The test uses sample data and can send the unsaved draft. Confirm the actual DM and dashboard link in Discord. Check that a second test shows the previous send warning.
+4. In an unconfigured server, the installer or owner can use the private /help response to request one DM within seven days or cancel a pending request. A request does not enable automated sends. Test-environment servers cannot receive live onboarding messages.
+5. Refresh **Servers → Pending requests**. Review the installer or owner, displayed ID, permission state, preview and previous deliveries. Resolve unknown attribution before contacting anyone. Enable manual delivery and save only when ready. Saving does not send anything.
+
+## Delivery checks
+
+A recorded install event or a matching bot-add audit entry near the bot's current join time can identify the installer. Audit lookup depends on existing access and available records. When identification fails, a verified owner can still request a message independently. A manager who is neither verified contact cannot receive one.
+
+A live attempt consumes the one-time request even if Discord blocks it. A repeat needs a new request. An accepted or uncertain attempt on the same server or for the same person also requires explicit acknowledgment. A pending attempt may have reached Discord if the application stopped before recording the outcome. Check before retrying. No failure posts in a server or contacts a different person.
+
+Pause manual delivery in Message & delivery to prevent new live dispatches. Previously accepted DMs cannot be recalled by pausing. The history retains timestamps, recipient names, IDs and results until deleted. It does not record message bodies or read receipts.
+
+See [Discord webhook events](https://docs.discord.com/developers/events/webhook-events) and [Discord Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy).

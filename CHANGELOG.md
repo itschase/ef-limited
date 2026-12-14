@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Manual setup DMs
+
+- Capture signed guild authorizations, verify installer or owner and request before dispatch, reserve attempts in D1 and isolate administrator tests. Add a shared embed editor control and delivery history.
+
 ## 2026-12-11 - Manual personal Discord activity checks
 
 - Add a Settings toggle and an immediate check of verified stock and Discord activity acceptance without restarting the bot relay.
@@ -469,6 +473,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.1 | 2026-12-14 | Request private setup help
+
+Server owners and bot installers can request help choosing their first alert channel.
+
+### Improvements
+
+- Use /help in your server to request a single private message within seven days or cancel a pending request.
+- Choosing an alert channel ends eligibility for a setup reminder. Role mentions remain optional.
 
 ## 2026.12.11.4 | 2026-12-11 | Check Discord drop activity now
 

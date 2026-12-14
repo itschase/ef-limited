@@ -1,3 +1,4 @@
+import { authorizationEvent } from "./onboarding";
 import { handleInteraction } from "./commands";
 import {
   runCron,
@@ -177,6 +178,10 @@ export default {
     const mediaMatch = url.pathname.match(/^\/media\/listings\/(\d+)\/(\d+)$/);
     if (mediaMatch) {
       return getArchivedListingImage(env, mediaMatch[1], Number(mediaMatch[2]), request);
+    }
+
+    if (request.method === "POST" && url.pathname === "/discord/events") {
+      return authorizationEvent(request, env);
     }
 
     // 1. Discord Interactions Webhook Endpoint
