@@ -8,7 +8,11 @@ import {
   onboardingApi,
   setupPermission,
 } from "../../onboarding";
-import { buildSetupMessage, defaultMessage as message } from "../onboarding";
+import {
+  buildSetupMessage,
+  defaultAutomation,
+  defaultMessage as message,
+} from "../onboarding";
 import { setGuildConfig } from "../../kv";
 
 const primary = "100000000000000001",
@@ -62,6 +66,8 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   });
   const joined = new Date(Date.now() - 10000).toISOString();
   let blocked = false;
+  const titles: string[] = [];
+  let configureDuringOpen = false;
   let patches = 0;
   const application = {
     id: app,
@@ -95,9 +101,13 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
     if (path.includes("/audit-logs"))
       return new Response(null, { status: 403 });
     if (path.endsWith("/users/@me/channels")) {
+      if (configureDuringOpen)
+        await setGuildConfig(env, guild, { channelId: app, roleIds: [] });
       sent.push(JSON.parse(String(init?.body)).recipient_id);
       return Response.json({ id: "100000000000000006" });
     }
+    if (path.endsWith("/messages"))
+      titles.push(JSON.parse(String(init?.body)).embeds[0].title);
     if (path.endsWith("/messages"))
       links.push(
         JSON.parse(String(init?.body)).components[0].components[0].url,
@@ -215,18 +225,32 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
   ).json()) as any;
   assert.equal(review.installer.id, installer);
   assert.equal(review.owner.id, owner);
-  const send = (token: string, repeat = false, id = installer) =>
+  const saved = structuredClone(defaultAutomation);
+  saved.reminder.message.titlePrefix = "Reminder for {server_name}";
+  const send = (
+    token: string,
+    repeat = false,
+    id = installer,
+    template?: "manual" | "welcome",
+  ) =>
     call({
       action: "send",
       guild,
       target: id === owner ? "owner" : "installer",
       review: { id, name: "Sample", token },
-      message,
+      template,
+      message:
+        template === "manual"
+          ? message
+          : template === "welcome"
+            ? saved.welcome.message
+            : saved.reminder.message,
       repeat,
     });
   assert.equal((await send("1")).status, 409);
   assert.equal(
-    (await call({ action: "save", enabled: true, message })).status,
+    (await call({ action: "save", enabled: true, message, automation: saved }))
+      .status,
     200,
   );
   assert.equal((await send("1")).status, 409);
@@ -296,15 +320,27 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
     .bind(installer)
     .run();
   assert.equal((await webhook(revoke, revoke)).status, 204);
-  const concurrent = await Promise.all([send("6"), send("6")]);
-  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
-  assert.equal((await send("6", true)).status, 409);
+  await setGuildConfig(env, guild, { channelId: app, roleIds: [] });
+  assert.equal((await send("6")).status, 409);
+  await setGuildConfig(env, guild, { channelId: "", roleIds: [] });
+  configureDuringOpen = true;
+  assert.deepEqual(await (await send("6")).json(), { status: "Cancelled" });
+  assert.equal(links.length, 1);
+  configureDuringOpen = false;
+  await setGuildConfig(env, guild, { channelId: "", roleIds: [] });
   await setupPermission(db, guild, owner, true, "4");
-  assert.equal((await send("4", false, owner)).status, 409);
   blocked = true;
-  assert.deepEqual(await (await send("4", true, owner)).json(), {
+  assert.deepEqual(await (await send("4", false, owner, "welcome")).json(), {
     status: "Blocked",
   });
+  assert.match(titles[1], /Welcome/);
+  blocked = false;
+  await setupPermission(db, guild, installer, true, "7");
+  const concurrent = await Promise.all([send("7"), send("7")]);
+  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(titles[2], "Reminder for Sample");
+  await setupPermission(db, guild, owner, true, "9");
+  assert.equal((await send("9", true, owner, "manual")).status, 409);
   await setupPermission(db, guild, installer, true, "8");
   assert.equal((await send("8")).status, 409);
   await setGuildConfig(env, guild, { channelId: "123", roleIds: [] });
@@ -315,13 +351,13 @@ test("Verified install, one-time grants, atomic claims, history, owner and isola
     environment: "test",
   });
   assert.equal((await send("8", true)).status, 409);
-  assert.deepEqual(sent, [primary, installer, owner]);
+  assert.deepEqual(sent, [primary, installer, owner, installer]);
   assert.deepEqual(
     links,
     Array(3).fill(origin + "/dashboard/servers/" + guild + "/settings"),
   );
   const result = (await (await call()).json()) as any;
-  assert.equal(result.history.length, 3);
+  assert.equal(result.history.length, 4);
   assert.equal(result.servers[0].status, "Test server");
 });
 
@@ -346,7 +382,6 @@ test("Automatic DMs require separate requests, match installs, deduplicate and s
     cancelAutomatic,
     setupOptions,
   } = await import("../../onboarding");
-  const { defaultAutomation } = await import("../onboarding");
   const settings = structuredClone(defaultAutomation);
   const save = async () => {
     const response = await onboardingApi(
@@ -368,14 +403,13 @@ test("Automatic DMs require separate requests, match installs, deduplicate and s
     assert.equal(response.status, 200);
   };
   assert.equal((await setupOptions(db)).welcome, false);
-  const request = (kind: "welcome" | "reminder", waiting = true) =>
+  const request = (kind: "welcome" | "reminder") =>
     requestAutomatic(
       db,
       guild,
       installer,
       kind,
       kind === "welcome" ? 0 : 5,
-      waiting,
       crypto.randomUUID(),
     );
   assert.match(await request("welcome"), /changed/);
@@ -455,27 +489,7 @@ test("Automatic DMs require separate requests, match installs, deduplicate and s
   await authorize(installer);
   await run();
   assert.equal(delivered.length, 0);
-  await request("welcome");
   await request("reminder");
-  assert.match(await request("welcome"), /Already/);
-  await authorize(owner);
-  await run();
-  assert.equal(delivered.length, 0);
-  await authorize(installer);
-  await authorize(installer);
-  await Promise.all([run(), run()]);
-  assert.equal(delivered.length, 1);
-  assert.match(delivered[0], /Welcome/);
-  await request("welcome", false);
-  await run();
-  assert.equal(delivered.length, 1);
-  await db
-    .prepare("UPDATE setup_auto SET due=?, delay=0 WHERE kind='reminder'")
-    .bind(Date.now())
-    .run();
-  await run();
-  assert.match(delivered[1], /Finish setting up/);
-  await request("reminder", false);
   await setGuildConfig(env, guild, { channelId: app, roleIds: [] });
   await setGuildConfig(env, guild, { channelId: "", roleIds: [] });
   const count = () =>
@@ -485,13 +499,25 @@ test("Automatic DMs require separate requests, match installs, deduplicate and s
       )
       .first<number>("n");
   assert.equal(await count(), 0);
-  await request("welcome", false);
+  await request("welcome");
   await cancelAutomatic(db, guild, installer);
   assert.equal(await count(), 0);
-  await request("welcome", false);
+  await request("welcome");
   settings.welcome.enabled = false;
   await save();
   assert.equal(await count(), 0);
   await run();
-  assert.equal(delivered.length, 2);
+  assert.equal(delivered.length, 0);
+  settings.welcome.enabled = true;
+  await save();
+  await request("welcome");
+  await request("reminder");
+  await Promise.all([run(), run()]);
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0], /Welcome/);
+  assert.equal(await count(), 0);
+  assert.match(await request("reminder"), /Already/);
+  await authorize(installer);
+  await run();
+  assert.equal(delivered.length, 1);
 });

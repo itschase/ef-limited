@@ -133,7 +133,12 @@ function Workspace({
   const [test, setTest] = useState(false);
   const [repeat, acknowledge] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
-  const [template, setTemplate] = useState<"manual" | AutoKind>("manual");
+  const [template, setTemplate] = useState<"manual" | AutoKind>("reminder");
+  const [dispatch, setDispatch] = useState<"manual" | AutoKind>("reminder");
+  const saved =
+    dispatch === "manual"
+      ? data.settings.message
+      : data.settings.automation[dispatch].message;
   const auto = draft.automation;
   const message =
     template === "manual" ? draft.message : auto[template].message;
@@ -155,7 +160,7 @@ function Workspace({
   const previous = data.history.filter(
     (h) =>
       Boolean(h.test) === test &&
-      (h.guild === selected?.id || h.recipient === contact?.id),
+      (test ? h.recipient === contact?.id : h.guild === selected?.id),
   );
   const prior = previous.find((h) => h.status === "Accepted");
   const uncertain = previous.find((h) =>
@@ -181,6 +186,7 @@ function Workspace({
           ? "installer"
           : "owner",
       );
+      setDispatch("reminder");
       select(server);
       void refresh();
     },
@@ -190,7 +196,12 @@ function Workspace({
     mutationFn: (action: "test" | "send" | "save") =>
       post<{ status?: string }>({
         action,
-        message: action === "test" ? message : draft.message,
+        message:
+          action === "test"
+            ? message
+            : action === "send"
+              ? saved
+              : draft.message,
         ...(action === "save"
           ? { enabled: draft.enabled, automation: auto }
           : action === "test"
@@ -199,7 +210,7 @@ function Workspace({
                 target,
                 guild: selected?.id,
                 review: { id: contact?.id, token, name: selected?.name },
-                repeat,
+                template: dispatch,
               }),
       }),
     onSuccess: ({ status }) => {
@@ -365,7 +376,10 @@ function Workspace({
           {!servers.length && <p>No matching servers.</p>}
           {servers.map((server) => {
             const last = data.history.find(
-              (h) => h.guild === server.id && h.status === "Accepted",
+              (h) =>
+                !h.test &&
+                h.guild === server.id &&
+                ["Accepted", "Pending", "Uncertain"].includes(h.status),
             );
             return (
               <div
@@ -374,7 +388,7 @@ function Workspace({
               >
                 <div className="min-w-0 flex-1 break-words">
                   <strong>{server.name}</strong>
-                  {server.requested && (
+                  {server.requested && !last && (
                     <p className="text-sm font-medium">Setup DM requested</p>
                   )}
                   <p className="text-xs text-muted-foreground">
@@ -390,7 +404,10 @@ function Workspace({
                   </div>
                   {last ? (
                     <p className="text-amber-400">
-                      Sent to {last.name} · {date(last.at)}
+                      {last.status === "Accepted"
+                        ? "Sent to"
+                        : last.status + " ·"}{" "}
+                      {last.name} · {date(last.at)}
                     </p>
                   ) : (
                     <p className="text-muted-foreground">No confirmed send</p>
@@ -398,10 +415,10 @@ function Workspace({
                 </div>
                 <Button
                   variant="outline"
-                  disabled={busy || server.status !== "No channel"}
+                  disabled={busy || !!last || server.status !== "No channel"}
                   onClick={() => review.mutate(server)}
                 >
-                  Review recipient
+                  {last ? "Dispatch locked" : "Review recipient"}
                 </Button>
               </div>
             );
@@ -456,9 +473,9 @@ function Workspace({
                 />
               </label>
               <p className="text-xs text-muted-foreground">
-                Choose 5 minutes to 6 days. Each message needs its own request
-                beside Invite Bot or in /help. Connect Discord events for new
-                installations. The queue runs every minute.
+                Choose 5 minutes to 6 days. Automatic delivery requires a
+                request in /help. The queue runs every minute. Only one live
+                setup DM can be sent per server.
               </p>
               <p className="text-xs text-muted-foreground">
                 Choosing a channel stops delivery. Duplicate protection is
@@ -717,6 +734,23 @@ function Workspace({
               </span>
             </label>
           )}
+          {selected && (
+            <label className="grid gap-2 text-sm">
+              Saved message to send
+              <select
+                className="w-full rounded-md border bg-background p-2"
+                value={dispatch}
+                onChange={(e) => setDispatch(e.target.value as typeof dispatch)}
+              >
+                <option value="reminder">Incomplete setup reminder</option>
+                <option value="welcome">Welcome DM</option>
+                <option value="manual">Manual setup</option>
+              </select>
+              <span className="text-xs text-muted-foreground">
+                One live message per server. Sending locks further setup DMs.
+              </span>
+            </label>
+          )}
           {selected &&
             (["installer", "owner"] as const).map((role) => {
               const person = selected[role];
@@ -755,7 +789,7 @@ function Workspace({
             </strong>
           )}
           <Preview
-            message={test ? message : draft.message}
+            message={test ? message : saved}
             origin={data.origin}
             name={name}
             serverId={test ? testServer?.id : selected?.id}
@@ -778,14 +812,18 @@ function Workspace({
                   {date(uncertain.at)}.
                 </p>
               )}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={repeat}
-                  onChange={(e) => acknowledge(e.target.checked)}
-                />{" "}
-                I reviewed prior delivery and intend to send again.
-              </label>
+              {test ? (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={repeat}
+                    onChange={(e) => acknowledge(e.target.checked)}
+                  />{" "}
+                  I want to send another private test.
+                </label>
+              ) : (
+                <p>Further delivery is locked for this server.</p>
+              )}
             </div>
           )}
           {!test && (dirty || !data.settings.enabled) && (
@@ -797,12 +835,12 @@ function Workspace({
             disabled={
               busy ||
               !contact ||
-              (warned && !repeat) ||
+              (warned && (!test || !repeat)) ||
               (!test && (!token || dirty || !data.settings.enabled))
             }
             onClick={() => submit.mutate(test ? "test" : "send")}
           >
-            {test ? "Send test to me" : "Send one setup DM"}
+            {test ? "Send test to me" : "Send selected DM once"}
           </Button>
         </DialogContent>
       </Dialog>

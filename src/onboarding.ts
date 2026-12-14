@@ -18,6 +18,12 @@ import {
 const key = "onboarding:settings";
 const snowflake = (id: unknown): id is string =>
   typeof id === "string" && /^\d{17,20}$/.test(id);
+// Both delivery paths reserve against the same server, regardless of recipient or template.
+const liveGate = `NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND
+  (channel_id<>'' OR environment<>'production' OR NOT json_valid(config_json)))
+  AND EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)`;
+const unsent = `NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=? AND test=0
+  AND status IN ('Pending','Accepted','Uncertain'))`;
 const week = 7 * 86400000;
 const reply = (body: unknown, status = 200) =>
   Response.json(body, {
@@ -103,12 +109,6 @@ export async function authorizationEvent(request: Request, env: any) {
     WHERE excluded.at>setup_install.at`,
   )
     .bind(data.guild.id, data.user.id, data.user.username, at)
-    .run();
-  await env.DB.prepare(
-    `UPDATE setup_auto SET state='queued',due=?+delay
-    WHERE guild=? AND recipient=? AND state='waiting' AND created BETWEEN ? AND ?`,
-  )
-    .bind(at, data.guild.id, data.user.id, at - 3600000, at)
     .run();
   return ack();
 }
@@ -329,7 +329,8 @@ export async function onboardingApi(
       const requests = await db
         .prepare(
           `SELECT DISTINCT guild FROM setup_permission p
-        WHERE expires>? AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE token=p.token)`,
+        WHERE expires>? AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE token=p.token)
+        AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=p.guild AND test=0 AND status IN ('Pending','Accepted','Uncertain'))`,
         )
         .bind(Date.now())
         .all<{ guild: string }>();
@@ -395,6 +396,7 @@ export async function onboardingApi(
             "target",
             "review",
             "repeat",
+            "template",
           ].includes(k),
       )
     )
@@ -457,6 +459,15 @@ export async function onboardingApi(
       return reply({ ok: true });
     }
     const test = action === "test";
+    const template = body.template ?? "reminder";
+    if (!["manual", "welcome", "reminder"].includes(template))
+      return fail("Unknown setup template.", 400);
+    const liveMessage =
+      template === "manual"
+        ? config.message
+        : template === "welcome"
+          ? automation.welcome.message
+          : automation.reminder.message;
     if (!test && action !== "review" && action !== "send")
       return fail("Unknown action", 400);
     if (!test && !snowflake(guild)) return fail("Select a server.", 400);
@@ -481,6 +492,9 @@ export async function onboardingApi(
         name = server.name;
       }
     } else {
+      const current = await getGuildConfig(env, guild);
+      if (current?.channelId || current?.environment === "test")
+        return fail("Only live servers without an alert channel are eligible.");
       const contacts = await verifiedContacts(env, guild);
       name = contacts.info.name;
       const permissions = await grants(db, guild, contacts.joined);
@@ -524,17 +538,14 @@ export async function onboardingApi(
         body.review?.id !== contact.id ||
         body.review?.token !== token ||
         body.review?.name !== name ||
-        JSON.stringify(body.message) !== JSON.stringify(config.message)
+        JSON.stringify(body.message) !== JSON.stringify(liveMessage)
       )
         return fail(
           "Details changed. Review the recipient and saved message again.",
         );
-      const current = await getGuildConfig(env, guild);
-      if (current?.channelId || current?.environment === "test")
-        return fail("This server is no longer eligible.");
     }
     const payload = buildSetupMessage(
-      test ? body.message : config.message,
+      test ? body.message : liveMessage,
       name,
       origin,
       test,
@@ -542,7 +553,17 @@ export async function onboardingApi(
     );
     const at = Date.now();
     const scope = test ? "test" : guild;
-    // The permission token is unique. Concurrent requests cannot both reserve it.
+    const gate = `EXISTS(SELECT 1 FROM setup_permission WHERE guild=? AND recipient=? AND token=? AND expires>?)
+        AND ${liveGate}`;
+    const args = (time: number) => [
+      scope,
+      contact.id,
+      token,
+      time,
+      scope,
+      key,
+      JSON.stringify(config),
+    ];
     const claimed = await db
       .prepare(
         `INSERT OR IGNORE INTO setup_attempt(token,guild,recipient,name,at,status,test)
@@ -550,11 +571,7 @@ export async function onboardingApi(
           NOT EXISTS(SELECT 1 FROM setup_attempt WHERE test=1 AND status='Pending' AND at>?)
           AND (?=1 OR NOT EXISTS(SELECT 1 FROM setup_attempt WHERE test=1 AND recipient=? AND status IN ('Accepted','Uncertain','Pending')))
         ) OR (
-        EXISTS(SELECT 1 FROM setup_permission WHERE guild=? AND recipient=? AND token=? AND expires>?)
-        AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment<>'production' OR NOT json_valid(config_json)))
-        AND EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
-        AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=? AND status='Pending' AND at>?)
-        AND (?=1 OR NOT EXISTS(SELECT 1 FROM setup_attempt WHERE (guild=? OR recipient=?) AND test=0 AND status IN ('Accepted','Uncertain','Pending')))
+        ${gate} AND ${unsent}
       )`,
       )
       .bind(
@@ -568,25 +585,28 @@ export async function onboardingApi(
         at - 60000,
         Number(body.repeat === true),
         primary,
+        ...args(at),
         scope,
-        contact.id,
-        token,
-        at,
-        scope,
-        key,
-        JSON.stringify(config),
-        scope,
-        at - 60000,
-        Number(body.repeat === true),
-        scope,
-        contact.id,
       )
       .run();
     if (!claimed.meta.changes)
       return fail(
         "Already sent, pending, or no longer eligible. Refresh and review delivery history.",
       );
-    const status = await deliver(env, db, token, contact.id, payload);
+    const status = await deliver(
+      env,
+      db,
+      token,
+      contact.id,
+      payload,
+      test
+        ? undefined
+        : async () =>
+            !!(await db
+              .prepare("SELECT 1 WHERE " + gate)
+              .bind(...args(Date.now()))
+              .first()),
+    );
     return reply({ status });
   } catch (error) {
     return fail(
@@ -647,6 +667,15 @@ async function deliver(
     .prepare("UPDATE setup_attempt SET status=? WHERE token=?")
     .bind(status, token)
     .run();
+  if (stillEligible && (status === "Accepted" || status === "Uncertain")) {
+    await db
+      .prepare(
+        `UPDATE setup_auto SET state='suppressed' WHERE state IN ('waiting','queued')
+      AND guild=(SELECT guild FROM setup_attempt WHERE token=?) AND token<>?`,
+      )
+      .bind(token, token)
+      .run();
+  }
   return status;
 }
 
@@ -678,7 +707,6 @@ export async function requestAutomatic(
   user: string,
   kind: AutoKind,
   delayMinutes: number,
-  waiting: boolean,
   requestId: string,
 ) {
   const config = await settings(db);
@@ -695,7 +723,7 @@ export async function requestAutomatic(
     .prepare(
       `INSERT OR IGNORE INTO setup_auto(token,guild,recipient,kind,created,delay,due,state)
     SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
-    AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment='test'))`,
+    AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment='test')) AND ${unsent}`,
     )
     .bind(
       kind + ":" + requestId,
@@ -704,19 +732,20 @@ export async function requestAutomatic(
       kind,
       now,
       delay,
-      waiting ? null : now + delay,
-      waiting ? "waiting" : "queued",
+      now + delay,
+      "queued",
       key,
       JSON.stringify(config),
+      guild,
       guild,
     )
     .run();
   if (!result.meta.changes) return "Already requested or no longer available.";
-  return waiting
-    ? "Request saved. Invite the bot within an hour using this account."
-    : "Requested one " +
-        kind +
-        " DM if you are the installer or owner and still need a channel. Cancel in /help.";
+  return (
+    "Requested one " +
+    kind +
+    " DM if you are the installer or owner and still need a channel. Cancel in /help."
+  );
 }
 
 export async function processSetupMessages(env: any) {
@@ -804,29 +833,16 @@ async function processOne(
     guild,
   );
   // Recheck the request, settings and destination together with the unique send claim.
-  const gate = `EXISTS(SELECT 1 FROM setup_auto WHERE token=? AND state='queued')
-    AND EXISTS(SELECT 1 FROM monitor_state WHERE key=? AND value_json=?)
-    AND NOT EXISTS(SELECT 1 FROM guilds WHERE guild_id=? AND (channel_id<>'' OR environment<>'production' OR NOT json_valid(config_json)))`;
-  const args = [token, key, JSON.stringify(config), guild];
+  const gate = `EXISTS(SELECT 1 FROM setup_auto WHERE token=? AND state='queued') AND ${liveGate}`;
+  const args = [token, guild, key, JSON.stringify(config)];
   const claim = await db
     .prepare(
       `INSERT OR IGNORE INTO setup_attempt(token,guild,recipient,name,at,status,test)
     SELECT ?,?,?,?,?,'Pending',0 WHERE ${gate}
-    AND NOT EXISTS(SELECT 1 FROM setup_attempt a LEFT JOIN setup_auto q ON a.token=q.token
-      WHERE a.guild=? AND a.test=0 AND a.at>=? AND a.status IN ('Pending','Accepted','Uncertain','Blocked')
-      AND (q.kind IS NULL OR q.kind=? OR a.status IN ('Pending','Uncertain','Blocked')))`,
+    AND ${unsent}
+    AND NOT EXISTS(SELECT 1 FROM setup_attempt WHERE guild=? AND test=0 AND status='Blocked')`,
     )
-    .bind(
-      token,
-      guild,
-      recipient,
-      contact.name,
-      now,
-      ...args,
-      guild,
-      joined,
-      kind,
-    )
+    .bind(token, guild, recipient, contact.name, now, ...args, guild, guild)
     .run();
   if (!claim.meta.changes) {
     if (

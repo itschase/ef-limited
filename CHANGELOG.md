@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - One-time setup dispatch
+
+- Remove Server Manager DM enrollment and its endpoint. Default primary-admin dispatch to the saved reminder, validate the chosen template, and share server-level delivery checks across scheduled and manual sends.
+
 ## 2026-12-14 - Align Pages editor controls
 
 - Give the page status and actions symmetric vertical padding without changing other cards.
@@ -506,6 +510,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.11 | 2026-12-14 | One setup message per server
+
+Server Manager keeps the invite and settings controls together without private message options.
+
+### Improvements
+
+- Request private help from /help if your server has no alert channel. A successful setup message prevents further reminders for that server.
 
 ## 2026.12.14.10 | 2026-12-14 | Align the page editing toolbar
 
