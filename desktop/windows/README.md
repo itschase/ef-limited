@@ -1,5 +1,6 @@
 # EF Limited Presence for Windows
 
+![Use: Run the Discord activity companion](https://img.shields.io/badge/Use-Run%20the%20Discord%20activity%20companion-176B70?style=for-the-badge&labelColor=24283B)
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-6D4292?style=for-the-badge&labelColor=24283B)
 ![Discord: Presence companion](https://img.shields.io/badge/Discord-Presence%20companion-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
 [![Windows: Downloads](https://img.shields.io/badge/Windows-Downloads-315CA8?style=for-the-badge&labelColor=24283B)](https://github.com/itschase/ef-limited/releases)
