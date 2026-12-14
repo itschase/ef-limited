@@ -14,7 +14,7 @@ Only the account configured by DISCORD_PRIMARY_ADMINISTRATOR can use /admin/onbo
 
 In **Message & delivery**, edit and test the Welcome DM and Incomplete setup reminder templates separately. Save the desired switches and reminder delay (5 minutes to 6 days, initially 24 hours). Turning a type off cancels pending requests for that type. Changing the delay only affects new requests.
 
-Users can request each message independently beside Invite Bot in Server Manager. Install within one hour using the same Discord account. A matching signed authorization starts the timer. An installation alone never sends a DM. On installed servers, eligible users can also use /help to request the enabled options or cancel before delivery.
+Server Manager only handles configuration and installation. Use /help in Discord to request or cancel setup help. An installation alone never sends a DM. Master-admin dispatch defaults to the saved incomplete setup reminder. The review dialog lets you select another saved template before sending.
 
 The existing minute schedule processes up to four due requests per tick. Welcome messages are eligible on the next tick. Verification failures defer for five minutes and requests expire one hour after their due time. Delivery checks include the current installation, management rights, duplicate attempts and channel status. Choosing a channel stops pending automatic messages. History shows pending requests and attempted deliveries. Automatic attempts never retry a message POST.
 
@@ -22,7 +22,7 @@ The existing minute schedule processes up to four due requests per tick. Welcome
 
 A recorded install event or a matching bot-add audit entry near the bot's current join time can identify the installer. Audit lookup depends on existing access and available records. When identification fails, a verified owner can still request a message independently. A manager who is neither verified contact cannot receive one.
 
-A live attempt consumes the one-time request even if Discord blocks it. A repeat needs a new request. An accepted or uncertain attempt on the same server or for the same person also requires explicit acknowledgment. A pending attempt may have reached Discord if the application stopped before recording the outcome. Check before retrying. No failure posts in a server or contacts a different person.
+A live attempt consumes the request. Accepted, uncertain and pending attempts lock further live sends for the server across templates and recipients. The service checks the channel again after opening the DM and before sending. Master-admin tests have separate history and can be repeated without affecting live eligibility.
 
 To pause all new live dispatches, turn off all three switches in Message & delivery and save. Previously accepted DMs cannot be recalled by pausing. The history retains timestamps, recipient names, IDs and results until deleted. It does not record message bodies or read receipts.
 

@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.11",
+    "title": "One setup message per server",
+    "summary": "Server Manager keeps the invite and settings controls together without private message options.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Request private help from /help if your server has no alert channel. A successful setup message prevents further reminders for that server."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.10",
     "title": "Align the page editing toolbar",
     "summary": "The current page label and actions are easier to scan.",
