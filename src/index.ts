@@ -181,7 +181,7 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/discord/events") {
-      return authorizationEvent(request, env);
+      return authorizationEvent(request, env, ctx);
     }
 
     // 1. Discord Interactions Webhook Endpoint
