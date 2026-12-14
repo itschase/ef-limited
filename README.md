@@ -12,10 +12,11 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
+[![Use: Monitor drops + send alerts](https://img.shields.io/badge/Use-Monitor%20drops%20%2B%20send%20alerts-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)](#develop-and-deploy)
+[![Deploy: Cloudflare Workers](https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&labelColor=24283B&logo=cloudflare&logoColor=white)](#develop-and-deploy)
 [![Drop history: Browse archive](https://img.shields.io/badge/Drop%20history-Browse%20archive-315CA8?style=for-the-badge&labelColor=24283B)](https://everfall-limited-watcher.itschase.workers.dev/history)
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
 ![Alerts: Discord](https://img.shields.io/badge/Alerts-Discord-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
-[![Platform: Windows presence](https://img.shields.io/badge/Platform-Windows%20presence-6D4292?style=for-the-badge&labelColor=24283B)](desktop/windows/README.md)
 
 EF Limited monitors the [Everfall Community](https://everfallcommunity.com/) Limited Cars store. It turns verified stock changes into Discord alerts, a searchable archive, and optional Windows presence. A listing stays in the archive after it sells out, including the details and photos recorded at release.
 
