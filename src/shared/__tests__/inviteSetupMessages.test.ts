@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createLocalD1 } from "../../localD1";
+import { setMonitorStateValue } from "../../d1";
+import { setGuildConfig } from "../../kv";
+import { authorizationEvent, processSetupMessages, requestInviteMessages } from "../../onboarding";
+import { defaultAutomation, defaultMessage } from "../onboarding";
+
+test("invite consent schedules immediate welcome and an independent delayed reminder only when needed", async (t) => {
+  const db = createLocalD1();
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const guild = "100000000000000010", configured = "100000000000000011",
+    unconsented = "100000000000000012", otherInstaller = "100000000000000013",
+    app = "100000000000000001", recipient = "100000000000000002", channel = "100000000000000003";
+  const env = { DB: db, DISCORD_APPLICATION_ID: app, DISCORD_BOT_TOKEN: "test", PUBLIC_ORIGIN: "https://fixture.test",
+    DISCORD_PUBLIC_KEY: publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex") };
+  const prior = globalThis.fetch, realNow = Date.now;
+  let now = Date.now();
+  Date.now = () => now;
+  const joins = new Map<string, number>();
+  const messages: string[] = [];
+  t.after(()=>{ globalThis.fetch=prior; Date.now=realNow; db.close(); });
+  globalThis.fetch = async (input, init) => {
+    const path=new URL(String(input)).pathname;
+    if (path.endsWith("/users/@me/channels")) return Response.json({id:channel});
+    if (path.endsWith("/channels/"+channel+"/messages")) {
+      const body=JSON.parse(String(init?.body));
+      messages.push(body.embeds[0].title);
+      assert.deepEqual(body.allowed_mentions.parse,[]);
+      return Response.json({id:channel});
+    }
+    const m=path.match(/\/guilds\/(\d+)(?:\/members\/(\d+))?$/);
+    if (m) {
+      const [,id,member]=m;
+      if (!member) return Response.json({id,owner_id:recipient,name:"Fixture "+id.slice(-2),roles:[]});
+      if (member===app) return Response.json({user:{id:app},joined_at:new Date(joins.get(id)!).toISOString()});
+      return Response.json({user:{id:member,username:"Installer"},roles:[]});
+    }
+    throw Error("Unexpected test request: "+path);
+  };
+  const accept = async (id: string, actor = recipient) => {
+    const body=JSON.stringify({type:1,application_id:app,event:{type:"APPLICATION_AUTHORIZED",timestamp:new Date(now).toISOString(),data:{integration_type:0,scopes:["bot"],guild:{id},user:{id:actor,username:"Installer"}}}});
+    const stamp=String(Math.floor(now/1000));
+    const sig=sign(null,Buffer.from(stamp+body),privateKey).toString("hex");
+    assert.equal((await authorizationEvent(new Request("https://fixture.test/discord/events",{method:"POST",body,headers:{"x-signature-timestamp":stamp,"x-signature-ed25519":sig}}),env)).status,204);
+  };
+  await setMonitorStateValue(db,"onboarding:settings",{enabled:false,message:defaultMessage,automation:{
+    ...defaultAutomation,delayMinutes:5,
+    welcome:{...defaultAutomation.welcome,enabled:true},reminder:{...defaultAutomation.reminder,enabled:true},
+  }},now);
+  for (const id of [guild,configured,otherInstaller]) assert.equal(await requestInviteMessages(db,id,recipient,["welcome","reminder"]),true);
+  now+=5000;
+  [guild,configured,unconsented,otherInstaller].forEach(id=>joins.set(id,now));
+  await setGuildConfig(env,configured,{channelId:channel,roleIds:[]});
+  await accept(guild); await accept(guild);
+  await accept(unconsented);
+  await accept(otherInstaller,"100000000000000004");
+  await accept(configured);
+  assert.deepEqual(messages,["Welcome to Everfall Limited Watcher, Fixture 10!","Welcome to Everfall Limited Watcher, Fixture 11!"]);
+  now+=299999;
+  await processSetupMessages(env);
+  assert.equal(messages.length,2);
+  now+=2;
+  await processSetupMessages(env); await processSetupMessages(env);
+  assert.deepEqual(messages,[
+    "Welcome to Everfall Limited Watcher, Fixture 10!",
+    "Welcome to Everfall Limited Watcher, Fixture 11!",
+    "Finish setting up alerts for Fixture 10",
+  ]);
+});
