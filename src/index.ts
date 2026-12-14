@@ -1,4 +1,4 @@
-import { authorizationEvent } from "./onboarding";
+import { authorizationEvent, processSetupMessages } from "./onboarding";
 import { handleInteraction } from "./commands";
 import {
   runCron,
@@ -393,6 +393,9 @@ export default {
   },
 
   async scheduled(_controller: any, env: any, _ctx: ExecutionContext): Promise<void> {
+    if (env.DB && env.DISCORD_BOT_TOKEN) {
+      _ctx.waitUntil(processSetupMessages(env).catch(() => console.warn("Setup delivery check unavailable.")));
+    }
     if (env.NOTIFICATION_ROLES) _ctx.waitUntil(notificationRoleRequest(env, "rollout", "rollout").catch(() => console.warn("Notification role rollout will retry.")));
     if (env.RELEASE_QUEUE) {
       _ctx.waitUntil(releaseQueueRequest(env, "/ensure", {}).catch(() => console.warn("Could not wake the release queue.")));

@@ -1,6 +1,6 @@
 import { handleCommandReply } from "./commandReply";
 import type { ReplyId } from "./shared/commandReplies";
-import { onboardingApi } from "./onboarding";
+import { onboardingApi, requestAutomatic, cancelAutomatic, setupOptions } from "./onboarding";
 import { generatedBannerUrl, singleSoldOutArtworkUrl, widgetCompositeUrl } from "./widgetArtwork";
 import { decodeListingImage } from "./eventImage";
 import { readAutomaticWidgetSlot, readWidgetArtworkChoice, readWidgetArtworkRules, saveWidgetArtworkChoice, saveWidgetArtworkDefault, widgetPhotoUrl } from "./widgetArtworkSource";
@@ -1034,6 +1034,24 @@ export async function handleApiRequest(
     } catch (error) { return json({ error: error instanceof Error ? error.message : "Notification roles are unavailable." }, 400); }
   }
 
+  const setupDm = url.pathname.match(/^\/api\/dashboard\/servers\/(\d{17,20})\/setup-dm$/);
+  if (method === "POST" && setupDm) {
+    const guild = setupDm[1];
+    const access = await requireManagedGuild(env,user,guild);
+    if (access.error) return access.error;
+    if (!user || !env.DB) return json({error:"Setup unavailable."},503);
+    const body = await request.json() as any;
+    if (body?.kind === "cancel") {
+      await cancelAutomatic(env.DB,guild,user.id);
+      return json({message:"Automatic setup requests cancelled."});
+    }
+    if (!["welcome","reminder"].includes(body?.kind)) return json({error:"Unknown setup choice."},400);
+    const installed = (await getBotGuilds(env,true)).some(server=>server.id===guild);
+    if (installed) return json({error:"Already installed. Request setup help with /help in Discord."},409);
+    const message = await requestAutomatic(env.DB,guild,user.id,body.kind,body.delayMinutes,true,crypto.randomUUID());
+    return json({message});
+  }
+
   // 4. User Managed Servers List (includes per-server widget state & safe preview context)
   if (method === "GET" && url.pathname === "/api/dashboard/servers") {
     if (!user) return json({ error: "Authentication required." }, 401);
@@ -1163,6 +1181,7 @@ export async function handleApiRequest(
 
     return json({
       servers,
+      setupOptions: env.DB ? await setupOptions(env.DB) : undefined,
       appId,
       publicOrigin: resolvePublicOrigin(env, origin),
       widgetDefault: bundle.widgetDefault,

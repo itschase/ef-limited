@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Opt-in welcome and reminder scheduling
+
+- Match one-hour pre-install requests to signed guild authorizations. Check due requests on the existing minute schedule, gate delivery on live authority and saved settings, and reserve each attempt atomically. Keep manual and automatic templates independent.
+
 ## 2026-12-14 — Discord command response editor
 
 - Share the platform embed editor and Discord serialization across admin-managed command replies. Store overrides by outcome and fall back to built-in replies when storage or expanded templates fail.
@@ -494,6 +498,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.7 | 2026-12-14 | Choose when to receive setup help
+
+When available, request a welcome message, a delayed reminder or both for your server.
+
+### Improvements
+
+- Choose each message beside Invite Bot or through /help. The dashboard button opens your channel and role settings.
+- Selecting a channel stops pending automatic messages. You can also cancel your requests in /help.
 
 ## 2026.12.14.6 | 2026-12-14 | A clearer Discord command guide
 

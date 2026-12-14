@@ -23,6 +23,9 @@ import { apiFetch } from "@/lib/api";
 import {
   buildSetupMessage,
   defaultMessage,
+  defaultAutomation,
+  autoKinds,
+  type AutoKind,
   type Overview,
   type Message,
   type Server,
@@ -69,7 +72,11 @@ function Preview({
           ))}
           <div className="text-xs">{embed.footer.text}</div>
         </div>
-        <a href={payload.components[0].components[0].url} target="_blank" rel="noopener noreferrer">
+        <a
+          href={payload.components[0].components[0].url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <DiscordButtonChip btn={payload.components[0].components[0]} />
         </a>
       </div>
@@ -113,7 +120,8 @@ function Workspace({
   refresh: () => Promise<unknown>;
 }) {
   const events = useMutation({
-    mutationFn: (action: "checkEvents" | "connectEvents") => post<{connected:boolean}>({action}),
+    mutationFn: (action: "checkEvents" | "connectEvents") =>
+      post<{ connected: boolean }>({ action }),
   });
   const [draft, setDraft] = useState(data.settings);
   const [filter, setFilter] = useState("No channel");
@@ -121,13 +129,26 @@ function Workspace({
   const [selected, select] = useState<Server | null>(null);
   const [target, choose] = useState<"installer" | "owner">("installer");
   const [testServerId, setTestServerId] = useState("");
-  const testServer = data.testServers.find(s => s.id === testServerId);
+  const testServer = data.testServers.find((s) => s.id === testServerId);
   const [test, setTest] = useState(false);
   const [repeat, acknowledge] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
-  const message = draft.message;
-  const patch = (change: Partial<Message>) =>
-    setDraft({ ...draft, message: { ...message, ...change } });
+  const [template, setTemplate] = useState<"manual" | AutoKind>("manual");
+  const auto = draft.automation;
+  const message =
+    template === "manual" ? draft.message : auto[template].message;
+  const patch = (change: Partial<Message>) => {
+    const next = { ...message, ...change };
+    if (template === "manual") setDraft({ ...draft, message: next });
+    else
+      setDraft({
+        ...draft,
+        automation: {
+          ...auto,
+          [template]: { ...auto[template], message: next },
+        },
+      });
+  };
   const fields = message.customSections;
   const contact = test ? data.admin : selected?.[target];
   const token = contact && selected?.grants[contact.id];
@@ -169,9 +190,9 @@ function Workspace({
     mutationFn: (action: "test" | "send" | "save") =>
       post<{ status?: string }>({
         action,
-        message,
+        message: action === "test" ? message : draft.message,
         ...(action === "save"
-          ? { enabled: draft.enabled }
+          ? { enabled: draft.enabled, automation: auto }
           : action === "test"
             ? { repeat, testServerId: testServer?.id }
             : {
@@ -203,14 +224,22 @@ function Workspace({
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
-  const name = test ? testServer?.name || "Sample server" : selected?.name || "Sample server";
+  const name = test
+    ? testServer?.name || "Sample server"
+    : selected?.name || "Sample server";
   return (
     <div className="space-y-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span>
           {data.settings.enabled
             ? "Manual delivery enabled"
-            : "Live delivery paused"}{" "}
+            : "Manual delivery paused"}
+          {autoKinds.map(
+            (kind) =>
+              data.settings.automation[kind].enabled && (
+                <span key={kind}> · {kind} on</span>
+              ),
+          )}{" "}
           · {data.servers.filter((s) => s.status === "No channel").length}{" "}
           missing a channel
         </span>
@@ -265,19 +294,47 @@ function Workspace({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-medium">Webhook Events URL</h3>
-              <span className="text-xs text-muted-foreground">Application <CopyValue inline label="Application ID" value={data.applicationId} /></span>
+              <span className="text-xs text-muted-foreground">
+                Application{" "}
+                <CopyValue
+                  inline
+                  label="Application ID"
+                  value={data.applicationId}
+                />
+              </span>
             </div>
-            <CopyValue label="Webhook Events URL" value={new URL("/discord/events", data.origin).href} />
+            <CopyValue
+              label="Webhook Events URL"
+              value={new URL("/discord/events", data.origin).href}
+            />
           </div>
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={events.isPending} onClick={() => events.mutate("checkEvents")}>Check connection</Button>
-              <Button size="sm" variant="secondary" disabled={events.isPending || events.data?.connected} onClick={() => events.mutate("connectEvents")}>Connect events</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={events.isPending}
+                onClick={() => events.mutate("checkEvents")}
+              >
+                Check connection
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={events.isPending || events.data?.connected}
+                onClick={() => events.mutate("connectEvents")}
+              >
+                Connect events
+              </Button>
             </div>
             <p className="text-xs text-muted-foreground" role="status">
-              {events.isPending ? "Waiting for Discord…" : events.error?.message ||
-                (events.data?.connected ? "Discord confirmed the URL and both subscriptions." :
-                (events.data ? "Setup incomplete. " : "") + "Connect events registers this URL and enables authorization and deauthorization events. No DM is sent.")}
+              {events.isPending
+                ? "Waiting for Discord…"
+                : events.error?.message ||
+                  (events.data?.connected
+                    ? "Discord confirmed the URL and both subscriptions."
+                    : (events.data ? "Setup incomplete. " : "") +
+                      "Connect events registers this URL and enables authorization and deauthorization events. No DM is sent.")}
             </p>
           </div>
           <details className="text-muted-foreground">
@@ -285,16 +342,24 @@ function Workspace({
               Which Discord events should I subscribe to?
             </summary>
             <p className="mt-2 break-words">
-              In the Discord Developer Portal, use the URL above and select both events.
+              In the Discord Developer Portal, use the URL above and select both
+              events.
             </p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
-              <li><strong>Application Authorized</strong> identifies who installed the bot for future setup requests.</li>
-              <li><strong>Application Deauthorized</strong> cancels the user's pending setup requests across servers when they revoke access. Server settings stay intact.</li>
+              <li>
+                <strong>Application Authorized</strong> identifies who installed
+                the bot for future setup requests.
+              </li>
+              <li>
+                <strong>Application Deauthorized</strong> cancels the user's
+                pending setup requests across servers when they revoke access.
+                Server settings stay intact.
+              </li>
             </ul>
             <p className="mt-2">
-              For older installs we
-              check available bot-add audit records. If no record is available,
-              only a verified owner can receive a requested message.
+              For older installs we check available bot-add audit records. If no
+              record is available, only a verified owner can receive a requested
+              message.
             </p>
           </details>
           {!servers.length && <p>No matching servers.</p>}
@@ -313,7 +378,8 @@ function Workspace({
                     <p className="text-sm font-medium">Setup DM requested</p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    <CopyValue inline label="Server ID" value={server.id} /> · {server.status}
+                    <CopyValue inline label="Server ID" value={server.id} /> ·{" "}
+                    {server.status}
                   </p>
                 </div>
                 <div className="min-w-48 flex-1">
@@ -350,6 +416,81 @@ function Workspace({
               />
               Allow manual delivery
             </label>
+            <section className="space-y-3 border-y py-4">
+              <h3 className="font-semibold">Automatic delivery</h3>
+              {autoKinds.map((kind) => (
+                <label className="flex items-center gap-3" key={kind}>
+                  <Switch
+                    checked={auto[kind].enabled}
+                    onCheckedChange={(enabled) =>
+                      setDraft({
+                        ...draft,
+                        automation: {
+                          ...auto,
+                          [kind]: { ...auto[kind], enabled },
+                        },
+                      })
+                    }
+                  />
+                  {kind === "welcome"
+                    ? "Welcome DM after installation"
+                    : "Incomplete setup reminder"}
+                </label>
+              ))}
+              <label className="block">
+                Reminder delay in minutes
+                <Input
+                  type="number"
+                  min={5}
+                  max={8640}
+                  value={auto.delayMinutes || ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      automation: {
+                        ...auto,
+                        delayMinutes: Number(e.target.value),
+                      },
+                    })
+                  }
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Choose 5 minutes to 6 days. Each message needs its own request
+                beside Invite Bot or in /help. Connect Discord events for new
+                installations. The queue runs every minute.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Choosing a channel stops delivery. Duplicate protection is
+                always on. Disabling a message cancels pending requests for it.
+                Delay changes apply to new requests.
+              </p>
+              <Button
+                disabled={!dirty || busy}
+                onClick={() => submit.mutate("save")}
+              >
+                Save delivery & templates
+              </Button>
+            </section>
+            <label className="block">
+              Template to edit and test
+              <select
+                className="mt-2 block w-full rounded-md border bg-background p-2"
+                value={template}
+                onChange={(e) => setTemplate(e.target.value as typeof template)}
+              >
+                <option value="manual">Manual setup</option>
+                <option value="welcome">Welcome DM</option>
+                <option value="reminder">Incomplete setup reminder</option>
+              </select>
+            </label>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => setTest(true)}
+            >
+              Test this template
+            </Button>
             <p className="text-muted-foreground">
               Use {"{server_name}"} for the selected server. Saving never sends
               a DM.
@@ -455,7 +596,16 @@ function Workspace({
               >
                 Save settings
               </Button>
-              <Button variant="ghost" onClick={() => patch(defaultMessage)}>
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  patch(
+                    template === "manual"
+                      ? defaultMessage
+                      : defaultAutomation[template].message,
+                  )
+                }
+              >
                 Restore template
               </Button>
             </div>
@@ -474,6 +624,31 @@ function Workspace({
             Accepted means Discord received the message. Read status is
             unavailable.
           </p>
+          {data.queue.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="font-semibold">Automatic requests</h3>
+              {data.queue.map((row) => (
+                <div
+                  key={row.token}
+                  className="flex flex-wrap justify-between gap-2"
+                >
+                  <span>
+                    {data.servers.find((s) => s.id === row.guild)?.name ||
+                      row.guild}{" "}
+                    · {row.kind} ·{" "}
+                    <CopyValue
+                      inline
+                      label="Recipient ID"
+                      value={row.recipient}
+                    />
+                  </span>
+                  <span>
+                    {row.due ? date(row.due) : "Waiting for installation"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           {!data.history.length && <p>No attempts recorded.</p>}
           {data.history.map((h, i) => (
             <div
@@ -488,11 +663,12 @@ function Workspace({
                       h.guild}
                 </strong>
                 <p>
-                  {h.name} · <CopyValue inline label="Recipient ID" value={h.recipient} />
+                  {h.name} ·{" "}
+                  <CopyValue inline label="Recipient ID" value={h.recipient} />
                 </p>
               </div>
               <div>
-                {h.status}
+                {h.kind || (h.test ? "Test" : "Manual")} · {h.status}
                 <p className="text-muted-foreground">{date(h.at)}</p>
               </div>
             </div>
@@ -507,7 +683,9 @@ function Workspace({
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogTitle>
-            {test ? "Review administrator test" : "Setup DM for " + name}
+            {test
+              ? "Review administrator test · " + template
+              : "Setup DM for " + name}
           </DialogTitle>
           <DialogDescription>
             {test
@@ -517,13 +695,25 @@ function Workspace({
           {test && (
             <label className="grid gap-2 text-sm">
               Server for the test
-              <select className="min-w-0 w-full rounded-md border bg-background p-2" value={testServer?.id || ""}
-                onChange={e => { setTestServerId(e.target.value); acknowledge(false); }}>
+              <select
+                className="min-w-0 w-full rounded-md border bg-background p-2"
+                value={testServer?.id || ""}
+                onChange={(e) => {
+                  setTestServerId(e.target.value);
+                  acknowledge(false);
+                }}
+              >
                 <option value="">Sample server · general dashboard</option>
-                {data.testServers.map(server => <option key={server.id} value={server.id}>{server.name} · {server.id}</option>)}
+                {data.testServers.map((server) => (
+                  <option key={server.id} value={server.id}>
+                    {server.name} · {server.id}
+                  </option>
+                ))}
               </select>
               <span className="text-xs text-muted-foreground">
-                {testServer ? "Open dashboard will go to Channel & roles for this server." : "Choose an installed server you manage to test its settings link."}
+                {testServer
+                  ? "Open dashboard will go to Channel & roles for this server."
+                  : "Choose an installed server you manage to test its settings link."}
               </span>
             </label>
           )}
@@ -560,11 +750,12 @@ function Workspace({
             })}
           {contact && (
             <strong>
-              To {contact.name} · <CopyValue inline label="Recipient ID" value={contact.id} />
+              To {contact.name} ·{" "}
+              <CopyValue inline label="Recipient ID" value={contact.id} />
             </strong>
           )}
           <Preview
-            message={message}
+            message={test ? message : draft.message}
             origin={data.origin}
             name={name}
             serverId={test ? testServer?.id : selected?.id}

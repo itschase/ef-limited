@@ -2,7 +2,7 @@ import { commandReply } from "./commandReply";
 import type { ReplyId } from "./shared/commandReplies";
 // commands.ts – Discord interaction handler with Deferred Responses, Permission Checks, and Rich Embeds
 
-import { setupPermission } from "./onboarding";
+import { setupPermission, setupOptions, requestAutomatic } from "./onboarding";
 import { InteractionResponseType, InteractionType, verifyKey } from "discord-interactions";
 import {
   getGuildConfig,
@@ -183,12 +183,17 @@ export async function handleInteraction(
   // 2. Handle Interactive Component Clicks (Buttons & Select Menus)
   if (type === (InteractionType.MESSAGE_COMPONENT || 3)) {
     const customId = data?.custom_id as string;
-    if (customId === "setup_dm_request" || customId === "setup_dm_cancel") {
-      const allow = customId === "setup_dm_request";
+    const auto = /^setup_auto:(welcome|reminder):(\d+)$/.exec(customId);
+    if (auto || customId === "setup_dm_request" || customId === "setup_dm_cancel") {
+      const allow = customId !== "setup_dm_cancel";
       if (!guild_id || !member?.user?.id || member.user.bot || body.message?.author?.id !== appId ||
           !/^\d+$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp) * 1000) > 300000 ||
           !body.id || (allow && !hasManageServerPermission(member))) {
         return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply("dmDenied") });
+      }
+      if (auto) {
+        const content = await requestAutomatic(env.DB,guild_id,member.user.id,auto[1] as "welcome"|"reminder",Number(auto[2]),false,body.id);
+        return jsonResponse({flags:EPHEMERAL_FLAG,content});
       }
       await setupPermission(env.DB, guild_id, member.user.id, allow, body.id);
       return jsonResponse({ flags: EPHEMERAL_FLAG, ...await reply(allow ? "dmRequest" : "dmCancel") });
@@ -516,7 +521,10 @@ export async function handleInteraction(
       if (hasManageServerPermission(member)) {
         const buttons = [{ type: 2, style: 2, custom_id: "setup_dm_cancel", label: "Cancel setup DM" }];
         if (!cfg?.channelId && cfg?.environment !== "test") {
-          buttons.unshift({ type: 2, style: 2, custom_id: "setup_dm_request", label: "Request one setup DM within 7 days" });
+          const options = env.DB ? await setupOptions(env.DB) : null;
+          if (!options?.welcome) buttons.unshift({ type: 2, style: 2, custom_id: "setup_dm_request", label: "Request one setup DM within 7 days" });
+          if (options?.reminder) buttons.unshift({type:2,style:2,custom_id:"setup_auto:reminder:"+options.delayMinutes,label:"Remind me in "+options.delayMinutes+" min if no channel"});
+          if (options?.welcome) buttons.unshift({type:2,style:2,custom_id:"setup_auto:welcome:0",label:"DM me setup instructions now"});
         }
         actionComponents.push({ type: 1, components: buttons } as any);
       }

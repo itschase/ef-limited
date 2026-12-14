@@ -358,6 +358,7 @@ export interface ManagedServer {
 }
 
 export interface DashboardServersResponse {
+  setupOptions?: {welcome:boolean;reminder:boolean;delayMinutes:number};
   servers: ManagedServer[];
   appId: string;
   publicOrigin?: string;

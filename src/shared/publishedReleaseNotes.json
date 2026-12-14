@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.14.7",
+    "title": "Choose when to receive setup help",
+    "summary": "When available, request a welcome message, a delayed reminder or both for your server.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Choose each message beside Invite Bot or through /help. The dashboard button opens your channel and role settings.",
+      "Selecting a channel stops pending automatic messages. You can also cancel your requests in /help."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.6",
     "title": "A clearer Discord command guide",
     "summary": "Open /help to see your alert channel, notification roles and check schedule together.",
