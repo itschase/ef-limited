@@ -30,19 +30,26 @@ const appId = (env: any) => env.DISCORD_APPLICATION_ID || env.DISCORD_CLIENT_ID;
 export async function authorizationEvent(request: Request, env: any) {
   const stamp = request.headers.get("x-signature-timestamp") || "";
   const signature = request.headers.get("x-signature-ed25519") || "";
-  const raw = await request.text();
-  if (
-    !/^\d+$/.test(stamp) ||
-    Math.abs(Date.now() - Number(stamp) * 1000) > 300000 ||
-    !env.DISCORD_PUBLIC_KEY ||
-    !(await verifyKey(raw, signature, stamp, env.DISCORD_PUBLIC_KEY).catch(
-      () => false,
-    ))
-  )
-    return new Response(null, { status: 401 });
-  const body = JSON.parse(raw);
-  if (body.application_id !== appId(env))
-    return new Response(null, { status: 403 });
+  const raw = new Uint8Array(await request.arrayBuffer());
+  if (!/^\d+$/.test(stamp) || Math.abs(Date.now() - Number(stamp) * 1000) > 300000 ||
+      !/^[a-f0-9]{128}$/i.test(signature) || !env.DISCORD_PUBLIC_KEY)
+    return new Response(null, {status:401});
+  const valid = await verifyKey(raw, signature, stamp, env.DISCORD_PUBLIC_KEY).catch(() => false);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return new Response(null, {status:valid ? 400 : 401});
+  }
+  if (!valid) {
+    if (body?.type === 0) console.warn("Discord ping signature rejected", {
+      application: body.application_id === appId(env) ? "expected" : "different or missing"
+    });
+    return new Response(null, {status:401});
+  }
+  if (body?.type === 0 && body.application_id == null) return ack();
+  if (body?.application_id !== appId(env)) return new Response(null, {status:403});
+  if (body.type === 0) return ack();
   const event = body.event,
     data = event?.data;
   if (body.type !== 1 || !snowflake(data?.user?.id)) return ack();
@@ -167,6 +174,35 @@ async function verifiedContacts(env: any, guild: string) {
   };
 }
 
+const setupEvents = ["APPLICATION_AUTHORIZED", "APPLICATION_DEAUTHORIZED"];
+
+async function eventConnection(env: any, connect: boolean) {
+  const origin = env.PUBLIC_ORIGIN;
+  if (!origin || new URL(origin).protocol !== "https:") return fail("Configure the public HTTPS origin first.");
+  const url = new URL("/discord/events", origin).href;
+  const app = await lookup(env, "/applications/@me");
+  if (app.id !== appId(env) || app.verify_key !== env.DISCORD_PUBLIC_KEY)
+    return fail("The bot application's ID or public key does not match this deployment.");
+  if (app.event_webhooks_url && app.event_webhooks_url !== url)
+    return fail("Discord already uses a different webhook URL. Review it in the Developer Portal before changing it.");
+  const active = (value: any) => value.event_webhooks_url === url && value.event_webhooks_status === 2 &&
+    setupEvents.every(type => value.event_webhooks_types?.includes(type));
+  if (!connect || active(app)) return reply({connected:active(app)});
+  const result = await fetch("https://discord.com/api/v10/applications/@me", {
+    method:"PATCH",
+    headers:{Authorization:"Bot " + env.DISCORD_BOT_TOKEN, "Content-Type":"application/json"},
+    body:JSON.stringify({
+      event_webhooks_url:url,
+      event_webhooks_status:2,
+      event_webhooks_types:[...new Set([...(app.event_webhooks_types || []), ...setupEvents])],
+    }),
+    signal:AbortSignal.timeout(12000),
+  });
+  if (!result.ok) return fail("Discord rejected webhook setup (HTTP " + result.status + "). Check the application's Webhooks page.");
+  if (!active(await result.json())) return fail("Discord did not confirm both subscriptions. Check the connection again.");
+  return reply({connected:true});
+}
+
 async function settings(db: D1Database) {
   return (
     (await getMonitorStateValue<Overview["settings"]>(db, key)) || {
@@ -266,7 +302,7 @@ export async function onboardingApi(
           )
           .all<Attempt>()
       ).results;
-      return reply({ servers, testServers, admin, settings: config, history, origin });
+      return reply({ applicationId: appId(env), servers, testServers, admin, settings: config, history, origin });
     }
     if (request.method !== "POST") return fail("Method not allowed", 405);
     const body = (await request.json()) as any;
@@ -289,6 +325,11 @@ export async function onboardingApi(
     )
       return fail("Invalid request", 400);
     const { action, guild, target } = body;
+    if (action === "checkEvents" || action === "connectEvents") {
+      if (Object.keys(body).length !== 1) return fail("Unexpected connection options.", 400);
+      try { return await eventConnection(env, action === "connectEvents"); }
+      catch { return fail("Could not confirm Discord settings. Check the connection again.", 503); }
+    }
     if (action === "save") {
       if (typeof body.enabled !== "boolean")
         return fail("Choose a delivery mode.", 400);

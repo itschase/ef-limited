@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.5",
+    "title": "Check the setup event connection",
+    "summary": "The primary administrator can confirm the app connection from Onboarding.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Connect both setup events to the displayed address without sending messages or replacing another address."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.4",
     "title": "Cancel pending setup requests on disconnect",
     "summary": "When Discord reports that you revoked access, pending setup requests are cancelled across your servers.",

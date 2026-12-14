@@ -39,6 +39,7 @@ export type Server = {
   grants: Record<string, string>;
 };
 export type Overview = {
+  applicationId: string;
   servers: Server[];
   testServers: { id: string; name: string }[];
   history: Attempt[];

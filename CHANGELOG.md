@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Verify Discord event subscriptions in Onboarding
+
+- Verify signed raw ping bytes, check bot identity and preserve existing event types when connecting the configured public endpoint. Reject conflicting URLs.
+
 ## 2026-12-14 - Cancel setup permissions on Discord deauthorization
 
 - Apply signed user revocations to requests issued before the event, preserving newer requests, guild configuration and send history.
@@ -485,6 +489,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.5 | 2026-12-14 | Check the setup event connection
+
+The primary administrator can confirm the app connection from Onboarding.
+
+### Improvements
+
+- Connect both setup events to the displayed address without sending messages or replacing another address.
 
 ## 2026.12.14.4 | 2026-12-14 | Cancel pending setup requests on disconnect
 
