@@ -78,6 +78,7 @@ import { IconPicker } from "@/components/common/IconPicker";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
 import { AboutPageSections } from "@/features/about/AboutPageSections";
+import { useSession } from "@/features/auth/useAuthActions";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -579,6 +580,7 @@ function FeatureCardCrudList({
 
 export function AdminPagesPage() {
   const queryClient = useQueryClient();
+  const { data: legalPreviewSession } = useSession();
 
   const {
     data: presentationRes,
@@ -1071,10 +1073,10 @@ export function AdminPagesPage() {
               <AboutPageSections about={pagesDraft.about} previewMode />
             )}
             {tab === "privacy" && (
-              <LegalPageSections kind="privacy" config={pagesDraft.privacy} previewMode />
+              <LegalPageSections kind="privacy" config={pagesDraft.privacy} creator={legalPreviewSession?.creatorProfile} previewMode />
             )}
             {tab === "terms" && (
-              <LegalPageSections kind="terms" config={pagesDraft.terms} previewMode />
+              <LegalPageSections kind="terms" config={pagesDraft.terms} creator={legalPreviewSession?.creatorProfile} previewMode />
             )}
           </PublicLayout></WebsiteBoundary></WebsitePreviewContext.Provider>
           </ResponsivePreview>
@@ -1197,7 +1199,6 @@ export function AdminPagesPage() {
               <div className="space-y-1.5"><Label htmlFor={`${key}-country`}>Operator country</Label><Input id={`${key}-country`} value={legal.operatorCountry || ""} maxLength={120} onChange={event => patchLegal(key, { operatorCountry: event.target.value })} /></div>
               <div className="space-y-1.5"><Label htmlFor={`${key}-contact-url`}>Contact URL</Label><Input id={`${key}-contact-url`} value={legal.contactUrl || ""} maxLength={1000} onChange={event => patchLegal(key, { contactUrl: event.target.value })} /></div>
             </div>
-            {(["signInHeading", "signInNotice", "deliveryHeading", "deliveryNotice", "publicationHeading", "publicationNotice", "notificationHeading", "notificationNotice", "notificationSourceHeading", "notificationSourceNotice"] as const).map(field => <label key={field} className="block space-y-2 text-sm">{({ signInHeading: "Sign-in section heading", signInNotice: "Sign-in notice", deliveryHeading: "Delivery section heading", deliveryNotice: "Delivery interruption notice", publicationHeading: "Website copies heading", publicationNotice: "Website copies notice", notificationHeading: "Notification role section heading", notificationNotice: "Notification role notice", notificationSourceHeading: "Role source section heading", notificationSourceNotice: "Role source notice" })[field]}<textarea rows={field.endsWith("Heading") ? 1 : 4} className={TEXTAREA_CLS} maxLength={field.endsWith("Heading") ? 160 : 2400} value={legal[field] ?? ""} onChange={event => patchLegal(key, { [field]: event.target.value })} /></label>)}
             <div className="space-y-1.5"><Label htmlFor={`${key}-contact-heading`}>Contact heading</Label><Input id={`${key}-contact-heading`} maxLength={160} value={legal.contactHeading ?? "Contact"} onChange={event => patchLegal(key, { contactHeading: event.target.value })} /></div>
             <div className="space-y-1.5"><Label htmlFor={`${key}-contact-text`}>Contact instructions</Label><textarea id={`${key}-contact-text`} rows={3} maxLength={1200} value={legal.contactText || ""} onChange={event => patchLegal(key, { contactText: event.target.value })} className={TEXTAREA_CLS} /></div>
             <div className="space-y-3 border-t border-border pt-4">

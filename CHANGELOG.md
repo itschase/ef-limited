@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 - Unify the Terms of Service and Privacy Policy
+
+- Put policy disclosures in editable documents and reuse the same renderer in the Pages editor and public routes. Keep the contact address selectable and share the existing Discord card.
+
 ## 2026-12-14 - Record directly granted reminder permission
 
 - Limit administrator-attested direct permission to one verified recipient and one saved reminder. Recheck configuration, recipient identity, and prior deliveries before sending.
@@ -538,6 +542,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.14.19 | 2026-12-14 | Updated Terms and Privacy Policy
+
+Both policies now have a clearer structure and a shared contact section.
+
+### Improvements
+
+- Clarified Discord setup messages, our separation from Everfall, service availability, and how to send a privacy request.
 
 ## 2026.12.14.18 | 2026-12-14 | Confirm direct permission for one setup DM
 
