@@ -33,13 +33,32 @@ Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the 
 
 ## On this page
 
-[Quick start](#start-here) · [How stock and badges work](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing)
+[Live screenshots](#a-look-at-the-live-site) · [Quick start](#start-here) · [How stock and badges work](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing) · [Help and policies](#support-and-policies)
+
+## A look at the live site
+
+<p align="center">
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/"><img src="docs/media/watcher-public-home.jpg" width="940" alt="Public homepage showing three archived vehicle cards with photos, feature badges, and saved stock status"></a>
+</p>
+
+*Signed-out homepage capture. Listings and stock labels reflect the time of capture.*
+
+<details>
+<summary><strong>See the Discord output preview from the public Features page</strong></summary>
+
+<p align="center">
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/features"><img src="docs/media/watcher-public-discord-preview.jpg" width="940" alt="Features page with an interactive Discord announcement preview and its role, timing, and gallery settings"></a>
+</p>
+
+*A preview on the live website, not a message sent to a Discord server.*
+
+</details>
 
 ## Start here
 
 | If you want to… | Your first step |
 | --- | --- |
-| **Follow drops as a player** | [Browse public releases](https://everfall-limited-watcher.itschase.workers.dev/). Sign in with Discord for the full searchable history and saved prices where available. |
+| **Follow drops as a user** | [Browse public releases](https://everfall-limited-watcher.itschase.workers.dev/). Sign in with Discord for the full searchable history and saved prices where available. |
 | **Set up alerts for a Discord server** | Open [Server Manager](https://everfall-limited-watcher.itschase.workers.dev/dashboard), select a server you manage, then follow [Discord setup](#discord-setup). |
 | **Run your own copy** | Follow [self-hosting](#set-up-your-own-environment). Start with a separate Discord application, test guild, and Cloudflare resources. |
 
@@ -50,16 +69,26 @@ The homepage shows recent releases. A direct `/history/{packageId}` URL can be s
 
 </details>
 
-### Choose the right surface
+### One release, four ways to follow it
 
-| Goal | Where to start |
-| --- | --- |
-| See the latest releases | Open the home page. It shows the three most recent vehicles; **View All Vehicles** opens the archive. |
-| Find a past drop or its original photos | Sign in with Discord and open **Drop History**. Search, filter by availability, or share a vehicle's permanent `/history/{packageId}` link. |
-| Receive new-drop alerts | Install the bot, choose an announcement channel, and optionally configure mention roles. |
-| Keep one Discord message up to date | Preview and deploy a **Live Status** widget. It is separate from individual drop announcements. |
-| Show drops on your own Discord profile | Install [EF Limited Presence for Windows](desktop/windows/README.md) and open Discord Desktop. |
-| Customize the web site or Discord output | Use the master administrator's Pages, Embeds, Images, and Bot Control tools. |
+| Surface | What changes | What stays put |
+| --- | --- | --- |
+| **[Vehicle page](https://everfall-limited-watcher.itschase.workers.dev/history)** | The availability status can change after another verified check. | The package ID, direct archive link, and recorded photos. |
+| **Discord announcement** | A tracked in-stock post can be edited to Sold Out. | The existing message; a normal sell-out edit does not ping the role again. |
+| **Live Status widget** | One posted message reflects active stock and recent releases. | Its identity as a separate deployment from announcements. |
+| **[Windows Presence](desktop/windows/README.md)** | Personal Discord activity can switch layouts after a verified sell-out. | Your saved settings and any separate bot relay configuration. |
+
+> [!TIP]
+> **Public link, private price.** Share the vehicle’s detail URL, not a signed-in screenshot. Visitors can open the archived listing directly; recorded prices are shown only where available to signed-in viewers.
+
+<details>
+<summary><strong>Example: two cars drop, then one sells out</strong></summary>
+
+1. A verified check finds two distinct package IDs. Each receives its own archive page and eligible Discord announcement.
+2. A later verified check confirms one sold out. Its tracked announcement can be edited in place, while the Live Status widget continues to show the remaining active car.
+3. The sold-out car’s archive page and recorded gallery remain available. If a later check is blocked or incomplete, the Watcher keeps the last verified state rather than treating the interruption as another sell-out.
+
+</details>
 
 ---
 
@@ -400,6 +429,12 @@ A useful first pull request can be small: improve setup instructions, add a fixt
 
 ## Support and policies
 
-- **Project help:** [Open a GitHub issue](https://github.com/itschase/ef-limited/issues) with the affected page or Discord action, the expected result, what happened, and the approximate time. Remove tokens, private messages, and anything else sensitive before attaching logs or screenshots.
+| What do you need? | Where to go |
+| --- | --- |
+| Understand a feature, get setup help, or compare workflows | [GitHub Discussions, Q&A](https://github.com/itschase/ef-limited/discussions/categories/q-a) |
+| Report a reproducible bug or suggest a specific change | [GitHub Issues](https://github.com/itschase/ef-limited/issues) |
+| Ask about your data or make a private request | [Privacy Policy and contact](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy) |
+
+- **Bug reports:** [Open a GitHub issue](https://github.com/itschase/ef-limited/issues) with the affected page or Discord action, the expected result, what happened, and the approximate time. Remove tokens, private messages, and anything else sensitive before attaching logs or screenshots.
 - **Privacy requests:** Follow the contact instructions on the [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy). Do not post personal details in a public issue.
 - **Service terms:** Read the [Terms of Service](https://everfall-limited-watcher.itschase.workers.dev/terms-of-service) for service availability, Discord messaging, and purchase boundaries.
