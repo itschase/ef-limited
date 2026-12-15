@@ -115,7 +115,7 @@ export function migrateLegalContent(input: Partial<LegalPageContentConfig> | und
   });
   const known = !input.sections || sameClauses(input.sections, LEGACY_LEGAL_CONTENT[kind].sections)
     || sameClauses(input.sections, BUILT_IN_LEGAL_CONTENT[kind].sections) || sameClauses(input.sections, PRIOR_LEGAL_CONTENT[kind].sections);
-  const knownContact = !input.contactEmail || input.contactEmail.endsWith("@users.noreply.github.com");
+  const knownContact = !input.contactEmail || input.contactEmail === LEGACY_LEGAL_CONTENT[kind].contactEmail || input.contactEmail.endsWith("@users.noreply.github.com");
   return {
     ...input,
     contentVersion: LEGAL_CONTENT_VERSION,
