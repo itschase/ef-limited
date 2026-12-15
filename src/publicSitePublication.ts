@@ -6,7 +6,7 @@ import {
   type SitePagesConfig,
   type HeroConfig,
 } from "./shared/presentation";
-import { legalContentErrors } from "./shared/legalContent";
+import { DEFAULT_LEGAL_CONTENT, LEGAL_CONTENT_VERSION, legalContentErrors, normalizeLegalPageContent } from "./shared/legalContent";
 import {
   websiteDraftErrors,
   websitePublicationErrors,
@@ -73,9 +73,21 @@ export function projectPublicSite(
   };
 }
 
-export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
-  return { ...content, pages: { ...content.pages, site: { ...content.pages.site, customPages: content.pages.site.customPages.filter(page => page.enabled) } } };
+
+/** Migrate only the policy copy after verification, without mutating the signed
+ * snapshot or publishing any pending editorial draft. */
+function currentPolicyCopy(pages: SitePagesConfig): SitePagesConfig {
+  const policy = (kind: "terms" | "privacy") => pages[kind].contentVersion === LEGAL_CONTENT_VERSION
+    ? pages[kind]
+    : normalizeLegalPageContent(pages[kind], DEFAULT_LEGAL_CONTENT[kind], kind);
+  return { ...pages, terms: policy("terms"), privacy: policy("privacy") };
 }
+
+export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
+  const pages = currentPolicyCopy(content.pages);
+  return { ...content, pages: { ...pages, site: { ...pages.site, customPages: pages.site.customPages.filter(page => page.enabled) } } };
+}
+
 async function digest(value: unknown) {
   return Array.from(
     new Uint8Array(
@@ -236,7 +248,7 @@ export function editorBundle(state: SiteEditorState): PresentationConfigBundle {
   return {
     ...createDefaultPresentationConfig(),
     ...state.published,
-    pages: state.draft.pages,
+    pages: currentPolicyCopy(state.draft.pages),
     hero: state.draft.hero,
   };
 }
