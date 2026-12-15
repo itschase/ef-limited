@@ -534,7 +534,9 @@ A useful first pull request can be small: improve setup instructions, add a fixt
 
 Everfall Limited Watcher is **source-available**. The original software that the maintainers have the right to license is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, modify, self-host, and share covered code for purposes permitted by that license. Commercial use outside those terms requires separate written permission from [itschase](https://github.com/itschase). The license text controls, including its provisions for certain organizations and its notice requirements.
 
-Required Notice: Copyright © 2026 itschase (https://github.com/itschase)
+**Why a noncommercial license?** I built the Watcher so people could follow limited drops and explore the archive without paying. I don't intend to put features behind a paywall, require a subscription or donation, or limit access because someone hasn't paid. Ko-fi support is optional and doesn't unlock features. The license keeps reuse of the source code noncommercial unless separately permitted. It doesn't put a payment requirement on using the official hosted Watcher.
+
+Required Notice: Copyright itschase (https://github.com/itschase)
 
 The software license does not grant rights to the project’s branding, Everfall’s names or marks, store listings or media, Discord assets, or any other third-party material. Third-party code keeps its applicable licenses and notices; see [Third-party notices](THIRD_PARTY_NOTICES.md). The official hosted service is governed separately by its [Terms of Service](https://everfall-limited-watcher.itschase.workers.dev/terms-of-service) and [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy).
 
