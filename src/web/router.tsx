@@ -237,8 +237,16 @@ const adminHeroRoute = createRoute({
   component: AdminHeroPage,
 });
 
+const EditorialPage = lazyRouteComponent(
+  () => import("@/features/pages/EditorialPage"),
+  "EditorialPage",
+);
+
 const routeTree = rootRoute.addChildren([
-  createRoute({ getParentRoute: () => rootRoute, path: "/pages/$slug", component: lazyRouteComponent(() => import("@/features/pages/EditorialPage"), "EditorialPage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/pages/$slug", component: EditorialPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/404", component: () => <RouteState kind="not_found" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/503", component: () => <RouteState kind="unavailable" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/403", component: () => <RouteState kind="denied" /> }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/changelog",
@@ -276,7 +284,7 @@ export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
   defaultErrorComponent: () => <RouteState />,
-  defaultNotFoundComponent: () => <RouteState missing />,
+  defaultNotFoundComponent: () => <EditorialPage />,
 });
 
 declare module "@tanstack/react-router" {

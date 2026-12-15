@@ -158,6 +158,8 @@ import {
   validateEmojiRef,
   WidgetTemplateConfig,
 } from "./shared/presentation";
+import { isQueryPermittedForAudience, resolveCollectionView } from "./shared/dataBindings";
+import { resolveViewerAudience } from "./shared/routePolicy";
 
 const NO_STORE_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -822,6 +824,53 @@ export async function handleApiRequest(
       }
     }
     return res;
+  }
+
+  // 2a. Graph-driven Collection Query Endpoint (strict audience projection + sort/filter guard + Pin+Fill pagination)
+  if (method === "GET" && url.pathname === "/api/public/collection") {
+    const viewerUser = await getCurrentSessionUser(request, env).catch(() => null);
+    const audience = resolveViewerAudience(viewerUser);
+    const sortKey = url.searchParams.get("sortKey") || undefined;
+    const sortDir = url.searchParams.get("sortDir") === "asc" ? "asc" : "desc";
+    const filterField = url.searchParams.get("filterField") || undefined;
+    const filterValue = url.searchParams.get("filterValue") || undefined;
+    const cursorParam = url.searchParams.get("cursor") || undefined;
+    const limitParam = Math.max(1, Math.min(48, Number(url.searchParams.get("limit") || "12") || 12));
+    const pinnedIds = (url.searchParams.get("pinnedIds") || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+    const bindingSpec = {
+      providerId: "releases" as const,
+      pinnedIds,
+      limit: limitParam,
+      sortKey: sortKey || "detectedAt",
+      sortDir: sortDir as "asc" | "desc",
+      filters: filterField
+        ? [{ id: "f1", field: filterField, op: "eq" as const, value: filterValue }]
+        : undefined,
+    };
+
+    const guard = isQueryPermittedForAudience(bindingSpec, audience);
+    if (!guard.allowed) {
+      return json({ ok: false, error: guard.reason || "Restricted field query denied." }, 403);
+    }
+
+    const inputs = await ensureHistoricalKnownListingsPreserved(env, origin)
+      .then(() => Promise.all([getCatalogSnapshot(env), getListingOverridesMap(env), getListingPriceOverrides(env).catch(() => new Map())]))
+      .catch(() => null);
+    if (!inputs) {
+      return json({ ok: false, error: "Collection records are temporarily unavailable." }, 503);
+    }
+    const [snapshot, overridesMap, priceOverrides] = inputs;
+    const records = snapshot.records.map((r) => {
+      const ser = serializeListing(r, overridesMap[r.id] || null);
+      const price = normalizeListingPrice(priceOverrides.has(r.id) ? priceOverrides.get(r.id)?.price : r.payload?.price);
+      return {
+        ...ser,
+        ...(price ? { price: price.amount, priceAmount: price.amount, priceCurrency: price.currency } : {}),
+      } as { id: string } & Record<string, unknown>;
+    });
+    const view = resolveCollectionView(records, bindingSpec, audience, cursorParam);
+    return json({ ok: true, ...view, audience });
   }
 
   // 2b. Public Single Historical Listing Detail (supports direct Discord widget /history/{packageId} links)

@@ -223,33 +223,15 @@ export function VehicleCard({
 
   return (
     <Card
-      onClick={onInspect ? handleCardInspect : undefined}
       className={cn(
         "group relative flex h-full flex-col overflow-hidden border-border/80 bg-card/95 transition-all duration-200 hover:border-zinc-700 hover:shadow-[0_4px_24px_rgba(0,0,0,0.5)]",
-        onInspect && "cursor-pointer",
         className
       )}
     >
       {/* Image Viewport */}
       <div
         data-preview-region="vehicle-images"
-        role={onInspect ? "button" : undefined}
-        tabIndex={onInspect ? 0 : undefined}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleCardInspect();
-        }}
-        onKeyDown={(e) => {
-          if (onInspect && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            onInspect(listing);
-          }
-        }}
-        title={onInspect ? "Click to inspect vehicle details & gallery" : undefined}
-        className={cn(
-          "group/img relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-zinc-950",
-          onInspect && "cursor-pointer"
-        )}
+        className="group/img relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-zinc-950"
       >
         {!imgBroken ? (
           <img
@@ -270,21 +252,27 @@ export function VehicleCard({
         )}
 
         {onInspect && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-150 group-hover/img:opacity-100">
+          <button
+            type="button"
+            onClick={handleCardInspect}
+            aria-label={`View ${displayName} details & gallery`}
+            title="Click to inspect vehicle details & gallery"
+            className="absolute inset-0 z-0 flex cursor-pointer items-center justify-center bg-black/40 opacity-0 transition-opacity duration-150 group-hover/img:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
               <Maximize2 className="h-3.5 w-3.5" />
               View in Full
             </span>
-          </div>
+          </button>
         )}
 
         {showNewDrop && (
-          <div className="pointer-events-none absolute left-3 top-3">
+          <div className="pointer-events-none absolute left-3 top-3 z-10">
             <NewDropPill />
           </div>
         )}
 
-        <div data-preview-region="vehicle-stock" className="pointer-events-none absolute right-3 top-3">
+        <div data-preview-region="vehicle-stock" className="pointer-events-none absolute right-3 top-3 z-10">
           <StockStatusPill
             isAvailable={listing.isAvailable}
             isRefreshing={isRefreshing}
@@ -296,10 +284,9 @@ export function VehicleCard({
             <button
               type="button"
               aria-label="Previous image"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveIdx((prev) => (prev - 1 + images.length) % images.length);
-              }}
+              onClick={() =>
+                setActiveIdx((prev) => (prev - 1 + images.length) % images.length)
+              }
               className="absolute left-2.5 top-1/2 z-10 -translate-y-1/2 rounded-lg border border-white/10 bg-black/60 p-1.5 text-white/80 transition hover:bg-black/80 hover:text-white cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -307,15 +294,14 @@ export function VehicleCard({
             <button
               type="button"
               aria-label="Next image"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveIdx((prev) => (prev + 1) % images.length);
-              }}
+              onClick={() =>
+                setActiveIdx((prev) => (prev + 1) % images.length)
+              }
               className="absolute right-2.5 top-1/2 z-10 -translate-y-1/2 rounded-lg border border-white/10 bg-black/60 p-1.5 text-white/80 transition hover:bg-black/80 hover:text-white cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
-            <div className="absolute bottom-2.5 right-3 z-10 rounded-md border border-white/10 bg-black/65 px-2 py-0.5 text-[11px] font-medium text-zinc-200 tabular-nums backdrop-blur-sm">
+            <div className="pointer-events-none absolute bottom-2.5 right-3 z-10 rounded-md border border-white/10 bg-black/65 px-2 py-0.5 text-[11px] font-medium text-zinc-200 tabular-nums backdrop-blur-sm">
               {safeIdx + 1} / {images.length}
             </div>
           </>
@@ -325,7 +311,6 @@ export function VehicleCard({
       {/* Thumbnail Strip */}
       {images.length > 1 && (
         <div
-          onClick={(e) => e.stopPropagation()}
           className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-border bg-zinc-900/80 px-3 py-2"
         >
           {images.map((src, idx) => (

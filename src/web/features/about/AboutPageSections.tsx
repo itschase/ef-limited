@@ -25,8 +25,9 @@ export function AboutPageSections({
   const surfaceCls = getSurfaceCardClass(about.surfaceStyle);
 
   const visibleSteps = (about.workflowSteps || []).filter((s) => s.enabled !== false);
-  const builtinOrder: AboutSectionKey[] =
-    about.sectionOrder && about.sectionOrder.length > 0
+  const builtinOrder: AboutSectionKey[] = about.initializedBlank
+    ? (about.sectionOrder ?? [])
+    : about.sectionOrder && about.sectionOrder.length > 0
       ? about.sectionOrder
       : DEFAULT_ABOUT_SECTION_ORDER;
   const order = orderedPageSections(builtinOrder, about.extraSections);

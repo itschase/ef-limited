@@ -36,6 +36,8 @@ import { getListingCover } from "./listingCover";
 import { databaseUnavailableReason } from "./databaseAvailability";
 import { readReleaseQueueStatus, releaseQueueRequest, type StoreScan } from "./releaseQueueClient";
 import { notificationRoleRequest } from "./notificationRoleClient";
+import { readPublishedSite } from "./publicSitePublication";
+import { resolveDocumentHttpPolicy, resolveViewerAudience } from "./shared/routePolicy";
 
 async function acceptStoreScan(env: any, scan: StoreScan): Promise<Response> {
   try {
@@ -359,11 +361,36 @@ export default {
       const assetResponse = await env.ASSETS.fetch(request);
       const contentType = assetResponse.headers.get("Content-Type") || "";
       if (contentType.includes("text/html")) {
+        const [publishedSite, currentUser] = await Promise.all([
+          readPublishedSite(env).catch(() => null),
+          verifySessionCookie(
+            request.headers.get("Cookie"),
+            getSessionSecret(env),
+            env.DISCORD_PRIMARY_ADMINISTRATOR,
+          ).catch(() => null),
+        ]);
+        const policy = resolveDocumentHttpPolicy(
+          url.pathname,
+          publishedSite,
+          resolveViewerAudience(currentUser),
+        );
+        if (policy.status === 302 && policy.redirectLocation) {
+          await assetResponse.body?.cancel();
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: policy.redirectLocation,
+              "Cache-Control": "no-store, private",
+              Vary: "Cookie",
+            },
+          });
+        }
         const headers = new Headers(assetResponse.headers);
         headers.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
         headers.set("Vary", "Cookie");
-        return new Response(assetResponse.body, {
-          status: assetResponse.status,
+        const finalStatus = assetResponse.status >= 400 ? assetResponse.status : policy.status;
+        return new Response(request.method === "HEAD" ? null : assetResponse.body, {
+          status: finalStatus,
           statusText: assetResponse.statusText,
           headers,
         });

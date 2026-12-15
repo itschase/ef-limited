@@ -22,6 +22,7 @@ import {
   FileText,
   Info,
   Laptop,
+  Layers,
   Loader2,
   Lock,
   Play,
@@ -72,6 +73,9 @@ import {
   type HeroAppearance,
   normalizeSitePagesConfig,
 } from "../../../shared/presentation";
+import { migratePresentationToGraph } from "../../../shared/graphMigration";
+import type { SiteGraphDocument } from "../../../shared/pageGraph";
+import { StudioWorkspace } from "./StudioWorkspace";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
@@ -601,18 +605,35 @@ export function AdminPagesPage() {
     refetchOnWindowFocus: false,
   });
 
-  const [activeTab, setActiveTab] = useState<PageTabKey>(() => { const requested = new URLSearchParams(window.location.search).get("editor"); return requested && requested in TAB_LABELS ? requested as PageTabKey : "home"; });
+  const initialFocusHero =
+    typeof window !== "undefined" &&
+    (window.location.pathname === "/admin/hero" ||
+      new URLSearchParams(window.location.search).get("focus") === "hero" ||
+      window.location.hash === "#home-hero");
+
+  const [editorMode, setEditorMode] = useState<"sections" | "studio">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "studio"
+      ? "studio"
+      : "sections",
+  );
+  const [activeTab, setActiveTab] = useState<PageTabKey>(() => {
+    const requested = new URLSearchParams(window.location.search).get("editor");
+    if (requested && requested in TAB_LABELS) return requested as PageTabKey;
+    return "home";
+  });
   const [previewViewport, setPreviewViewport] = useState<PreviewViewport>("desktop");
   const [heroDraft, setHeroDraft] = useState<HeroConfig>(DEFAULT_HERO_CONFIG);
   const [pagesDraft, setPagesDraft] = useState<SitePagesConfig>(() =>
     normalizeSitePagesConfig(DEFAULT_SITE_PAGES_CONFIG, DEFAULT_SITE_PAGES_CONFIG)
   );
+  const [graphDraft, setGraphDraft] = useState<SiteGraphDocument | null>(null);
   const [previewCollapsed, setPreviewCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
   const [previewSelection, setPreviewSelection] = useState<string>("auto");
   const [replayNonce, setReplayNonce] = useState<number>(0);
   const [resetTarget, setResetTarget] = useState<PageTabKey | null>(null);
 
   const previousBaseline = useRef<{ hero: HeroConfig; pages: SitePagesConfig } | null>(null);
+  const previousGraphBaseline = useRef<SiteGraphDocument | null>(null);
   const saving = useRef(false);
   const [failedSnapshot, setFailedSnapshot] = useState<string | null>(null);
   useEffect(() => {
@@ -627,7 +648,21 @@ export function AdminPagesPage() {
     setPagesDraft(draft => Object.fromEntries((Object.keys(TAB_LABELS) as PageTabKey[]).map(key => [key,
       !previous || JSON.stringify(draft[key]) === JSON.stringify(previous.pages[key]) ? incoming.pages[key] : draft[key],
     ])) as unknown as SitePagesConfig);
-  }, [presentationRes?.bundle?.hero, presentationRes?.bundle?.pages]);
+
+    const incomingGraph =
+      presentationRes.bundle.graph ??
+      migratePresentationToGraph({
+        hero: incoming.hero,
+        pages: incoming.pages,
+      });
+    const prevGraph = previousGraphBaseline.current;
+    previousGraphBaseline.current = incomingGraph;
+    setGraphDraft((draft) =>
+      !draft || !prevGraph || JSON.stringify(draft) === JSON.stringify(prevGraph)
+        ? incomingGraph
+        : draft,
+    );
+  }, [presentationRes?.bundle?.hero, presentationRes?.bundle?.pages, presentationRes?.bundle?.graph]);
 
   const savedNormalizedHero = useMemo(
     () => normalizeHeroConfig(presentationRes?.bundle?.hero || DEFAULT_HERO_CONFIG),
@@ -641,6 +676,27 @@ export function AdminPagesPage() {
         DEFAULT_SITE_PAGES_CONFIG
       ),
     [presentationRes?.bundle?.pages]
+  );
+
+  const savedGraph = useMemo(
+    () =>
+      presentationRes?.bundle?.graph ??
+      migratePresentationToGraph({
+        hero: savedNormalizedHero,
+        pages: savedNormalizedPages,
+      }),
+    [presentationRes?.bundle?.graph, savedNormalizedHero, savedNormalizedPages]
+  );
+
+  const graphDirty = useMemo(
+    () =>
+      Boolean(
+        graphDraft &&
+          !graphDraft.isSyntheticSandbox &&
+          presentationRes?.bundle &&
+          JSON.stringify(graphDraft) !== JSON.stringify(savedGraph),
+      ),
+    [graphDraft, savedGraph, presentationRes?.bundle]
   );
 
   const dirtyTabs = useMemo<Record<PageTabKey, boolean>>(() => {
@@ -667,6 +723,7 @@ export function AdminPagesPage() {
       tab: PageTabKey;
       hero?: HeroConfig;
       pages?: Partial<SitePagesConfig>;
+      graph?: SiteGraphDocument;
     }) =>
       apiFetch<PresentationBundleResponse>("/api/admin/pages-editor", {
         method: "PUT",
@@ -674,12 +731,18 @@ export function AdminPagesPage() {
           expectedRevision: presentationRes?.publication?.revision,
           ...(payload.hero ? { hero: payload.hero } : {}),
           ...(payload.pages ? { pages: payload.pages } : {}),
+          ...(payload.graph && !payload.graph.isSyntheticSandbox ? { graph: payload.graph } : {}),
         }),
       }),
     onSuccess: (res, vars) => {
       queryClient.setQueryData(["pages-editor"], res);
       // Preserve edits made during the request and drafts on every other page.
       if (vars.hero) setHeroDraft(prev => JSON.stringify(prev) === JSON.stringify(vars.hero) ? normalizeHeroConfig(res.bundle.hero) : prev);
+      if (vars.graph && res.bundle.graph) {
+        setGraphDraft((prev) =>
+          prev && JSON.stringify(prev) === JSON.stringify(vars.graph) ? res.bundle.graph! : prev,
+        );
+      }
       setPagesDraft(prev => {
         const submitted = vars.pages?.[vars.tab];
         return submitted && JSON.stringify(prev[vars.tab]) === JSON.stringify(submitted)
@@ -699,7 +762,7 @@ export function AdminPagesPage() {
     },
   });
 
-  const navigationBlocker = useBlocker({ shouldBlockFn: () => Object.values(dirtyTabs).some(Boolean) || saveMutation.isPending, enableBeforeUnload: Object.values(dirtyTabs).some(Boolean) || saveMutation.isPending, withResolver: true });
+  const navigationBlocker = useBlocker({ shouldBlockFn: () => Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending, enableBeforeUnload: Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending, withResolver: true });
 
   const activeMessages = heroDraft.messages.filter((m) => m.enabled);
   const previewIndex =
@@ -830,11 +893,11 @@ export function AdminPagesPage() {
   }, [heroDraft, pagesDraft, dirtyTabs, saveMutation.isPending, failedSnapshot]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (Object.values(dirtyTabs).some(Boolean)) { event.preventDefault(); event.returnValue = ""; }
+      if (Object.values(dirtyTabs).some(Boolean) || graphDirty) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirtyTabs]);
+  }, [dirtyTabs, graphDirty]);
 
   const handleCancelTab = (tab: PageTabKey) => {
     saveMutation.reset();
@@ -1435,7 +1498,59 @@ export function AdminPagesPage() {
           </div>
 
           <div className="space-y-6" onBlurCapture={(event) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) saveLatest.current(); }}>
-          <PublicationControls response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || saveMutation.isPending} onImport={(pages, hero) => { setPagesDraft(normalizeSitePagesConfig(pages)); setHeroDraft(normalizeHeroConfig(hero)); }} />
+          <PublicationControls response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending} onImport={(pages, hero) => { setPagesDraft(normalizeSitePagesConfig(pages)); setHeroDraft(normalizeHeroConfig(hero)); }} />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Layers className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+              <span>Workspace Mode</span>
+              {initialFocusHero && (
+                <Badge variant="outline" className="text-[10px]">
+                  Hero Section Focused
+                </Badge>
+              )}
+            </div>
+            <div className="inline-flex rounded-lg border border-border bg-zinc-950 p-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={editorMode === "sections" ? "secondary" : "ghost"}
+                className="h-7 px-3 text-xs"
+                onClick={() => setEditorMode("sections")}
+              >
+                Page Sections
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={editorMode === "studio" ? "secondary" : "ghost"}
+                className="h-7 px-3 text-xs"
+                onClick={() => setEditorMode("studio")}
+              >
+                Visual Graph Studio
+                {graphDirty && <span className="ml-1.5 text-[10px] text-amber-300">Edited</span>}
+              </Button>
+            </div>
+          </div>
+
+          {editorMode === "studio" && graphDraft ? (
+            <StudioWorkspace
+              publishedGraph={savedGraph}
+              workingGraph={graphDraft}
+              listings={listingsData?.listings || []}
+              dirty={graphDirty}
+              saving={saveMutation.isPending}
+              initialFocusHero={initialFocusHero}
+              onChangeGraph={setGraphDraft}
+              onSaveDraft={(graph) => {
+                if (graph.isSyntheticSandbox) {
+                  toast.error("Exit synthetic sandbox before saving to draft.");
+                  return;
+                }
+                saveMutation.mutate({ tab: activeTab, graph });
+              }}
+            />
+          ) : (
           <Tabs
             value={activeTab}
             onValueChange={(val) => setActiveTab(val as PageTabKey)}
@@ -1562,7 +1677,7 @@ export function AdminPagesPage() {
               <div className="grid gap-6 @4xl/main:grid-cols-12">
                 {/* Motion, Timing & Homepage Section Copy */}
                 <div className="space-y-6 @4xl/main:col-span-5">
-                  <Card>
+                  <Card id="home-hero">
                     <CardHeader>
                       <CardTitle className="flex items-center gap-2 text-base">
                         <Sparkles className="h-4 w-4 text-amber-400" />
@@ -2598,6 +2713,7 @@ export function AdminPagesPage() {
             <TabsContent value="privacy">{renderLegalEditor("privacy")}</TabsContent>
             <TabsContent value="terms">{renderLegalEditor("terms")}</TabsContent>
           </Tabs>
+          )}
           </div>
         </div>
       )}

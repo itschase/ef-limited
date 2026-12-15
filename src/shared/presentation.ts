@@ -27,6 +27,7 @@ import {
   TemplateVariableValues,
 } from "./variables";
 import { sanitizeSiteIconKey, SiteIconKey } from "./icons";
+import type { SiteGraphDocument } from "./pageGraph";
 
 export type DiscordEmojiRef = EmojiReference;
 
@@ -358,6 +359,8 @@ export interface HomePageContentConfig extends PublicPageExtensions {
   sectionAlignment?: PageSectionAlignment;
   surfaceStyle?: PageSurfaceStyle;
   sectionOrder?: HomeSectionKey[];
+  initializedBlank?: boolean;
+  listingsLimit?: number;
   featureCards?: EditableFeatureCard[];
 }
 
@@ -395,6 +398,7 @@ export interface FeaturesPageContentConfig extends PublicPageExtensions {
   sectionAlignment?: PageSectionAlignment;
   surfaceStyle?: PageSurfaceStyle;
   sectionOrder?: FeaturesSectionKey[];
+  initializedBlank?: boolean;
 }
 
 export interface AboutPageContentConfig extends PublicPageExtensions {
@@ -424,6 +428,7 @@ export interface AboutPageContentConfig extends PublicPageExtensions {
   sectionAlignment?: PageSectionAlignment;
   surfaceStyle?: PageSurfaceStyle;
   sectionOrder?: AboutSectionKey[];
+  initializedBlank?: boolean;
 }
 
 export interface LegalPageContentConfig {
@@ -477,6 +482,7 @@ export interface PresentationConfigBundle {
   widgetTemplates: WidgetTemplateConfig[];
   hero: HeroConfig;
   pages?: SitePagesConfig;
+  graph?: SiteGraphDocument;
   recentEmojis: DiscordEmojiRef[];
 }
 
@@ -684,8 +690,12 @@ export const DEFAULT_HERO_CONFIG: HeroConfig = {
 
 function normalizeSectionOrder<T extends string>(
   incoming: unknown,
-  defaults: readonly T[]
+  defaults: readonly T[],
+  options?: { preserveExplicitEmpty?: boolean },
 ): T[] {
+  if (options?.preserveExplicitEmpty && Array.isArray(incoming) && incoming.length === 0) {
+    return [];
+  }
   const validSet = new Set<string>(defaults);
   const seen = new Set<T>();
   const out: T[] = [];
@@ -704,8 +714,14 @@ function normalizeSectionOrder<T extends string>(
   return out;
 }
 
-function normalizeHomeSectionOrder(incoming: unknown): HomeSectionKey[] {
-  const order = normalizeSectionOrder(incoming, DEFAULT_HOME_SECTION_ORDER);
+function normalizeHomeSectionOrder(
+  incoming: unknown,
+  options?: { preserveExplicitEmpty?: boolean },
+): HomeSectionKey[] {
+  if (options?.preserveExplicitEmpty && Array.isArray(incoming) && incoming.length === 0) {
+    return [];
+  }
+  const order = normalizeSectionOrder(incoming, DEFAULT_HOME_SECTION_ORDER, options);
   if (Array.isArray(incoming) && !incoming.includes("community")) {
     order.splice(order.indexOf("community"), 1);
     const hero = order.indexOf("hero");
@@ -2671,7 +2687,28 @@ export function normalizeSitePagesConfig(
         fallback.home.sectionAlignment || "center"
       ),
       surfaceStyle: sanitizeSurfaceStyle(homeSrc.surfaceStyle, fallback.home.surfaceStyle || "elevated"),
-      sectionOrder: normalizeHomeSectionOrder(homeSrc.sectionOrder ?? fallback.home.sectionOrder),
+      initializedBlank: Boolean(
+        homeSrc.initializedBlank ??
+        (Array.isArray(homeSrc.sectionOrder) ? homeSrc.sectionOrder.length === 0 : fallback.home.initializedBlank)
+      ),
+      ...(typeof (homeSrc.listingsLimit ?? fallback.home.listingsLimit) === "number"
+        ? {
+            listingsLimit: Math.max(
+              1,
+              Math.min(12, Math.round(Number(homeSrc.listingsLimit ?? fallback.home.listingsLimit))),
+            ),
+          }
+        : {}),
+      sectionOrder: normalizeHomeSectionOrder(
+        homeSrc.sectionOrder ?? fallback.home.sectionOrder,
+        {
+          preserveExplicitEmpty: Boolean(
+            homeSrc.initializedBlank ||
+            (Array.isArray(homeSrc.sectionOrder) && homeSrc.sectionOrder.length === 0) ||
+            fallback.home.initializedBlank
+          ),
+        },
+      ),
       featureCards: normalizeFeatureCardsList(
         homeSrc.featureCards ?? fallback.home.featureCards ?? defHome.featureCards,
         fallback.home.featureCards || defHome.featureCards || [],
@@ -2780,9 +2817,20 @@ export function normalizeSitePagesConfig(
         fallback.features.sectionAlignment || "center"
       ),
       surfaceStyle: sanitizeSurfaceStyle(featSrc.surfaceStyle, fallback.features.surfaceStyle || "elevated"),
+      initializedBlank: Boolean(
+        featSrc.initializedBlank ??
+        (Array.isArray(featSrc.sectionOrder) ? featSrc.sectionOrder.length === 0 : fallback.features.initializedBlank)
+      ),
       sectionOrder: normalizeSectionOrder(
         featSrc.sectionOrder ?? fallback.features.sectionOrder,
-        DEFAULT_FEATURES_SECTION_ORDER
+        DEFAULT_FEATURES_SECTION_ORDER,
+        {
+          preserveExplicitEmpty: Boolean(
+            featSrc.initializedBlank ||
+            (Array.isArray(featSrc.sectionOrder) && featSrc.sectionOrder.length === 0) ||
+            fallback.features.initializedBlank
+          ),
+        },
       ),
     },
     about: {
@@ -2851,9 +2899,20 @@ export function normalizeSitePagesConfig(
         fallback.about.sectionAlignment || "center"
       ),
       surfaceStyle: sanitizeSurfaceStyle(aboutSrc.surfaceStyle, fallback.about.surfaceStyle || "elevated"),
+      initializedBlank: Boolean(
+        aboutSrc.initializedBlank ??
+        (Array.isArray(aboutSrc.sectionOrder) ? aboutSrc.sectionOrder.length === 0 : fallback.about.initializedBlank)
+      ),
       sectionOrder: normalizeSectionOrder(
         aboutSrc.sectionOrder ?? fallback.about.sectionOrder,
-        DEFAULT_ABOUT_SECTION_ORDER
+        DEFAULT_ABOUT_SECTION_ORDER,
+        {
+          preserveExplicitEmpty: Boolean(
+            aboutSrc.initializedBlank ||
+            (Array.isArray(aboutSrc.sectionOrder) && aboutSrc.sectionOrder.length === 0) ||
+            fallback.about.initializedBlank
+          ),
+        },
       ),
     },
     privacy: normalizeLegalPageContent(src.privacy, fallback.privacy, "privacy"),

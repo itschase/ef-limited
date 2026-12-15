@@ -11,6 +11,8 @@ import {
   websiteDraftErrors,
   websitePublicationErrors,
 } from "./shared/websiteValidation";
+import type { SiteGraphDocument } from "./shared/pageGraph";
+import { validateSiteGraph } from "./shared/pageGraphValidation";
 
 export const SITE_STATE_KEY = "website/editor-state-v1.json";
 const PREFIX = "website/revisions/";
@@ -23,6 +25,7 @@ export interface PublicSiteContent {
   widgetDefault: PresentationConfigBundle["widgetDefault"];
   hero: HeroConfig;
   pages: SitePagesConfig;
+  graph?: SiteGraphDocument;
 }
 export interface SiteRevision {
   id: string;
@@ -34,7 +37,7 @@ export interface SiteEditorState {
   schema: 1;
   revision: number;
   draftUpdatedAt: number;
-  draft: { pages: SitePagesConfig; hero: HeroConfig };
+  draft: { pages: SitePagesConfig; hero: HeroConfig; graph?: SiteGraphDocument };
   published: PublicSiteContent;
   active: SiteRevision;
   history: SiteRevision[];
@@ -70,6 +73,7 @@ export function projectPublicSite(
     widgetDefault: bundle.widgetDefault,
     hero: normalizeHeroConfig(bundle.hero),
     pages: normalizeSitePagesConfig(bundle.pages),
+    ...(bundle.graph ? { graph: bundle.graph } : {}),
   };
 }
 
@@ -225,7 +229,7 @@ export async function ensureSiteState(
     schema: 1,
     revision: 1,
     draftUpdatedAt: Date.now(),
-    draft: { pages: content.pages, hero: content.hero },
+    draft: { pages: content.pages, hero: content.hero, ...(content.graph ? { graph: content.graph } : {}) },
     published: content,
     active,
     history: [active],
@@ -250,6 +254,7 @@ export function editorBundle(state: SiteEditorState): PresentationConfigBundle {
     ...state.published,
     pages: currentPolicyCopy(state.draft.pages),
     hero: state.draft.hero,
+    ...(state.draft.graph ? { graph: state.draft.graph } : {}),
   };
 }
 export function publicationSummary(state: SiteEditorState, detailed = true) {
@@ -279,6 +284,7 @@ export function publicationSummary(state: SiteEditorState, detailed = true) {
       JSON.stringify({
         pages: state.published.pages,
         hero: state.published.hero,
+        ...(state.published.graph ? { graph: state.published.graph } : {}),
       }),
     pageCount: 5 + state.draft.pages.site.customPages.length,
     moduleCount: [
@@ -336,14 +342,14 @@ async function replaceState(
 export async function saveSiteDraft(
   env: SiteEnv,
   expected: number,
-  patch: { pages?: Partial<SitePagesConfig>; hero?: HeroConfig },
+  patch: { pages?: Partial<SitePagesConfig>; hero?: HeroConfig; graph?: SiteGraphDocument },
 ) {
   const saved = await readSiteState(env);
   if (!saved || saved.state.revision !== expected)
     throw new SiteEditorError(
       "This draft changed in another tab. Reload before saving; your local edits are still here.",
     );
-  if (!patch || typeof patch !== "object" || (!patch.pages && !patch.hero))
+  if (!patch || typeof patch !== "object" || (!patch.pages && !patch.hero && !patch.graph))
     throw new SiteEditorError("No page changes were provided.", 400);
   if (
     patch.pages !== undefined &&
@@ -352,6 +358,15 @@ export async function saveSiteDraft(
       Array.isArray(patch.pages))
   )
     throw new SiteEditorError("Page changes must be an object.", 400);
+  if (patch.graph !== undefined) {
+    if (!patch.graph || patch.graph.schemaVersion !== 2 || typeof patch.graph.routes !== "object") {
+      throw new SiteEditorError("Page graph payload must be schemaVersion 2.", 400);
+    }
+    const graphErrors = validateSiteGraph(patch.graph).filter((i) => i.severity === "error");
+    if (graphErrors.length > 0) {
+      throw new SiteEditorError(graphErrors.map((e) => e.message).join(" "), 400);
+    }
+  }
   const draftErrors = websiteDraftErrors(patch.pages);
   if (draftErrors.length) throw new SiteEditorError(draftErrors.join(" "), 400);
   const minutes = patch.pages?.site?.storeCheckIntervalMinutes;
@@ -370,13 +385,14 @@ export async function saveSiteDraft(
   const hero = patch.hero
     ? normalizeHeroConfig(patch.hero)
     : saved.state.draft.hero;
+  const graph = patch.graph !== undefined ? patch.graph : saved.state.draft.graph;
   return replaceState(
     env,
     {
       ...saved.state,
       revision: expected + 1,
       draftUpdatedAt: Date.now(),
-      draft: { pages, hero },
+      draft: { pages, hero, ...(graph ? { graph } : {}) },
     },
     saved.etag,
   );
@@ -407,19 +423,30 @@ export async function publishSite(
         "The selected revision could not be verified.",
         503,
       );
-    draft = { pages: old.content.pages, hero: old.content.hero };
+    draft = {
+      pages: old.content.pages,
+      hero: old.content.hero,
+      ...(old.content.graph ? { graph: old.content.graph } : {}),
+    };
   }
+  const graphErrors = draft.graph
+    ? validateSiteGraph(draft.graph).filter((i) => i.severity === "error").map((i) => i.message)
+    : [];
   const errors = [
     ...legalContentErrors(draft.pages),
     ...websitePublicationErrors(draft.pages),
+    ...graphErrors,
   ];
   if (errors.length) throw new SiteEditorError(errors.join(" "), 400);
-  const content = {
+  const content: PublicSiteContent = {
     ...saved.state.published,
-    ...draft,
+    pages: draft.pages,
+    hero: draft.hero,
+    ...(draft.graph ? { graph: draft.graph } : {}),
     version: Math.max(Date.now(), saved.state.published.version + 1),
     updatedAt: Date.now(),
   };
+  if (!draft.graph) delete content.graph;
   const active = await immutableRevision(requireBucket(env), content);
   const history = [active, ...saved.state.history].slice(0, HISTORY_LIMIT);
   const state = await replaceState(

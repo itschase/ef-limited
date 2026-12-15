@@ -308,3 +308,26 @@
 .hero-background-drift {
   animation: hero-background-drift 4.5s ease-out both;
 }
+
+/* Unified Authoring Studio Isolation Boundary (A26 / B17 / B19 / G24) */
+.ef-studio-chrome {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #121215;
+  --card-foreground: #fafafa;
+  --border: #27272a;
+  color: #fafafa;
+  font-family: var(--font-sans);
+  isolation: isolate;
+}
+
+[data-ef-authored-scope] {
+  container-type: inline-size;
+  isolation: isolate;
+}
+
+[data-ef-authored-scope] [data-ef-selected="true"] {
+  outline: 2px solid #fafafa;
+  outline-offset: 2px;
+}
+

@@ -279,6 +279,7 @@ export interface PublicPresentationResponse {
   widgetDefault: WidgetTemplateConfig;
   hero?: HeroConfig;
   pages?: SitePagesConfig;
+  graph?: import("../../shared/pageGraph").SiteGraphDocument;
 }
 
 export interface HistoryResponse extends SavedArchiveState {

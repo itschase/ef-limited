@@ -135,7 +135,11 @@ export function HomePageSections({
   const alignment = getHeaderAlignmentClasses(homePageCopy.sectionAlignment);
   const surfaceCls = getSurfaceCardClass(homePageCopy.surfaceStyle);
 
-  const recentListings = [...listings].sort((a, b) => b.detectedAt - a.detectedAt).slice(0, 3);
+  const recentLimit =
+    typeof homePageCopy.listingsLimit === "number" && homePageCopy.listingsLimit > 0
+      ? Math.min(12, Math.round(homePageCopy.listingsLimit))
+      : 3;
+  const recentListings = [...listings].sort((a, b) => b.detectedAt - a.detectedAt).slice(0, recentLimit);
   const inStockCount = listings.filter((c) => c.isAvailable).length;
   const soldOutCount = listings.filter((c) => !c.isAvailable).length;
   const displayValues = { site_title: "Everfall Limited Watcher", check_interval: `${Math.round(scheduledIntervalMs / 60_000)} minutes`, last_checked_at: websiteTime(lastCheckedAt, site.monitoring), last_verified_at: websiteTime(lastVerifiedSuccessAt, site.monitoring), total_count: listings.length, in_stock_count: archiveFallback ? null : inStockCount, sold_out_count: soldOutCount };
@@ -153,8 +157,9 @@ export function HomePageSections({
   const monitoringOnline = monitorHealth.state === "verification_successful";
   const monitoringUnavailable = monitorHealth.state === "data_stale" || monitorHealth.state === "verification_blocked";
 
-  const builtinOrder: HomeSectionKey[] =
-    homePageCopy.sectionOrder && homePageCopy.sectionOrder.length > 0
+  const builtinOrder: HomeSectionKey[] = homePageCopy.initializedBlank
+    ? (homePageCopy.sectionOrder ?? [])
+    : homePageCopy.sectionOrder && homePageCopy.sectionOrder.length > 0
       ? homePageCopy.sectionOrder
       : DEFAULT_HOME_SECTION_ORDER;
 
@@ -214,33 +219,41 @@ export function HomePageSections({
                 <div className={cn("mt-8 flex flex-wrap items-center gap-3", alignment.ctaRow)}>
                   {previewMode ? (
                     <>
-                      <span className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
-                        <Plus className="h-4 w-4" />
-                        {homePageCopy.primaryCtaLabel || "Add to Discord"}
-                      </span>
-                      <span className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
-                        {homePageCopy.featuresCtaLabel}
-                        <ArrowRight className="h-4 w-4" />
-                      </span>
+                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
+                        <span className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
+                          <Plus className="h-4 w-4" />
+                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                        </span>
+                      )}
+                      {homePageCopy.featuresCtaLabel !== "" && (
+                        <span className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
+                          {homePageCopy.featuresCtaLabel}
+                          <ArrowRight className="h-4 w-4" />
+                        </span>
+                      )}
                     </>
                   ) : (
                     <>
-                      <a
-                        href={botInstallUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition-all duration-150 hover:bg-zinc-200 hover:shadow-white/10"
-                      >
-                        <Plus className="h-4 w-4" />
-                        {homePageCopy.primaryCtaLabel || "Add to Discord"}
-                      </a>
-                      <Link
-                        to={(homePageCopy.secondaryCtaUrl || "/features") as any}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-white"
-                      >
-                        {homePageCopy.featuresCtaLabel}
-                        <ArrowRight className="h-4 w-4" />
-                      </Link>
+                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
+                        <a
+                          href={botInstallUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition-all duration-150 hover:bg-zinc-200 hover:shadow-white/10"
+                        >
+                          <Plus className="h-4 w-4" />
+                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                        </a>
+                      )}
+                      {homePageCopy.featuresCtaLabel !== "" && (
+                        <Link
+                          to={(homePageCopy.secondaryCtaUrl || "/features") as any}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-white"
+                        >
+                          {homePageCopy.featuresCtaLabel}
+                          <ArrowRight className="h-4 w-4" />
+                        </Link>
+                      )}
                     </>
                   )}
                 </div>

@@ -180,8 +180,9 @@ export function FeaturesPageSections({
     (c) => c.enabled !== false
   );
 
-  const builtinOrder: FeaturesSectionKey[] =
-    featuresCopy.sectionOrder && featuresCopy.sectionOrder.length > 0
+  const builtinOrder: FeaturesSectionKey[] = featuresCopy.initializedBlank
+    ? (featuresCopy.sectionOrder ?? [])
+    : featuresCopy.sectionOrder && featuresCopy.sectionOrder.length > 0
       ? featuresCopy.sectionOrder
       : DEFAULT_FEATURES_SECTION_ORDER;
   const order = orderedPageSections(builtinOrder, featuresCopy.extraSections);
