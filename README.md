@@ -17,7 +17,7 @@
   <a href="https://everfall-limited-watcher.itschase.workers.dev/dashboard"><img alt="Discord: Server setup" src="https://img.shields.io/badge/Discord-Server%20setup-4653A9?style=for-the-badge&amp;labelColor=24283B&amp;logo=discord&amp;logoColor=white"></a>
   <a href="#develop-and-deploy"><img alt="CI: Node.js 24" src="https://img.shields.io/badge/CI-Node.js%2024-347E4C?style=for-the-badge&amp;labelColor=24283B&amp;logo=nodedotjs&amp;logoColor=white"></a>
   <a href="#set-up-your-own-environment"><img alt="Deploy: Cloudflare Workers" src="https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&amp;labelColor=24283B&amp;logo=cloudflare&amp;logoColor=white"></a>
-  <a href="LICENSE"><img alt="Source license: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/Source%20license-PolyForm%20Noncommercial%201.0.0-654B94?style=for-the-badge&amp;labelColor=24283B"></a>
+  <a href="LICENSE.md"><img alt="Source license: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/Source%20license-PolyForm%20Noncommercial%201.0.0-654B94?style=for-the-badge&amp;labelColor=24283B"></a>
   <a href="https://ko-fi.com/itschase"><img alt="kofi: buy me a coffee" src="https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge"></a>
 </p>
 
@@ -532,7 +532,7 @@ A useful first pull request can be small: improve setup instructions, add a fixt
 
 ## License
 
-Everfall Limited Watcher is **source-available**. The original software that the maintainers have the right to license is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, self-host, and share covered code for purposes permitted by that license. Commercial use outside those terms requires separate written permission from [itschase](https://github.com/itschase). The license text controls, including its provisions for certain organizations and its notice requirements.
+Everfall Limited Watcher is **source-available**. The original software that the maintainers have the right to license is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, modify, self-host, and share covered code for purposes permitted by that license. Commercial use outside those terms requires separate written permission from [itschase](https://github.com/itschase). The license text controls, including its provisions for certain organizations and its notice requirements.
 
 Required Notice: Copyright © 2026 itschase (https://github.com/itschase)
 
