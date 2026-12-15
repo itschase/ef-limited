@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { DiscordMark } from "@/components/common/DiscordMark";
 import type { CreatorProfile } from "@/lib/api";
 import { Card } from "@/components/ui/card";
@@ -15,7 +16,8 @@ function GitHubMark() {
   );
 }
 
-export function CreatorContactCard({ creator, heading = "Contact" }: { creator: CreatorProfile; heading?: string }) {
+export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean }) {
+  const headingId = useId();
   const displayName = creator.profile?.globalName || creator.username;
   const discordUrl =
     creator.profileUrl || (creator.id ? `https://discord.com/users/${creator.id}` : undefined);
@@ -23,11 +25,11 @@ export function CreatorContactCard({ creator, heading = "Contact" }: { creator: 
 
   return (
     <section
-      aria-labelledby="about-contact-heading"
-      className="mx-auto max-w-5xl px-4 pb-12 pt-6 sm:px-6 lg:px-8"
+      aria-labelledby={headingId}
+      className={embedded ? "mt-6 w-full min-w-0" : "mx-auto max-w-5xl px-4 pb-12 pt-6 sm:px-6 lg:px-8"}
     >
       <h2
-        id="about-contact-heading"
+        id={headingId}
         className="mb-5 text-2xl font-bold tracking-tight text-white"
       >
         {heading}
@@ -89,7 +91,7 @@ export function CreatorContactCard({ creator, heading = "Contact" }: { creator: 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {discordUrl && (
                 <a
-                  href={discordUrl}
+                  href={previewMode ? undefined : discordUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex min-w-28 items-center justify-center gap-2 rounded-lg bg-zinc-950/65 px-4 py-2.5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-950/90"
@@ -99,7 +101,7 @@ export function CreatorContactCard({ creator, heading = "Contact" }: { creator: 
                 </a>
               )}
               <a
-                href="https://github.com/itschase/"
+                href={previewMode ? undefined : "https://github.com/itschase/"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-w-28 items-center justify-center gap-2 rounded-lg bg-zinc-950/65 px-4 py-2.5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-950/90"

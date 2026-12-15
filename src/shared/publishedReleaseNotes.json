@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.14.19",
+    "title": "Updated Terms and Privacy Policy",
+    "summary": "Both policies now have a clearer structure and a shared contact section.",
+    "date": "2026-12-14",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Clarified Discord setup messages, our separation from Everfall, service availability, and how to send a privacy request."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.18",
     "title": "Confirm direct permission for one setup DM",
     "summary": "For an older installation, the primary administrator can record permission the recipient gave directly.",

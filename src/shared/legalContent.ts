@@ -2,7 +2,7 @@ import type { LegalPageContentConfig } from "./presentation";
 import { LEGACY_LEGAL_CONTENT } from "./legacyLegalContent";
 import { safePageDestination } from "./pageSections";
 
-export const LEGAL_CONTENT_VERSION = 3;
+export const LEGAL_CONTENT_VERSION = 4;
 export const LEGAL_SECTION_LIMIT = 24;
 export const LEGAL_BODY_LIMIT = 12000;
 
@@ -10,12 +10,12 @@ const clause = (id: string, heading: string, body: string) => ({ id, heading, bo
 const metadata = {
   contentVersion: LEGAL_CONTENT_VERSION,
   showHeader: true, showSections: true, showContact: true,
-  badgeText: "", subheading: "", effectiveDate: "December 2, 2026",
+  badgeText: "", subheading: "", effectiveDate: "December 14, 2026",
   operatorName: "Chase", operatorCountry: "United States",
-  contactEmail: "21324442+itschase@users.noreply.github.com",
+  contactEmail: "privacy@itschase.net",
   contactUrl: "https://github.com/itschase",
   contactHeading: "Contact",
-  contactText: "Contact Chase through GitHub to arrange a private channel for legal or privacy requests. Do not post personal information in public issues. The GitHub privacy-protected email shown here does not receive correspondence.",
+  contactText: "For legal or privacy requests, use the address below. If you cannot reach us by email, contact Chase through Discord or use GitHub to ask for a private channel. Do not post personal information in public issues.",
   spacingPreset: "standard" as const, sectionAlignment: "left" as const,
 };
 export const LEGAL_ADDITIONAL_COPY = {
@@ -71,42 +71,59 @@ function addDeliveryDisclosure(section: LegalPageContentConfig["sections"][numbe
   return disclosure ? { ...section, body: `${section.body} ${disclosure}` } : section;
 }
 
-export const DEFAULT_LEGAL_CONTENT: typeof BUILT_IN_LEGAL_CONTENT = {
+const PRIOR_LEGAL_CONTENT: typeof BUILT_IN_LEGAL_CONTENT = {
   privacy: { ...BUILT_IN_LEGAL_CONTENT.privacy, sections: BUILT_IN_LEGAL_CONTENT.privacy.sections.map(addDeliveryDisclosure) },
   terms: { ...BUILT_IN_LEGAL_CONTENT.terms, sections: BUILT_IN_LEGAL_CONTENT.terms.sections.map(addDeliveryDisclosure) },
 };
 
-/** Upgrade only exact built-ins. Never replace owner-authored clauses or metadata. */
+export const DEFAULT_LEGAL_CONTENT: typeof BUILT_IN_LEGAL_CONTENT = {
+  terms: { ...metadata, heading: "Terms of Service", sections: [
+    clause("terms-1", "Scope and eligibility", "These Terms cover the Everfall Limited Watcher website, Discord bot, and related services. Everfall Limited Watcher is independently operated by Chase. It is not owned, operated, sponsored, or endorsed by [Everfall](https://everfall.net/), and it is not an official Everfall service. By using the service, you agree to these Terms. If you do not agree, do not use the service. You must meet Discord’s minimum age requirement for your location and any applicable legal requirements. If you use the service on behalf of a Discord server or organization, you must have authority to do so."),
+    clause("terms-2", "Authorized use", "Use the service lawfully and only with the permissions you are entitled to exercise. Do not impersonate others, access accounts or servers without authorization, evade access controls, interfere with the service, send spam or harassment, or infringe anyone’s rights. Keep your account secure and notify us if you suspect unauthorized use. Use of Discord remains subject to [Discord’s Terms of Service](https://discord.com/terms), [Community Guidelines](https://discord.com/guidelines), and any applicable server rules."),
+    clause("terms-3", "Discord messages and permissions", "Server managers are responsible for the channels, audiences, role mentions, and automated messages they authorize. The bot may post and update messages in authorized channels. If a server offers optional role-based alerts, members can opt in or out through Discord. The bot’s ability to post messages or manage roles depends on the permissions Discord grants.\n\nSetup DMs are limited to welcome messages and reminders about incomplete setup, when enabled and expressly authorized by the recipient. If you invite the bot through a flow that shows the setup-DM notice, choosing to proceed authorizes only the messages described in that notice. A reminder is sent only if setup is still incomplete after the stated delay. A one-time manual setup DM also requires the recipient’s express permission. Installing the bot by another route does not, by itself, authorize DMs. We do not send promotional DMs."),
+    clause("terms-4", "Listings, alerts, and purchases", "Listings, prices, images, dates, and stock information are provided for reference. They may be inaccurate, incomplete, or out of date. Alerts may be delayed, missed, duplicated, or interrupted. A listing or alert does not reserve an item or guarantee that you can buy it. Confirm availability, price, and purchase terms directly with the storefront. We do not sell the listed items, process those purchases, or handle refunds or disputes with the seller."),
+    clause("terms-5", "Third parties and content rights", "We do not speak or act on behalf of Everfall, its storefront, or its staff. We are not affiliated with or endorsed by Tebex, Discord, FiveM, or Rockstar Games. Third-party services have their own terms and policies, and we do not control their availability or decisions. Third-party names, images, and other materials remain subject to their owners’ rights. If you submit text, links, or media for use with the service, you must have permission to use and share them. To report a rights concern, identify the material and contact us privately."),
+    clause("terms-6", "Changes to the service and ending use", "We may change, suspend, or permanently discontinue all or any part of the service at any time, with or without advance notice, except where applicable law requires notice. This includes the website, archive, Discord bot, and alerts. We may also restrict access for misuse, security concerns, or operational reasons. You can stop using the service, revoke its authorization through Discord, or remove the bot if you manage the server. Removing the bot does not delete messages already posted or automatically erase all records. The [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy) explains how we handle information and deletion requests."),
+    clause("terms-7", "Warranties and limits of liability", "To the extent permitted by applicable law, the service is provided “as is” and “as available,” without express or implied warranties. We do not guarantee that the service or any feature will continue, that the archive will remain accessible, that information will be accurate or current, or that an alert will reach you. To the extent permitted by applicable law, the operator is not liable for indirect, incidental, special, or consequential losses, including lost profits or missed purchase opportunities, arising from use of, reliance on, or inability to use the service. Nothing in these Terms excludes liability for fraud or willful misconduct, limits any liability that cannot lawfully be limited, or affects mandatory consumer rights or remedies."),
+    clause("terms-8", "Changes to these Terms", "The rules above about service availability are separate from changes to these Terms. We may revise these Terms from time to time. We will post the revised Terms and their effective date, and give reasonable notice of material changes before they take effect. To the extent permitted by law, if you continue using the service after an update takes effect and any required notice has been given, you agree to the revised Terms. If the law requires separate acceptance, we will ask for it. If you do not agree, stop using the service."),
+  ] },
+  privacy: { ...metadata, heading: "Privacy Policy", sections: [
+    clause("priv-1", "Scope", "This policy applies to the Everfall Limited Watcher website, Discord bot, and related services, which Chase operates independently of [Everfall](https://everfall.net/). It does not cover Everfall’s website, game servers, official Discord services, or storefront. Those services and Discord itself have their own privacy policies."),
+    clause("priv-2", "Information we collect and why", "- **Discord sign-in.** Discord provides your account ID, username, available profile details, and basic information about the servers you belong to. We use this information to sign you in, display your account, and check which servers you may manage. Sign-in does not give us access to your private Discord conversations.\n- **Server settings and bot activity.** We use server, channel, role, message, and event identifiers, along with settings and activity records, to provide requested features, manage delivery, prevent duplicate actions, and troubleshoot. We may check role membership when you opt into or out of alerts. We do not maintain a separate subscriber list. Some features check recent message identifiers and types or inspect a message selected for recovery. We do not maintain an archive of member chat.\n- **Setup messages and support.** To respect your choices and avoid repeat messages, we may keep the server and recipient identifiers, Discord name, authorization or cancellation, and delivery outcome and time. We may verify who owns, manages, or installed the bot in a server. If you give permission directly for a one-time setup message, we record that permission was confirmed without keeping the conversation as evidence. If you contact us for support, we use what you provide to respond.\n- **Public information.** We archive public storefront listings and images. The website may display the operator’s public Discord profile and a public community invite. Bot posts and events are visible to people who have access to the Discord destination where they appear.\n\nWhere data protection law requires a legal basis, we use account and server information as necessary to provide the service you request. We rely on our legitimate interests in securing the service, preventing abuse and duplicate sends, and diagnosing delivery problems where those interests do not override your rights. We use consent for optional setup DMs where consent is the applicable legal basis, and process information as needed to comply with legal obligations. You can browse public pages without signing in. Discord account information is required for sign-in and server-management features; permission to receive setup DMs is separate and is not required to browse public pages."),
+    clause("priv-3", "Cookies and service providers", "We use cookies and temporary sign-in records to maintain and protect Discord sign-in. The sign-in cookie lasts up to 24 hours. Embedded sign-in may use a cookie partitioned by the site you are visiting, where your browser supports it. You can restrict cookies through your browser, but sign-in may not work.\n\nCloudflare hosts and stores service data. Discord provides account and server information, hosts profile media, and delivers messages and other bot actions. Your browser may connect to Google Fonts to load typefaces. These providers may process technical information, such as your IP address and request details. Purchases take place outside our service. We do not receive your payment details or order information from the storefront. If you follow a link to Everfall, GitHub, Discord, or the storefront, the destination’s own privacy policy applies. Information may be processed in the United States and other locations where the providers operate. We may also disclose information when legally required."),
+    clause("priv-4", "Retention and security", "We retain information as needed to provide the service, maintain public listing history, resolve delivery and support issues, prevent duplicate actions, and meet legal obligations. Sign-in and temporary records have their own expiration periods. Store-monitoring logs are subject to a seven-day cleanup window and a record limit; delivery logs have a separate record limit. Verified bot removal or reinstallation clears prior setup but does not automatically erase delivery history or messages already posted to Discord. If we discontinue the service, we will delete Discord API data as required by Discord’s developer terms, except where applicable law requires us to retain it. Other personal information will be deleted when it is no longer needed for the purposes stated in this policy, subject to applicable legal obligations. This does not remove copies already posted to Discord. We use access controls and other safeguards to protect information, but no service can guarantee complete security."),
+    clause("priv-5", "Your choices and rights", "You can sign out, revoke authorization in Discord, change available settings, and, if you manage a server, remove the bot. You can withdraw permission for setup DMs by contacting us. These actions do not replace a request to delete information already held.\n\nDepending on where you live, you may have rights to access, correct, delete, or receive a copy of your information, object to or restrict its use, withdraw consent, or complain to your privacy regulator. Use the contact details below to send requests. Where the EU or UK GDPR applies, we respond without undue delay and ordinarily within one month. If a lawful extension is needed, we will tell you why within that first month. You may also complain to your local data protection authority, or to the Information Commissioner’s Office in the United Kingdom. We may need to verify your identity or your authority to act for a server. We handle requests under applicable law and Discord’s developer requirements. The service is not directed to children below Discord’s applicable minimum age. Please contact us if you believe we have received information from a child below that age."),
+    clause("priv-6", "Changes to this policy", "We may update this policy as our practices or legal obligations change. We will post the revised policy and its effective date and give reasonable notice of material changes, including advance notice where required by law. If a change requires your consent, we will ask for it before applying the change to your information. Continuing to use the service is not a substitute for that consent."),
+  ] },
+};
+
+const sameClauses = (sections: LegalPageContentConfig["sections"] | undefined, reference: LegalPageContentConfig["sections"]) =>
+  Boolean(Array.isArray(sections) && sections.length === reference.length && sections.every((section, i) =>
+    section && section.id === reference[i].id && section.heading === reference[i].heading && section.body === reference[i].body && section.enabled !== false
+  ));
+
+/** Refresh known prior policies. Preserve custom copy and only carry forward edited notices. */
 export function migrateLegalContent(input: Partial<LegalPageContentConfig> | undefined, kind: "privacy" | "terms"): Partial<LegalPageContentConfig> | undefined {
   if (!input || input.contentVersion === LEGAL_CONTENT_VERSION) return input;
-  if (input.contentVersion === 2) {
-    let changed = false;
-    const sections = Array.isArray(input.sections) ? input.sections.map(section => {
-      if (!section) return section;
-      const builtIn = BUILT_IN_LEGAL_CONTENT[kind].sections.find(candidate => candidate.id === section.id);
-      if (!builtIn || section.heading !== builtIn.heading || section.body !== builtIn.body) return section;
-      const updated = addDeliveryDisclosure(section);
-      changed ||= updated !== section;
-      return updated;
-    }) : undefined;
-    return {
-      ...input, sections, contentVersion: LEGAL_CONTENT_VERSION,
-      ...(changed && input.effectiveDate === "November 28, 2026" ? { effectiveDate: metadata.effectiveDate } : {}),
-    };
-  }
-  const legacy = LEGACY_LEGAL_CONTENT[kind];
   const defaults = DEFAULT_LEGAL_CONTENT[kind];
-  const sections = input.sections;
-  const isBuiltIn = !sections || (sections.length === legacy.sections.length && sections.every((section, i) => section.id === legacy.sections[i].id && section.heading === legacy.sections[i].heading && section.body === legacy.sections[i].body));
-  // A customized old document is kept intact. The editor offers an explicit reset
-  // to the complete replacement; a read must not silently rewrite custom policies.
-  const next = { ...input, contentVersion: LEGAL_CONTENT_VERSION };
-  if (isBuiltIn) next.sections = defaults.sections.map(section => ({ ...section }));
-  else next.sections = [...(sections || []), ...defaults.sections.filter(section => (kind === "privacy" ? ["priv-2", "priv-3", "priv-4", "priv-5", "priv-6"] : ["terms-3", "terms-4", "terms-6"]).includes(section.id)).map(section => ({ ...section, id: `current-${section.id}` }))];
-  for (const key of ["badgeText", "subheading", "effectiveDate", "operatorName", "contactEmail"] as const) {
-    if (input[key] === undefined || input[key] === legacy[key]) next[key] = defaults[key];
-  }
-  return next;
+  const previous = LEGAL_ADDITIONAL_COPY[kind];
+  const extra = (["notification", "notificationSource", "signIn", "delivery", "publication"] as const).flatMap(key => {
+    const title = `${key}Heading` as const;
+    const notice = `${key}Notice` as const;
+    const body = input[notice];
+    return body?.trim() && body !== previous[notice] ? [clause(`custom-${key}`, input[title] || previous[title], body)] : [];
+  });
+  const known = !input.sections || sameClauses(input.sections, LEGACY_LEGAL_CONTENT[kind].sections)
+    || sameClauses(input.sections, BUILT_IN_LEGAL_CONTENT[kind].sections) || sameClauses(input.sections, PRIOR_LEGAL_CONTENT[kind].sections);
+  const knownContact = !input.contactEmail || input.contactEmail.endsWith("@users.noreply.github.com");
+  return {
+    ...input,
+    contentVersion: LEGAL_CONTENT_VERSION,
+    sections: [...(known ? defaults.sections : input.sections || []), ...extra],
+    ...(known ? { effectiveDate: defaults.effectiveDate } : {}),
+    ...(!input.operatorName || input.operatorName === LEGACY_LEGAL_CONTENT[kind].operatorName ? { operatorName: defaults.operatorName, operatorCountry: input.operatorCountry || defaults.operatorCountry } : {}),
+    ...(knownContact ? { contactEmail: defaults.contactEmail, contactText: defaults.contactText } : {}),
+  };
 }
 
 const text = (value: unknown, fallback: string, limit: number) => typeof value === "string" ? value.replace(/<[^>]*>/g, "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, limit) : fallback;
@@ -117,7 +134,6 @@ export function normalizeLegalPageContent(input: Partial<LegalPageContentConfig>
   const seen = new Set<string>();
   return {
     contentVersion: LEGAL_CONTENT_VERSION,
-    ...Object.fromEntries(Object.entries(LEGAL_ADDITIONAL_COPY[kind]).map(([key, defaultText]) => [key, text((source as any)[key], (fallback as any)[key] ?? defaultText, key.endsWith("Heading") ? 160 : 2400)])),
     showHeader: true,
     showSections: true,
     showContact: true,
