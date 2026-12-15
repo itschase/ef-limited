@@ -259,6 +259,19 @@ In **Admin → Testing**, designate a Test server and open **Listing Event Simul
 
 ---
 
+<details>
+<summary><strong>Which Discord surface should I use?</strong></summary>
+
+| I want… | Use | What to verify |
+| :--- | :--- | :--- |
+| A message when a new limited is detected | **Channel & Roles** | Choose the announcement destination; verify that mentions are intentional before an enabled alert goes out. |
+| One running summary of current stock | **Widgets** | Preview and deploy the widget to its own destination. Changing the announcement channel does not move it. |
+| To see the card or embed without posting | The public **Features** preview or the relevant editor preview | Preview shows the layout, not channel permissions or a successful Discord post. |
+| To quickly share one vehicle | Its archive listing | Copy the listing link, rather than forwarding an old In Stock announcement whose status may have changed. |
+| To tell whether a drop sold out | The tracked listing and most recent verified check | A failed store check does not mean an item sold out; wait for a verified change. |
+
+</details>
+
 ## EF Limited Presence for Windows
 
 [Download EF Limited Presence 1.3.12](https://github.com/itschase/ef-limited/releases/tag/windows-presence-v1.3.12) · [Installation, pairing, and build guide](desktop/windows/README.md)
