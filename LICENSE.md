@@ -1,3 +1,15 @@
+# EF Limited licensing notice
+
+```text
+Required Notice: Copyright itschase (https://github.com/itschase)
+```
+
+This notice and the explanation below apply to the original EF Limited software that itschase has the right to license. Third-party materials retain their own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md) and the [license scope in the README](README.md#license).
+
+**Why noncommercial?** I chose this license to let others use and adapt the source code for purposes the license permits, while reserving commercial reuse outside those terms. I don’t intend to charge people for access to the official hosted Watcher or put its features behind a paywall. Ko-fi support is optional and does not unlock features. This explanation is not an additional license term; the unmodified PolyForm text follows.
+
+---
+
 # PolyForm Noncommercial License 1.0.0
 
 <https://polyformproject.org/licenses/noncommercial/1.0.0>
