@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -14,9 +14,11 @@ import type {
   PageGraphDocument,
   RuntimeViewState,
   SiteGraphDocument,
+  SlotOverrideMode,
   ValueDisposition,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
+import { collectChildSlotNames } from "../../../shared/graphResolution";
 import { compileNodeStyles } from "../../../shared/styleCompiler";
 import { evaluateCalculation, formatBoundValue, PROVIDER_CAPABILITY_REGISTRY } from "../../../shared/dataBindings";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +28,76 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+function ComposedInput({
+  value,
+  onCommit,
+  ...props
+}: Omit<React.ComponentProps<typeof Input>, "value" | "onChange"> & {
+  value: string;
+  onCommit: (next: string) => void;
+}) {
+  const composingRef = useRef(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    if (!composingRef.current) setDraft(value);
+  }, [value]);
+  return (
+    <Input
+      {...props}
+      value={draft}
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const nextVal = e.currentTarget.value;
+        setDraft(nextVal);
+        onCommit(nextVal);
+      }}
+      onChange={(e) => {
+        const nextVal = e.target.value;
+        setDraft(nextVal);
+        if (!composingRef.current) onCommit(nextVal);
+      }}
+    />
+  );
+}
+
+function ComposedTextarea({
+  value,
+  onCommit,
+  ...props
+}: Omit<React.ComponentProps<"textarea">, "value" | "onChange"> & {
+  value: string;
+  onCommit: (next: string) => void;
+}) {
+  const composingRef = useRef(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    if (!composingRef.current) setDraft(value);
+  }, [value]);
+  return (
+    <textarea
+      {...props}
+      value={draft}
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const nextVal = e.currentTarget.value;
+        setDraft(nextVal);
+        onCommit(nextVal);
+      }}
+      onChange={(e) => {
+        const nextVal = e.target.value;
+        setDraft(nextVal);
+        if (!composingRef.current) onCommit(nextVal);
+      }}
+    />
+  );
+}
 
 export function StudioInspectors({
   graph,
@@ -39,6 +111,7 @@ export function StudioInspectors({
   onChangeRuntimeState,
   onChangeSimulatedNow,
   onUpdateNode,
+  onSetSlotOverride,
   onUpdateCuratedAnnotation,
 }: {
   graph: SiteGraphDocument;
@@ -58,11 +131,21 @@ export function StudioInspectors({
     patchStyles?: Partial<NonNullable<GraphNode["styles"]>>;
     patchFields?: Partial<GraphNode>;
   }) => void;
+  onSetSlotOverride?: (nodeId: string, slotName: string, mode: SlotOverrideMode) => void;
   onUpdateCuratedAnnotation: (listingId: string, patch: { editorialBadge?: string; ownerNote?: string; attribution?: string }) => void;
 }) {
+  const uid = useId();
   const [noteText, setNoteText] = useState("");
   const [annotationListingId, setAnnotationListingId] = useState("7815813");
-  const imeComposing = useRef(false);
+
+  const slotNames =
+    node && document
+      ? collectChildSlotNames({
+          graph,
+          scopeNodesById: document.nodes,
+          parentNode: node,
+        })
+      : [];
 
   const compiled = node
     ? compileNodeStyles(node, {
@@ -155,17 +238,16 @@ export function StudioInspectors({
           {/* TAB 1: CONTENT INSPECTOR */}
           <TabsContent value="content" className="mt-3 space-y-3 text-xs">
             <div className="space-y-1">
-              <Label className="text-[11px]">Element Label (Outline)</Label>
-              <Input
+              <Label htmlFor={`${uid}-label`} className="text-[11px]">Element Label (Outline)</Label>
+              <ComposedInput
+                id={`${uid}-label`}
                 className="h-8 text-xs"
                 value={node.name}
-                onCompositionStart={() => { imeComposing.current = true; }}
-                onCompositionEnd={() => { imeComposing.current = false; }}
-                onChange={(e) => {
+                onCommit={(nextName) => {
                   onUpdateNode({
                     nodeId: node.id,
                     label: `Rename ${node.name}`,
-                    patchFields: { name: e.target.value },
+                    patchFields: { name: nextName },
                   });
                 }}
               />
@@ -173,7 +255,7 @@ export function StudioInspectors({
 
             {/* Tri-state Disposition (D13) */}
             <div className="space-y-1">
-              <Label className="text-[11px]">Visibility &amp; Value Disposition</Label>
+              <Label htmlFor={`${uid}-disposition`} className="text-[11px]">Visibility &amp; Value Disposition</Label>
               <Select
                 value={node.disposition}
                 onValueChange={(v) =>
@@ -184,7 +266,7 @@ export function StudioInspectors({
                   })
                 }
               >
-                <SelectTrigger className="h-8 text-xs">
+                <SelectTrigger id={`${uid}-disposition`} className="h-8 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -195,10 +277,41 @@ export function StudioInspectors({
               </Select>
             </div>
 
+            {/* Named Slot Override Modes (inherit / replace / blank) */}
+            {onSetSlotOverride && (node.definitionRef || node.kind === "collection" || node.kind === "release_card") && (
+              <div className="space-y-1.5 rounded-lg border border-border bg-zinc-950/60 p-2.5">
+                <span className="block text-[11px] font-semibold text-zinc-200">Named Slot Overrides</span>
+                {(node.kind === "collection" ? ["itemTemplate"] : slotNames).map((slotKey) => {
+                  const slotInputId = `${uid}-slot-${slotKey}`;
+                  const currentMode = node.slotOverrides?.[slotKey]?.mode || (node.definitionRef ? "inherit" : "replace");
+                  return (
+                    <div key={slotKey} className="grid grid-cols-[1fr_auto] items-center gap-2">
+                      <Label htmlFor={slotInputId} className="font-mono text-[10px] text-zinc-300">
+                        {slotKey}
+                      </Label>
+                      <Select
+                        value={currentMode}
+                        onValueChange={(mode) => onSetSlotOverride(node.id, slotKey, mode as SlotOverrideMode)}
+                      >
+                        <SelectTrigger id={slotInputId} className="h-7 w-28 text-[10px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="inherit">Inherit</SelectItem>
+                          <SelectItem value="replace">Authored</SelectItem>
+                          <SelectItem value="blank">Explicit Blank</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Heading level decoupled from visual scale (B10/C18) */}
             {node.kind === "heading" && (
               <div className="space-y-1">
-                <Label className="text-[11px]">Semantic Heading Level</Label>
+                <Label htmlFor={`${uid}-heading-level`} className="text-[11px]">Semantic Heading Level</Label>
                 <Select
                   value={String(node.headingLevel || 2)}
                   onValueChange={(v) =>
@@ -208,7 +321,7 @@ export function StudioInspectors({
                     })
                   }
                 >
-                  <SelectTrigger className="h-8 text-xs">
+                  <SelectTrigger id={`${uid}-heading-level`} className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -225,11 +338,12 @@ export function StudioInspectors({
             {/* Common text / heading props */}
             {typeof node.props.text === "string" && (
               <div className="space-y-1">
-                <Label className="text-[11px]">Primary Text</Label>
-                <textarea
+                <Label htmlFor={`${uid}-primary-text`} className="text-[11px]">Primary Text</Label>
+                <ComposedTextarea
+                  id={`${uid}-primary-text`}
                   rows={3}
                   value={node.props.text}
-                  onChange={(e) => onUpdateNode({ nodeId: node.id, patchProps: { text: e.target.value } })}
+                  onCommit={(text) => onUpdateNode({ nodeId: node.id, patchProps: { text } })}
                   className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground select-text"
                 />
               </div>
@@ -237,22 +351,24 @@ export function StudioInspectors({
 
             {typeof node.props.heading === "string" && (
               <div className="space-y-1">
-                <Label className="text-[11px]">Heading Copy</Label>
-                <Input
+                <Label htmlFor={`${uid}-heading-copy`} className="text-[11px]">Heading Copy</Label>
+                <ComposedInput
+                  id={`${uid}-heading-copy`}
                   className="h-8 text-xs"
                   value={node.props.heading}
-                  onChange={(e) => onUpdateNode({ nodeId: node.id, patchProps: { heading: e.target.value } })}
+                  onCommit={(heading) => onUpdateNode({ nodeId: node.id, patchProps: { heading } })}
                 />
               </div>
             )}
 
             {typeof node.props.body === "string" && (
               <div className="space-y-1">
-                <Label className="text-[11px]">Body Copy</Label>
-                <textarea
+                <Label htmlFor={`${uid}-body-copy`} className="text-[11px]">Body Copy</Label>
+                <ComposedTextarea
+                  id={`${uid}-body-copy`}
                   rows={4}
                   value={node.props.body}
-                  onChange={(e) => onUpdateNode({ nodeId: node.id, patchProps: { body: e.target.value } })}
+                  onCommit={(body) => onUpdateNode({ nodeId: node.id, patchProps: { body } })}
                   className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground select-text"
                 />
               </div>
@@ -262,19 +378,21 @@ export function StudioInspectors({
             {(node.kind === "link" || node.kind === "button" || typeof node.props.href === "string") && (
               <div className="grid gap-2 rounded-lg border border-border bg-zinc-950/60 p-2.5">
                 <div className="space-y-1">
-                  <Label className="text-[11px]">Action / Link Label</Label>
-                  <Input
+                  <Label htmlFor={`${uid}-action-label`} className="text-[11px]">Action / Link Label</Label>
+                  <ComposedInput
+                    id={`${uid}-action-label`}
                     className="h-8 text-xs"
                     value={String(node.props.label ?? "")}
-                    onChange={(e) => onUpdateNode({ nodeId: node.id, patchProps: { label: e.target.value } })}
+                    onCommit={(label) => onUpdateNode({ nodeId: node.id, patchProps: { label } })}
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px]">Destination Path or HTTPS URL</Label>
-                  <Input
+                  <Label htmlFor={`${uid}-action-href`} className="text-[11px]">Destination Path or HTTPS URL</Label>
+                  <ComposedInput
+                    id={`${uid}-action-href`}
                     className="h-8 text-xs font-mono"
                     value={String(node.props.href ?? "")}
-                    onChange={(e) => onUpdateNode({ nodeId: node.id, patchProps: { href: e.target.value } })}
+                    onCommit={(href) => onUpdateNode({ nodeId: node.id, patchProps: { href } })}
                   />
                 </div>
               </div>
@@ -284,8 +402,9 @@ export function StudioInspectors({
             {node.kind === "image" && (
               <div className="space-y-2 rounded-lg border border-border bg-zinc-950/60 p-2.5">
                 <div className="flex items-center justify-between">
-                  <Label className="text-[11px]">Decorative Image (Empty Alt)</Label>
+                  <Label htmlFor={`${uid}-decorative`} className="text-[11px]">Decorative Image (Empty Alt)</Label>
                   <Switch
+                    id={`${uid}-decorative`}
                     checked={Boolean(node.decorative)}
                     onCheckedChange={(decorative) =>
                       onUpdateNode({ nodeId: node.id, patchFields: { decorative } })
@@ -294,11 +413,12 @@ export function StudioInspectors({
                 </div>
                 {!node.decorative && (
                   <div className="space-y-1">
-                    <Label className="text-[11px]">Descriptive Alt Text</Label>
-                    <Input
+                    <Label htmlFor={`${uid}-alt-text`} className="text-[11px]">Descriptive Alt Text</Label>
+                    <ComposedInput
+                      id={`${uid}-alt-text`}
                       className="h-8 text-xs"
                       value={node.altText || ""}
-                      onChange={(e) => onUpdateNode({ nodeId: node.id, patchFields: { altText: e.target.value } })}
+                      onCommit={(altText) => onUpdateNode({ nodeId: node.id, patchFields: { altText } })}
                     />
                   </div>
                 )}
@@ -307,9 +427,10 @@ export function StudioInspectors({
 
             {/* Private Author Notes (C27) */}
             <div className="space-y-1.5 border-t border-border pt-2.5">
-              <Label className="text-[11px]">Private Studio Notes ({previewState} state)</Label>
+              <Label htmlFor={`${uid}-studio-note`} className="text-[11px]">Private Studio Notes ({previewState} state)</Label>
               <div className="flex gap-1">
                 <Input
+                  id={`${uid}-studio-note`}
                   className="h-7 text-xs"
                   value={noteText}
                   placeholder="Leave internal note (not published)…"
@@ -370,12 +491,12 @@ export function StudioInspectors({
           <TabsContent value="styles" className="mt-3 space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-[11px]">Display</Label>
+                <Label htmlFor={`${uid}-display`} className="text-[11px]">Display</Label>
                 <Select
                   value={node.styles?.display || "block"}
                   onValueChange={(v) => onUpdateNode({ nodeId: node.id, patchStyles: { display: v as any } })}
                 >
-                  <SelectTrigger className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id={`${uid}-display`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="block">Block</SelectItem>
                     <SelectItem value="flex">Flex</SelectItem>
@@ -386,12 +507,12 @@ export function StudioInspectors({
                 </Select>
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px]">Text Align</Label>
+                <Label htmlFor={`${uid}-text-align`} className="text-[11px]">Text Align</Label>
                 <Select
                   value={node.styles?.textAlign || "start"}
                   onValueChange={(v) => onUpdateNode({ nodeId: node.id, patchStyles: { textAlign: v as any } })}
                 >
-                  <SelectTrigger className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id={`${uid}-text-align`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="start">Logical Start</SelectItem>
                     <SelectItem value="center">Center</SelectItem>
@@ -403,8 +524,9 @@ export function StudioInspectors({
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-[11px]">Border Radius</Label>
+                <Label htmlFor={`${uid}-radius`} className="text-[11px]">Border Radius</Label>
                 <Input
+                  id={`${uid}-radius`}
                   className="h-7 text-[11px] font-mono"
                   placeholder="0.75rem"
                   value={node.styles?.borderRadius || ""}
@@ -412,8 +534,9 @@ export function StudioInspectors({
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px]">Gap</Label>
+                <Label htmlFor={`${uid}-gap`} className="text-[11px]">Gap</Label>
                 <Input
+                  id={`${uid}-gap`}
                   className="h-7 text-[11px] font-mono"
                   placeholder="1rem"
                   value={node.styles?.gap || ""}
@@ -422,48 +545,60 @@ export function StudioInspectors({
               </div>
             </div>
 
+            {/* Independent Logical Padding Controls */}
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[11px]">Logical Block Padding</Label>
-                <Input
-                  className="h-7 text-[11px] font-mono"
-                  placeholder="1.5rem"
-                  value={node.styles?.padding?.blockStart || ""}
-                  onChange={(e) =>
-                    onUpdateNode({
-                      nodeId: node.id,
-                      patchStyles: {
-                        padding: {
-                          ...(node.styles?.padding || {}),
-                          blockStart: e.target.value || undefined,
-                          blockEnd: e.target.value || undefined,
+              {(
+                [
+                  ["blockStart", "Padding Block Start"],
+                  ["blockEnd", "Padding Block End"],
+                  ["inlineStart", "Padding Inline Start"],
+                  ["inlineEnd", "Padding Inline End"],
+                ] as const
+              ).map(([edge, label]) => (
+                <div key={edge} className="space-y-1">
+                  <Label htmlFor={`${uid}-pad-${edge}`} className="text-[11px]">{label}</Label>
+                  <Input
+                    id={`${uid}-pad-${edge}`}
+                    className="h-7 text-[11px] font-mono"
+                    placeholder="1rem"
+                    value={node.styles?.padding?.[edge] || ""}
+                    onChange={(e) =>
+                      onUpdateNode({
+                        nodeId: node.id,
+                        patchStyles: {
+                          padding: {
+                            ...(node.styles?.padding || {}),
+                            [edge]: e.target.value || undefined,
+                          },
                         },
-                      },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[11px]">Token Context</Label>
-                <Select
-                  value={node.tokenContextId || graph.activeTokenSetId}
-                  onValueChange={(tokenContextId) =>
-                    onUpdateNode({ nodeId: node.id, patchFields: { tokenContextId } })
-                  }
-                >
-                  <SelectTrigger className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {Object.values(graph.tokenSets).map((ts) => (
-                      <SelectItem key={ts.id} value={ts.id}>{ts.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                      })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor={`${uid}-token-ctx`} className="text-[11px]">Token Context</Label>
+              <Select
+                value={node.tokenContextId || graph.activeTokenSetId}
+                onValueChange={(tokenContextId) =>
+                  onUpdateNode({ nodeId: node.id, patchFields: { tokenContextId } })
+                }
+              >
+                <SelectTrigger id={`${uid}-token-ctx`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {Object.values(graph.tokenSets).map((ts) => (
+                    <SelectItem key={ts.id} value={ts.id}>{ts.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="flex items-center justify-between rounded border border-border bg-zinc-950/60 px-2.5 py-2">
-              <Label className="text-[11px]">CSS Subgrid Columns</Label>
+              <Label htmlFor={`${uid}-subgrid`} className="text-[11px]">CSS Subgrid Columns</Label>
               <Switch
+                id={`${uid}-subgrid`}
                 checked={Boolean(node.styles?.subgridColumns)}
                 onCheckedChange={(subgridColumns) =>
                   onUpdateNode({ nodeId: node.id, patchStyles: { subgridColumns } })
@@ -503,7 +638,7 @@ export function StudioInspectors({
           {/* TAB 3: DATA BINDINGS, ANNOTATIONS & PROJECTION GUARD */}
           <TabsContent value="data" className="mt-3 space-y-3 text-xs">
             <div className="space-y-1">
-              <Label className="text-[11px]">Audience Visibility</Label>
+              <Label htmlFor={`${uid}-audience`} className="text-[11px]">Audience Visibility</Label>
               <Select
                 value={node.binding?.requiredAudience || "anonymous"}
                 onValueChange={(v) =>
@@ -518,7 +653,7 @@ export function StudioInspectors({
                   })
                 }
               >
-                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger id={`${uid}-audience`} className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="anonymous">Public (Everyone)</SelectItem>
                   <SelectItem value="member">Member Only</SelectItem>
@@ -539,8 +674,9 @@ export function StudioInspectors({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
-                    <Label className="text-[10px]">Items Limit (1–48)</Label>
+                    <Label htmlFor={`${uid}-limit`} className="text-[10px]">Items Limit (1–48)</Label>
                     <Input
+                      id={`${uid}-limit`}
                       type="number"
                       min={1}
                       max={48}
@@ -560,7 +696,7 @@ export function StudioInspectors({
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-[10px]">Sort Field</Label>
+                    <Label htmlFor={`${uid}-sort`} className="text-[10px]">Sort Field</Label>
                     <Select
                       value={node.binding.sortKey || "detectedAt"}
                       onValueChange={(sortKey) =>
@@ -570,7 +706,7 @@ export function StudioInspectors({
                         })
                       }
                     >
-                      <SelectTrigger className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id={`${uid}-sort`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="detectedAt">First Detected</SelectItem>
                         <SelectItem value="name">Vehicle Name</SelectItem>
@@ -581,8 +717,9 @@ export function StudioInspectors({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[10px]">Pin-and-Fill Listing IDs (comma-separated, deduped)</Label>
+                  <Label htmlFor={`${uid}-pinned`} className="text-[10px]">Pin-and-Fill Listing IDs (comma-separated, deduped)</Label>
                   <Input
+                    id={`${uid}-pinned`}
                     className="h-7 text-xs font-mono"
                     placeholder="7815813, 7815819"
                     value={(node.binding.pinnedIds || []).join(", ")}

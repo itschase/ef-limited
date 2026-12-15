@@ -306,6 +306,7 @@ export interface ComponentDefinition {
   nodes: Record<string, GraphNode>;
   variantPresets?: Array<{ id: string; label: string; styles: NodeStyleDeclaration }>;
   lockedByPolicy?: boolean;
+  versions?: Record<number, Omit<ComponentDefinition, "versions">>;
 }
 
 export interface NodeLocalNote {

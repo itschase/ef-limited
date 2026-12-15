@@ -10,6 +10,10 @@ import type {
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
 import {
+  getEffectiveInstanceNode,
+  resolveSlotChildren,
+} from "../../../shared/graphResolution";
+import {
   buildPortalBridgeVars,
   compileNodeStyles,
   type CompiledNodeStyleResult,
@@ -53,6 +57,7 @@ export interface GraphRendererProps {
   document: PageGraphDocument;
   graph: SiteGraphDocument;
   shell?: ShellTemplate;
+  renderShellChrome?: boolean;
   audience?: AudienceRole;
   runtimeState?: RuntimeViewState;
   breakpoint?: ViewportBreakpoint;
@@ -70,6 +75,8 @@ export interface GraphRendererProps {
 export function GraphRenderer({
   document,
   graph,
+  shell,
+  renderShellChrome = false,
   audience = "anonymous",
   runtimeState = "default",
   breakpoint = "desktop",
@@ -102,10 +109,11 @@ export function GraphRenderer({
   const compiledMap = useMemo(() => {
     const out = new Map<string, CompiledNodeStyleResult>();
     for (const node of Object.values(document.nodes)) {
-      out.set(node.id, compileNodeStyles(node, compileContext));
+      const effectiveNode = getEffectiveInstanceNode(graph, node);
+      out.set(node.id, compileNodeStyles(effectiveNode, compileContext));
     }
     return out;
-  }, [document.nodes, compileContext]);
+  }, [document.nodes, graph, compileContext]);
 
   const portalVars = useMemo(
     () => buildPortalBridgeVars(compileContext) as React.CSSProperties,
@@ -120,20 +128,28 @@ export function GraphRenderer({
     return lines.join("\n");
   }, [compiledMap]);
 
+  // Explicit empty stateBranches[] (A01/G28) stays empty without silently falling back to rootNodeIds
   const activeBranchRootIds = useMemo(() => {
-    if (runtimeState !== "default" && document.stateBranches?.[runtimeState]?.length) {
-      return document.stateBranches[runtimeState]!;
-    }
-    return document.rootNodeIds;
+    const branch = runtimeState !== "default" ? document.stateBranches?.[runtimeState] : undefined;
+    return Array.isArray(branch) ? branch : document.rootNodeIds;
   }, [document.rootNodeIds, document.stateBranches, runtimeState]);
 
-  const renderNodeById = (
-    nodeId: string,
+  const renderNodeInScope = (
+    node: GraphNode,
+    scopeNodesById: Record<string, GraphNode>,
     recordOverride?: ({ id: string } & Record<string, unknown>) | null,
+    visitedDefs: Set<string> = new Set(),
   ): ReactNode => {
-    const node = document.nodes[nodeId];
-    if (!node) return null;
-    const compiled = compiledMap.get(node.id);
+    const effectiveNode = getEffectiveInstanceNode(graph, node);
+    const compiled =
+      compiledMap.get(node.id) ?? compileNodeStyles(effectiveNode, compileContext);
+
+    const nextVisited = new Set(visitedDefs);
+    if (node.definitionRef) {
+      nextVisited.add(node.definitionRef.definitionId);
+      nextVisited.add(`${node.definitionRef.definitionId}@${node.definitionRef.version}`);
+    }
+
     const ctx: SlotRenderContext = {
       graph,
       audience,
@@ -145,31 +161,52 @@ export function GraphRenderer({
       selectedNodeId,
       onSelectNode,
       onSimulatedAction: (notice) => setSimulatedNotice(notice),
+      getSlotMode: (parentId, slotName = "default") => {
+        const res = resolveSlotChildren({
+          graph,
+          scopeNodesById,
+          parentId,
+          slotName,
+          visitedDefs: nextVisited,
+        });
+        if (res.mode === "authored" && res.children.length === 0) {
+          return "empty";
+        }
+        return res.mode;
+      },
       renderChildren: (parentId, slotName = "default", nextRecord) => {
-        const parentNode = document.nodes[parentId];
-        const override = parentNode?.slotOverrides?.[slotName];
-        if (override?.mode === "blank") {
+        const resolvedSlot = resolveSlotChildren({
+          graph,
+          scopeNodesById,
+          parentId,
+          slotName,
+          visitedDefs: nextVisited,
+        });
+
+        if (resolvedSlot.revisionMismatch) {
+          return (
+            <div
+              role="status"
+              data-ef-revision-mismatch={slotName}
+              className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-2 text-xs text-amber-200"
+            >
+              Component definition revision mismatch detected for slot &ldquo;{slotName}&rdquo;.
+            </div>
+          );
+        }
+
+        if (resolvedSlot.mode === "blank" || resolvedSlot.mode === "cycle_blocked") {
           return null;
         }
-        const children = Object.values(document.nodes)
-          .filter((n) => n.parentId === parentId && n.slotName === slotName)
-          .sort((a, b) => a.order - b.order);
 
-        if (children.length === 0 && override?.mode === "inherit" && parentNode?.definitionRef) {
-          const def = graph.definitions[parentNode.definitionRef.definitionId];
-          const defChildren = def
-            ? Object.values(def.nodes).filter((dn) => dn.parentId !== null && dn.slotName === slotName)
-            : [];
-          return defChildren.map((dn) => (
-            <SlotErrorBoundary key={dn.id} slotName={slotName}>
-              <PrimitiveSlotView node={dn} ctx={ctx} />
-            </SlotErrorBoundary>
-          ));
-        }
-
-        return children.map((child) => (
-          <SlotErrorBoundary key={child.id} slotName={slotName}>
-            {renderNodeById(child.id, nextRecord ?? recordOverride)}
+        return resolvedSlot.children.map((entry) => (
+          <SlotErrorBoundary key={entry.node.id} slotName={slotName}>
+            {renderNodeInScope(
+              entry.node,
+              entry.scopeNodesById,
+              nextRecord ?? recordOverride,
+              nextVisited,
+            )}
           </SlotErrorBoundary>
         ));
       },
@@ -178,18 +215,28 @@ export function GraphRenderer({
     return (
       <SlotErrorBoundary key={node.id} slotName={node.slotName || node.name}>
         <PrimitiveSlotView
-          node={node}
+          node={effectiveNode}
           ctx={ctx}
-          compiledCss={compiled?.cssDeclarations as React.CSSProperties | undefined}
+          compiledCss={compiled.cssDeclarations as React.CSSProperties | undefined}
         />
       </SlotErrorBoundary>
     );
+  };
+
+  const renderShellNodes = (nodeIds: string[]): ReactNode => {
+    if (!shell) return null;
+    return nodeIds.map((nodeId) => {
+      const shellNode = shell.nodes[nodeId];
+      if (!shellNode) return null;
+      return renderNodeInScope(shellNode, shell.nodes);
+    });
   };
 
   return (
     <div
       data-ef-authored-scope=""
       data-ef-document={document.id}
+      data-ef-shell={shell?.id}
       style={portalVars}
       className="w-full min-w-0 text-foreground"
     >
@@ -209,7 +256,16 @@ export function GraphRenderer({
           </button>
         </div>
       )}
-      {activeBranchRootIds.map((rootId) => renderNodeById(rootId))}
+      {renderShellChrome && shell && shell.headerNodeIds.length > 0 && (
+        <div data-ef-shell-region="header">{renderShellNodes(shell.headerNodeIds)}</div>
+      )}
+      {activeBranchRootIds.map((rootId) => {
+        const rootNode = document.nodes[rootId];
+        return rootNode ? renderNodeInScope(rootNode, document.nodes) : null;
+      })}
+      {renderShellChrome && shell && shell.footerNodeIds.length > 0 && (
+        <div data-ef-shell-region="footer">{renderShellNodes(shell.footerNodeIds)}</div>
+      )}
     </div>
   );
 }

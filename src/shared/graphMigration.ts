@@ -212,9 +212,11 @@ function buildBuiltinDefinitions(): Record<string, ComponentDefinition> {
       description: "Reusable vehicle release card recipe with isolated media, status badge, metadata, and link slots.",
       category: "recipe",
       slots: [
-        { name: "media", label: "Cover Media", maxItems: 1 },
-        { name: "badge", label: "Availability Badge", maxItems: 2 },
-        { name: "actions", label: "Card Link Actions", maxItems: 2 },
+        { name: "media", label: "Cover Media", allowedKinds: ["image", "asset_placeholder"], maxItems: 1 },
+        { name: "badge", label: "Availability Badge", allowedKinds: ["badge"], maxItems: 2 },
+        { name: "default", label: "Card Content", maxItems: 6 },
+        { name: "metadata", label: "Metadata Rows", allowedKinds: ["field_binding", "metadata_pair"], maxItems: 4 },
+        { name: "actions", label: "Card Link Actions", allowedKinds: ["link", "button"], maxItems: 2 },
       ],
       rootNodeIds: ["def-rc-root"],
       nodes: {
@@ -504,7 +506,7 @@ export function migratePresentationToGraph(
             refreshErrorText: MONITOR_COPY.refreshError,
           },
         });
-        addNode(homeDoc, {
+        const feedId = addNode(homeDoc, {
           id: "home-listings-collection",
           kind: "collection",
           name: "Recent Vehicles Feed",
@@ -519,6 +521,109 @@ export function migratePresentationToGraph(
             sortKey: "detectedAt",
             sortDir: "desc",
             requiredAudience: "anonymous",
+          },
+        });
+        const cardTemplateId = addNode(homeDoc, {
+          id: "home-listings-item-template",
+          kind: "release_card",
+          name: "Release Card Template",
+          parentId: feedId,
+          slotName: "itemTemplate",
+          definitionRef: { definitionId: "def-release-card", version: 1 },
+          originTag: "migrated_legacy",
+          legacySourceKey: "home.listings.card",
+          props: { showPriceForMembers: true },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-media",
+          kind: "image",
+          name: "Card Cover Media",
+          parentId: cardTemplateId,
+          slotName: "media",
+          originTag: "migrated_legacy",
+          altText: "Vehicle drop preview",
+          props: { placeholderLabel: "No preview image" },
+          binding: {
+            providerId: "releases",
+            fieldPath: "coverUrl",
+            requiredAudience: "anonymous",
+          },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-badge",
+          kind: "badge",
+          name: "Availability Status Badge",
+          parentId: cardTemplateId,
+          slotName: "badge",
+          originTag: "migrated_legacy",
+          props: {},
+          binding: {
+            providerId: "releases",
+            fieldPath: "isAvailable",
+            requiredAudience: "anonymous",
+          },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-title",
+          kind: "heading",
+          headingLevel: 3,
+          name: "Vehicle Title",
+          parentId: cardTemplateId,
+          slotName: "default",
+          originTag: "migrated_legacy",
+          props: { text: "Vehicle Drop" },
+          binding: {
+            providerId: "releases",
+            fieldPath: "name",
+            requiredAudience: "anonymous",
+          },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-desc",
+          kind: "text",
+          name: "Vehicle Summary",
+          parentId: cardTemplateId,
+          slotName: "default",
+          originTag: "migrated_legacy",
+          props: { text: "" },
+          binding: {
+            providerId: "releases",
+            fieldPath: "description",
+            requiredAudience: "anonymous",
+          },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-price",
+          kind: "field_binding",
+          name: "Member Store Price",
+          parentId: cardTemplateId,
+          slotName: "metadata",
+          visibleAudiences: ["member", "manager", "admin"],
+          originTag: "migrated_legacy",
+          props: { label: "Store Price" },
+          binding: {
+            providerId: "releases",
+            fieldPath: "price",
+            requiredAudience: "member",
+            formatter: {
+              kind: "currency",
+              currency: "USD",
+              zeroText: "$0.00 (Free)",
+              omitWhenMissing: true,
+            },
+          },
+        });
+        addNode(homeDoc, {
+          id: "home-listings-card-link",
+          kind: "link",
+          name: "View Vehicle Details",
+          parentId: cardTemplateId,
+          slotName: "actions",
+          originTag: "migrated_legacy",
+          props: {
+            label: "View details",
+            href: "/history",
+            hrefTemplate: "/history/{id}",
           },
         });
       } else if (key === "features" && pages.home.showFeaturesSection !== false) {

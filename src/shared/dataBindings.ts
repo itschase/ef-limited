@@ -233,17 +233,24 @@ export interface CursorPayload {
   queryDigest: string;
   offset: number;
   audience: AudienceRole;
+  phase?: "pins" | "remainder";
+  lastSortValue?: unknown;
+  lastId?: string;
 }
 
 export function createCollectionCursor(
   querySignature: unknown,
   offset: number,
   audience: AudienceRole,
+  keyset?: { phase?: "pins" | "remainder"; lastSortValue?: unknown; lastId?: string },
 ): string {
   const payload: CursorPayload = {
     queryDigest: deterministicDigest({ querySignature, audience }),
     offset: Math.max(0, Math.trunc(offset)),
     audience,
+    ...(keyset?.phase ? { phase: keyset.phase } : {}),
+    ...(keyset?.lastId !== undefined ? { lastId: keyset.lastId } : {}),
+    ...(keyset?.lastSortValue !== undefined ? { lastSortValue: keyset.lastSortValue } : {}),
   };
   return JSON.stringify(payload);
 }
@@ -252,7 +259,14 @@ export function parseCollectionCursor(
   token: string | undefined | null,
   expectedSignature: unknown,
   audience: AudienceRole,
-): { valid: boolean; offset: number; resetReason?: string } {
+): {
+  valid: boolean;
+  offset: number;
+  phase?: "pins" | "remainder";
+  lastSortValue?: unknown;
+  lastId?: string;
+  resetReason?: string;
+} {
   if (!token) return { valid: true, offset: 0 };
   try {
     const parsed = JSON.parse(token) as Partial<CursorPayload>;
@@ -273,7 +287,13 @@ export function parseCollectionCursor(
           "Continuation cursor invalidated because the query, pins, sort, or viewer role changed.",
       };
     }
-    return { valid: true, offset: Math.trunc(parsed.offset) };
+    return {
+      valid: true,
+      offset: Math.trunc(parsed.offset),
+      phase: parsed.phase,
+      lastSortValue: parsed.lastSortValue,
+      lastId: parsed.lastId,
+    };
   } catch {
     return {
       valid: false,
@@ -330,6 +350,25 @@ export function evaluateConditionPredicate(
       return { matched: ok, trace: `${predicate.field} includes "${String(predicate.value)}" => ${String(ok)}` };
     }
   }
+}
+
+function compareSortKeysAndId(
+  va: unknown,
+  idA: string,
+  vb: unknown,
+  idB: string,
+  sortDir: 1 | -1,
+): number {
+  let primary = 0;
+  if (typeof va === "number" && typeof vb === "number") {
+    primary = (va - vb) * sortDir;
+  } else if (typeof va === "boolean" && typeof vb === "boolean") {
+    primary = (Number(va) - Number(vb)) * sortDir;
+  } else {
+    primary = String(va ?? "").localeCompare(String(vb ?? "")) * sortDir;
+  }
+  if (primary !== 0) return primary;
+  return idA.localeCompare(idB) * sortDir;
 }
 
 export interface PinAndFillResult<T> {
@@ -401,35 +440,54 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
 
   // Computed remainder excludes pinned IDs so pins never duplicate in continuation
   const sortKey = binding.sortKey || "detectedAt";
-  const sortDir = binding.sortDir === "asc" ? 1 : -1;
+  const sortDir: 1 | -1 = binding.sortDir === "asc" ? 1 : -1;
   const computedRemainder = filteredAuthorized
     .filter((r) => !seenIds.has(r.id))
-    .sort((a, b) => {
-      const va = a[sortKey];
-      const vb = b[sortKey];
-      if (typeof va === "number" && typeof vb === "number") return (va - vb) * sortDir;
-      if (typeof va === "boolean" && typeof vb === "boolean") {
-        return (Number(va) - Number(vb)) * sortDir;
-      }
-      return String(va ?? "").localeCompare(String(vb ?? "")) * sortDir;
-    });
+    .sort((a, b) => compareSortKeysAndId(a[sortKey], a.id, b[sortKey], b.id, sortDir));
 
-  const combined = [...pinnedRecords, ...computedRemainder];
-  const slice = combined.slice(cursor.offset, cursor.offset + pageSize);
+  let slice: T[] = [];
+  let hasMore = false;
+  let nextOffset = 0;
+
+  if (cursor.valid && cursor.phase === "remainder" && cursor.lastId !== undefined) {
+    // Keyset continuation: skip any item <= (lastSortValue, lastId) even if new records inserted ahead
+    const remainderTail = computedRemainder.filter(
+      (item) =>
+        compareSortKeysAndId(item[sortKey], item.id, cursor.lastSortValue, cursor.lastId!, sortDir) > 0,
+    );
+    slice = remainderTail.slice(0, pageSize);
+    hasMore = remainderTail.length > slice.length;
+    nextOffset = pinnedRecords.length + (computedRemainder.length - remainderTail.length) + slice.length;
+  } else {
+    const combined = [...pinnedRecords, ...computedRemainder];
+    slice = combined.slice(cursor.offset, cursor.offset + pageSize);
+    nextOffset = cursor.offset + slice.length;
+    hasMore = nextOffset < combined.length;
+  }
+
   const projectedSlice = slice.map((r) =>
     projectRecordForAudience(binding.providerId, r, audience),
   );
-  const nextOffset = cursor.offset + slice.length;
-  const nextCursor =
-    nextOffset < combined.length
-      ? createCollectionCursor(querySig, nextOffset, audience)
-      : null;
+
+  let nextCursor: string | null = null;
+  if (hasMore && slice.length > 0) {
+    const lastItem = slice[slice.length - 1];
+    const lastIsRemainder = !seenIds.has(lastItem.id);
+    nextCursor = createCollectionCursor(
+      querySig,
+      nextOffset,
+      audience,
+      lastIsRemainder
+        ? { phase: "remainder", lastSortValue: lastItem[sortKey], lastId: lastItem.id }
+        : { phase: "pins" },
+    );
+  }
 
   return {
     items: projectedSlice,
     nextCursor,
     ...(cursor.resetReason ? { cursorResetReason: cursor.resetReason } : {}),
-    totalAuthorized: combined.length,
+    totalAuthorized: pinnedRecords.length + computedRemainder.length,
     denied: false,
     budget: {
       requestsEstimated: 1,
@@ -438,6 +496,34 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
         ? { hint: "Large unfiltered scan: narrow filters or add an indexed status filter." }
         : {}),
     },
+  };
+}
+
+export function evaluateServerSettingsContext(
+  record: Record<string, unknown> | null | undefined,
+  audience: AudienceRole,
+): { authorized: boolean; hasGuildContext: boolean; guildId: string | null; reason?: string } {
+  if (!hasAudienceAccess(audience, "manager")) {
+    return {
+      authorized: false,
+      hasGuildContext: false,
+      guildId: null,
+      reason: "Sign in with an authorized account or server Manage Server permissions to open this surface.",
+    };
+  }
+  const rawGuildId = typeof record?.guildId === "string" ? record.guildId.trim() : "";
+  if (!rawGuildId) {
+    return {
+      authorized: true,
+      hasGuildContext: false,
+      guildId: null,
+      reason: "Select a managed Discord server context before modifying alert configuration.",
+    };
+  }
+  return {
+    authorized: true,
+    hasGuildContext: true,
+    guildId: rawGuildId,
   };
 }
 

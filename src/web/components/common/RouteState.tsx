@@ -27,12 +27,20 @@ export function RouteState({
         ? "Sign in with an authorized account or server Manage Server permissions to open this surface."
         : "A connection or page update may have interrupted loading. Reload to try again; saved settings are unchanged.";
 
-  const heading = authored?.heading || defaultHeading;
-  const body = authored?.body || defaultBody;
+  const heading = authored?.heading !== undefined ? authored.heading : defaultHeading;
+  const body = authored?.body !== undefined ? authored.body : defaultBody;
   const primaryLabel =
-    authored?.primaryActionLabel ||
-    (resolvedKind === "unavailable" ? "Reload page" : "Go to homepage");
-  const primaryHref = authored?.primaryActionHref || "/";
+    authored?.primaryActionLabel !== undefined
+      ? authored.primaryActionLabel
+      : resolvedKind === "unavailable"
+        ? "Reload page"
+        : "Go to homepage";
+  const primaryHref =
+    authored?.primaryActionHref !== undefined ? authored.primaryActionHref || "/" : "/";
+  const secondaryLabel =
+    authored?.secondaryActionLabel !== undefined
+      ? authored.secondaryActionLabel
+      : "Go to homepage";
   const IconComp = resolvedKind === "denied" ? Lock : SearchX;
 
   return (
@@ -45,24 +53,30 @@ export function RouteState({
         <p className="text-xs text-muted-foreground">
           Everfall Limited Watcher
         </p>
-        <h1 className="mt-2 text-xl font-semibold">
-          {heading}
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          {body}
-        </p>
+        {heading ? (
+          <h1 className="mt-2 text-xl font-semibold">
+            {heading}
+          </h1>
+        ) : null}
+        {body ? (
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {body}
+          </p>
+        ) : null}
         <div className="mt-5 flex flex-wrap gap-2">
-          {resolvedKind === "unavailable" && (
+          {resolvedKind === "unavailable" && primaryLabel && (
             <Button size="sm" onClick={() => window.location.reload()}>
               <RefreshCw className="h-4 w-4" />
               {primaryLabel}
             </Button>
           )}
-          <Button size="sm" variant="outline" asChild>
-            <a href={resolvedKind === "unavailable" ? "/" : primaryHref}>
-              {resolvedKind === "unavailable" ? (authored?.secondaryActionLabel || "Go to homepage") : primaryLabel}
-            </a>
-          </Button>
+          {(resolvedKind === "unavailable" ? secondaryLabel : primaryLabel) ? (
+            <Button size="sm" variant="outline" asChild>
+              <a href={resolvedKind === "unavailable" ? "/" : primaryHref}>
+                {resolvedKind === "unavailable" ? secondaryLabel : primaryLabel}
+              </a>
+            </Button>
+          ) : null}
         </div>
       </div>
     </main>

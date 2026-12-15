@@ -320,4 +320,207 @@ test("SSR render verification: unique ARIA/SVG IDs, zero nested interactive elem
     createElement(RouteState, { kind: "not_found", graph: custom404Graph }),
   );
   assert.match(custom404, /Custom Garage 404/);
+
+  // Explicit blank "" heading on RouteState does not resurrect fallback text
+  const blank404Graph = structuredClone(graph);
+  blank404Graph.errorVariants.not_found.heading = "";
+  const blank404 = renderToStaticMarkup(
+    createElement(RouteState, { kind: "not_found", graph: blank404Graph }),
+  );
+  assert.equal(blank404.includes("This page could not be found"), false);
 });
+
+test("explicit blank stateBranches, Home editable release_card slice, History Status Unknown, and guarded settings witness", async () => {
+  const { executeSetSlotOverride } = await import("../graphCommands");
+  const { buildSyntheticSandboxFixtures } = await import("../syntheticFixtures");
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+
+  // 1. Explicit empty stateBranches: { empty: [] } stays blank instead of rendering rootNodeIds
+  const branchDoc = structuredClone(graph.documents["doc-about"]);
+  branchDoc.stateBranches = { empty: [] };
+  const emptyBranchHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: branchDoc,
+      graph,
+      runtimeState: "empty",
+      previewMode: true,
+    }),
+  );
+  assert.equal(emptyBranchHtml.includes(branchDoc.nodes["about-mission"].props.heading as string), false);
+
+  // 2. Home vertical slice: editable release_card slots + History Status Unknown (isAvailable: null/undefined) + member price masking
+  const witnessRecords: Array<{ id: string } & Record<string, unknown>> = [
+    {
+      id: "7815813",
+      name: "Brutus EV",
+      description: "First witness drop.",
+      isAvailable: true,
+      detectedAt: 1796000003000,
+      lastVerifiedAt: 1796000003000,
+      soldOutAt: null,
+      coverUrl: "/icon.webp",
+      images: ["/icon.webp"],
+      price: 49.99,
+    },
+    {
+      id: "7815819",
+      name: "Sentinel Limited",
+      description: "Sold out drop.",
+      isAvailable: false,
+      detectedAt: 1796000002000,
+      lastVerifiedAt: 1796000002000,
+      soldOutAt: 1796000002500,
+      coverUrl: "/icon.webp",
+      images: ["/icon.webp"],
+      price: 0,
+    },
+    {
+      id: "7815999",
+      name: "Unverified Prototype",
+      description: "Unknown stock witness.",
+      isAvailable: undefined,
+      detectedAt: 1796000001000,
+      lastVerifiedAt: 1796000001000,
+      soldOutAt: null,
+      coverUrl: "/icon.webp",
+      images: ["/icon.webp"],
+      price: null,
+    },
+  ];
+
+  const guestHomeHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: graph.documents["doc-home"],
+      graph,
+      shell: graph.shells["shell-public"],
+      renderShellChrome: true,
+      audience: "anonymous",
+      records: witnessRecords,
+      previewMode: true,
+    }),
+  );
+  assert.match(guestHomeHtml, /data-ef-collection-template="authored"/);
+  assert.match(guestHomeHtml, /Brutus EV/);
+  assert.match(guestHomeHtml, /In Stock/);
+  assert.match(guestHomeHtml, /Sold Out/);
+  assert.match(guestHomeHtml, /Status Unknown/);
+  assert.equal(guestHomeHtml.includes("$49.99"), false);
+  assert.equal(/href="https:\/\//i.test(guestHomeHtml), false);
+
+  // Member sees formatted currency + $0.00 (Free)
+  const memberHomeHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: graph.documents["doc-home"],
+      graph,
+      audience: "member",
+      records: witnessRecords,
+      previewMode: true,
+    }),
+  );
+  assert.match(memberHomeHtml, /\$49\.99/);
+  assert.match(memberHomeHtml, /\$0\.00 \(Free\)/);
+
+  // Hiding the release_card "badge" slot via executeSetSlotOverride removes badges from rendered Home cards
+  const hiddenBadge = executeSetSlotOverride(graph, {
+    documentId: "doc-home",
+    nodeId: "home-listings-item-template",
+    slotName: "badge",
+    mode: "blank",
+  });
+  assert.equal(hiddenBadge.ok, true);
+  const noBadgeHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: hiddenBadge.graph.documents["doc-home"],
+      graph: hiddenBadge.graph,
+      audience: "anonymous",
+      records: witnessRecords,
+      previewMode: true,
+    }),
+  );
+  assert.equal(noBadgeHtml.includes("Status Unknown"), false);
+  assert.equal(noBadgeHtml.includes("Sold Out"), false);
+
+  // 3. History fallback collection witness treats undefined isAvailable as Status Unknown, never Sold Out
+  const historyHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: graph.documents["doc-history"],
+      graph,
+      audience: "anonymous",
+      records: [witnessRecords[2]],
+      previewMode: true,
+    }),
+  );
+  assert.match(historyHtml, /Status Unknown/);
+  assert.equal(historyHtml.includes("Sold Out"), false);
+
+  // 4. Guarded server-settings fixture witness: guest blocked, missing guildId warned, manager+guildId enabled
+  const fx = buildSyntheticSandboxFixtures()["synthetic-guarded-settings"];
+  assert.ok(fx);
+  const settingsDoc = fx.graph.documents["doc-server-settings"];
+  const guestSettingsHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: settingsDoc,
+      graph: fx.graph,
+      audience: "anonymous",
+      records: fx.sampleRecords,
+      previewMode: true,
+    }),
+  );
+  assert.match(guestSettingsHtml, /Access Restricted/);
+  assert.equal(guestSettingsHtml.includes("Save server settings"), false);
+
+  const missingCtxHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: settingsDoc,
+      graph: fx.graph,
+      audience: "manager",
+      records: [],
+      activeRecord: null,
+      previewMode: true,
+    }),
+  );
+  assert.match(missingCtxHtml, /Select server context/);
+
+  const validMgrHtml = renderToStaticMarkup(
+    createElement(GraphRenderer, {
+      document: settingsDoc,
+      graph: fx.graph,
+      audience: "manager",
+      records: fx.sampleRecords,
+      previewMode: true,
+    }),
+  );
+  assert.match(validMgrHtml, /Guild 990000000000000099/);
+  assert.match(validMgrHtml, /Save server settings/);
+
+  // 5. Keyset cursor stability when a newer item is inserted above existing cursor
+  const initialRows = [
+    { id: "a", name: "Item A", detectedAt: 300 },
+    { id: "b", name: "Item B", detectedAt: 200 },
+    { id: "c", name: "Item C", detectedAt: 100 },
+  ];
+  const p1 = resolveCollectionView(
+    initialRows,
+    { providerId: "releases", limit: 2, sortKey: "detectedAt", sortDir: "desc" },
+    "anonymous",
+  );
+  assert.deepEqual(
+    p1.items.map((i) => i.id),
+    ["a", "b"],
+  );
+  const withNewerInserted = [
+    { id: "z-new", name: "Newest Drop", detectedAt: 500 },
+    ...initialRows,
+  ];
+  const p2 = resolveCollectionView(
+    withNewerInserted,
+    { providerId: "releases", limit: 2, sortKey: "detectedAt", sortDir: "desc" },
+    "anonymous",
+    p1.nextCursor,
+  );
+  assert.deepEqual(
+    p2.items.map((i) => i.id),
+    ["c"],
+  );
+});
+

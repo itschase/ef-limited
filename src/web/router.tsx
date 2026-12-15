@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch, type PublicPresentationResponse } from "@/lib/api";
 import { normalizeHistorySearch } from "../shared/historySearch";
 import { RouteState } from "@/components/common/RouteState";
 import {
@@ -7,6 +9,17 @@ import {
   Outlet,
   lazyRouteComponent,
 } from "@tanstack/react-router";
+
+function GraphRouteState({ kind }: { kind?: "not_found" | "unavailable" | "denied" }) {
+  const { data } = useQuery<PublicPresentationResponse>({
+    queryKey: ["public-presentation"],
+    queryFn: () => apiFetch<PublicPresentationResponse>("/api/public/presentation"),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  return <RouteState kind={kind} graph={data?.graph} />;
+}
 const HomePage = lazyRouteComponent(
   () => import("@/features/homepage/HomePage"),
   "HomePage",
@@ -244,9 +257,9 @@ const EditorialPage = lazyRouteComponent(
 
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: "/pages/$slug", component: EditorialPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/404", component: () => <RouteState kind="not_found" /> }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/503", component: () => <RouteState kind="unavailable" /> }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/403", component: () => <RouteState kind="denied" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/404", component: () => <GraphRouteState kind="not_found" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/503", component: () => <GraphRouteState kind="unavailable" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/_errors/403", component: () => <GraphRouteState kind="denied" /> }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/changelog",
@@ -283,7 +296,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
-  defaultErrorComponent: () => <RouteState />,
+  defaultErrorComponent: () => <GraphRouteState />,
   defaultNotFoundComponent: () => <EditorialPage />,
 });
 

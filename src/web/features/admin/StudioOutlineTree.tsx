@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -50,6 +50,8 @@ const INSERTABLE_PRIMITIVES: Array<{ kind: SemanticElementKind; label: string; c
   { kind: "state_panel", label: "State Panel", category: "Data" },
 ];
 
+const NAMED_SLOTS = ["default", "media", "badge", "metadata", "actions", "itemTemplate"] as const;
+
 export function StudioOutlineTree({
   graph,
   activeRouteId,
@@ -99,9 +101,11 @@ export function StudioOutlineTree({
   onRestoreSalvaged: (salvagedId: string) => void;
   onCrossDocMove: (nodeId: string, targetDocumentId: string) => void;
 }) {
+  const treeRef = useRef<HTMLDivElement | null>(null);
   const [filterText, setFilterText] = useState("");
   const [insertKind, setInsertKind] = useState<SemanticElementKind>("section");
   const [moveTargetParent, setMoveTargetParent] = useState<string>("__root__");
+  const [moveTargetSlot, setMoveTargetSlot] = useState<string>("default");
   const [crossDocTarget, setCrossDocTarget] = useState<string>("");
 
   const activeRoute: RouteManifestEntry | undefined = graph.routes[activeRouteId];
@@ -114,9 +118,46 @@ export function StudioOutlineTree({
 
   const containersList = doc
     ? Object.values(doc.nodes).filter((n) =>
-        ["section", "container", "stack", "cluster", "grid", "column", "grid_item", "overlay", "conditional_group", "record_scope", "hero_recipe", "setup_panel"].includes(n.kind),
+        [
+          "section",
+          "container",
+          "stack",
+          "cluster",
+          "grid",
+          "column",
+          "grid_item",
+          "overlay",
+          "conditional_group",
+          "record_scope",
+          "collection",
+          "release_card",
+          "creator_contact",
+          "hero_recipe",
+          "setup_panel",
+          "component_instance",
+        ].includes(n.kind),
       )
     : [];
+
+  const focusAdjacentTreeItem = (currentEl: HTMLElement, delta: number | "first" | "last") => {
+    const root = treeRef.current;
+    if (!root) return;
+    const items = Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]'));
+    if (items.length === 0) return;
+    let nextIdx = 0;
+    if (delta === "first") {
+      nextIdx = 0;
+    } else if (delta === "last") {
+      nextIdx = items.length - 1;
+    } else {
+      const curIdx = items.indexOf(currentEl);
+      nextIdx = Math.max(0, Math.min(items.length - 1, curIdx + delta));
+    }
+    const target = items[nextIdx];
+    target?.focus();
+    const targetId = target?.getAttribute("data-tree-node-id");
+    if (targetId) onSelectNode(targetId);
+  };
 
   const renderTreeNodes = (parentId: string | null, slotName: string, depth: number) => {
     if (!doc) return null;
@@ -141,8 +182,9 @@ export function StudioOutlineTree({
           {matchesFilter && (
             <div
               role="treeitem"
+              data-tree-node-id={node.id}
               aria-selected={isSelected}
-              tabIndex={0}
+              tabIndex={isSelected || (!selectedNodeId && depth === 0 && idx === 0) ? 0 : -1}
               onClick={() => onSelectNode(node.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -154,6 +196,18 @@ export function StudioOutlineTree({
                 } else if (e.altKey && e.key === "ArrowDown" && idx < children.length - 1) {
                   e.preventDefault();
                   onMoveNode(node.id, parentId, slotName, idx + 1, "keyboard");
+                } else if (!e.altKey && e.key === "ArrowUp") {
+                  e.preventDefault();
+                  focusAdjacentTreeItem(e.currentTarget, -1);
+                } else if (!e.altKey && e.key === "ArrowDown") {
+                  e.preventDefault();
+                  focusAdjacentTreeItem(e.currentTarget, 1);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  focusAdjacentTreeItem(e.currentTarget, "first");
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  focusAdjacentTreeItem(e.currentTarget, "last");
                 }
               }}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
@@ -328,7 +382,7 @@ export function StudioOutlineTree({
       </div>
 
       {/* Tree */}
-      <div role="tree" aria-label="Document structure outline" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto thin-scrollbar pr-1">
+      <div ref={treeRef} role="tree" aria-label="Document structure outline" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto thin-scrollbar pr-1">
         {doc && doc.rootNodeIds.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
             Blank document (0 root elements). Add a primitive above.
@@ -444,10 +498,10 @@ export function StudioOutlineTree({
             </Button>
           </div>
 
-          {/* Touch "Move to..." destination picker (F07) */}
-          <div className="flex items-center gap-1">
+          {/* Touch "Move to..." destination + named slot picker (F07) */}
+          <div className="flex flex-wrap items-center gap-1">
             <Select value={moveTargetParent} onValueChange={setMoveTargetParent}>
-              <SelectTrigger className="h-7 flex-1 text-[10px]">
+              <SelectTrigger aria-label="Move target container" className="h-7 flex-1 text-[10px]">
                 <SelectValue placeholder="Move to container…" />
               </SelectTrigger>
               <SelectContent>
@@ -461,6 +515,20 @@ export function StudioOutlineTree({
                   ))}
               </SelectContent>
             </Select>
+            {moveTargetParent !== "__root__" && (
+              <Select value={moveTargetSlot} onValueChange={setMoveTargetSlot}>
+                <SelectTrigger aria-label="Move target slot" className="h-7 w-24 text-[10px] font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {NAMED_SLOTS.map((slot) => (
+                    <SelectItem key={slot} value={slot}>
+                      {slot}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Button
               type="button"
               size="sm"
@@ -471,7 +539,7 @@ export function StudioOutlineTree({
                 onMoveNode(
                   selectedNode.id,
                   moveTargetParent === "__root__" ? null : moveTargetParent,
-                  moveTargetParent === "__root__" ? "root" : "default",
+                  moveTargetParent === "__root__" ? "root" : moveTargetSlot,
                   0,
                   "tap",
                 )

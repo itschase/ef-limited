@@ -11,6 +11,7 @@ export interface SyntheticFixtureSpec {
   graph: SiteGraphDocument;
   sampleRecords?: Array<{
     id: string;
+    guildId?: string;
     name: string;
     description: string;
     isAvailable: boolean;
@@ -141,6 +142,24 @@ export function buildSyntheticSandboxFixtures(): Record<string, SyntheticFixture
     },
   ];
 
+  // 6. Guarded Server Settings Access & Context Witness Fixture (A14, D17, G12)
+  const guardedSettingsGraph = migratePresentationToGraph(createDefaultPresentationConfig());
+  guardedSettingsGraph.isSyntheticSandbox = true;
+  const settingsRoute = guardedSettingsGraph.routes["route-server-settings"];
+  if (settingsRoute) {
+    guardedSettingsGraph.routes = {
+      "route-server-settings": {
+        ...settingsRoute,
+        order: 0,
+        isSyntheticFixture: true,
+      },
+      "route-home": {
+        ...guardedSettingsGraph.routes["route-home"],
+        order: 1,
+      },
+    };
+  }
+
   return {
     "synthetic-blank-home": {
       id: "synthetic-blank-home",
@@ -175,6 +194,27 @@ export function buildSyntheticSandboxFixtures(): Record<string, SyntheticFixture
       isSyntheticFixture: true,
       graph: errorDocsGraph,
       sampleRecords,
+    },
+    "synthetic-guarded-settings": {
+      id: "synthetic-guarded-settings",
+      label: "Guarded Server Settings Witness",
+      description: "Tests manager role gate, guildId context requirement, and inert settings preview (G12/D17).",
+      purpose: "Test guildId and manager role guard without touching Discord",
+      isSyntheticFixture: true,
+      graph: guardedSettingsGraph,
+      sampleRecords: [
+        {
+          id: "srv-99",
+          guildId: "990000000000000099",
+          name: "Synthetic Test Guild",
+          description: "Isolated synthetic Discord guild context.",
+          isAvailable: true,
+          detectedAt: FIXED_TIME,
+          lastVerifiedAt: FIXED_TIME,
+          soldOutAt: null,
+          images: ["/icon.webp"],
+        },
+      ],
     },
   };
 }

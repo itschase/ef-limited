@@ -1,5 +1,5 @@
 import type { GraphNode, RouteManifestEntry, SiteGraphDocument } from "./pageGraph";
-import { definitionContainsCycle } from "./graphCommands";
+import { resolveComponentDefinition } from "./graphResolution";
 
 export const RESERVED_ROUTE_PREFIXES = [
   "/api",
@@ -46,6 +46,200 @@ export function isReservedSystemPath(candidatePath: string): boolean {
   return RESERVED_ROUTE_PREFIXES.some(
     (prefix) => norm === prefix || norm.startsWith(`${prefix}/`),
   );
+}
+
+function isInteractiveKind(kind: GraphNode["kind"]): boolean {
+  return kind === "button" || kind === "link";
+}
+
+function hasParentCycleLocal(
+  nodes: Record<string, GraphNode>,
+  nodeId: string,
+  candidateParentId: string | null,
+): boolean {
+  let cursor = candidateParentId;
+  const visited = new Set<string>();
+  while (cursor) {
+    if (cursor === nodeId || visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = nodes[cursor]?.parentId ?? null;
+  }
+  return false;
+}
+
+export function hasDefinitionCycle(
+  definitions: SiteGraphDocument["definitions"],
+  definitionId: string,
+  stack = new Set<string>(),
+): boolean {
+  if (stack.has(definitionId)) return true;
+  const def = definitions[definitionId];
+  if (!def) return false;
+  const next = new Set(stack);
+  next.add(definitionId);
+  for (const node of Object.values(def.nodes)) {
+    if (node.definitionRef && hasDefinitionCycle(definitions, node.definitionRef.definitionId, next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface PlacementValidationInput {
+  graph: SiteGraphDocument;
+  documentId: string;
+  targetParentId: string | null;
+  targetSlotName?: string;
+  incomingRootNodes: GraphNode[];
+  candidateSubtreeNodes?: GraphNode[];
+  ignoreExistingNodeIds?: string[];
+  checkTargetLocked?: boolean;
+}
+
+export function validatePlacement(
+  input: PlacementValidationInput,
+): { valid: boolean; code?: string; error?: string } {
+  const doc = input.graph.documents[input.documentId];
+  if (!doc) {
+    return { valid: false, code: "DOCUMENT_MISSING", error: "Destination document does not exist." };
+  }
+  const targetParentId = input.targetParentId;
+  const targetParent = targetParentId ? doc.nodes[targetParentId] : undefined;
+  if (targetParentId && !targetParent) {
+    return { valid: false, code: "PARENT_MISSING", error: "Destination container does not exist." };
+  }
+  if (input.checkTargetLocked && targetParent?.locked) {
+    return {
+      valid: false,
+      code: "LOCKED_TARGET",
+      error: targetParent.lockReason || `Destination "${targetParent.name}" is locked.`,
+    };
+  }
+
+  const slotName = targetParentId === null ? "root" : input.targetSlotName || "default";
+  const ignored = new Set(input.ignoreExistingNodeIds || []);
+
+  // Cycle checks for existing nodes
+  for (const incoming of input.incomingRootNodes) {
+    if (doc.nodes[incoming.id] && hasParentCycleLocal(doc.nodes, incoming.id, targetParentId)) {
+      return {
+        valid: false,
+        code: "PARENT_CYCLE",
+        error: "Cannot move a component inside itself or one of its descendants.",
+      };
+    }
+    if (
+      incoming.definitionRef &&
+      hasDefinitionCycle(input.graph.definitions, incoming.definitionRef.definitionId)
+    ) {
+      return {
+        valid: false,
+        code: "DEFINITION_CYCLE",
+        error: "Cannot place a recursive reusable component definition.",
+      };
+    }
+  }
+
+  // Slot rules from target definition (or explicit slots)
+  if (targetParent?.definitionRef) {
+    const defRes = resolveComponentDefinition(input.graph, targetParent.definitionRef);
+    const def = defRes.definition;
+    if (defRes.revisionMismatch || !def) {
+      return {
+        valid: false,
+        code: "DEFINITION_REVISION_MISMATCH",
+        error: "Target component instance pins a missing or mismatched definition revision.",
+      };
+    }
+    if (def.slots && def.slots.length > 0) {
+      const slotDecl = def.slots.find((s) => s.name === slotName);
+      if (!slotDecl && slotName !== "default") {
+        return {
+          valid: false,
+          code: "UNKNOWN_SLOT",
+          error: `Container "${targetParent.name}" does not declare slot "${slotName}".`,
+        };
+      }
+      if (slotDecl) {
+        if (slotDecl.allowedKinds && slotDecl.allowedKinds.length > 0) {
+          for (const incoming of input.incomingRootNodes) {
+            if (!slotDecl.allowedKinds.includes(incoming.kind)) {
+              return {
+                valid: false,
+                code: "SLOT_DISALLOWED_KIND",
+                error: `Slot "${slotDecl.label || slotName}" only accepts [${slotDecl.allowedKinds.join(", ")}], not "${incoming.kind}".`,
+              };
+            }
+          }
+        }
+        if (typeof slotDecl.maxItems === "number") {
+          const existingCount = Object.values(doc.nodes).filter(
+            (n) => !ignored.has(n.id) && n.parentId === targetParentId && n.slotName === slotName,
+          ).length;
+          if (existingCount + input.incomingRootNodes.length > slotDecl.maxItems) {
+            return {
+              valid: false,
+              code: "SLOT_CAPACITY",
+              error: `Slot "${slotDecl.label || slotName}" accepts at most ${slotDecl.maxItems} item(s).`,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // Nested interactive hazard guard (F13): neither ancestors nor subtree may stack interactive controls
+  let interactiveAncestor: GraphNode | undefined;
+  let cursor = targetParentId;
+  const seenAncestors = new Set<string>();
+  while (cursor) {
+    if (seenAncestors.has(cursor)) break;
+    seenAncestors.add(cursor);
+    const anc = doc.nodes[cursor];
+    if (!anc) break;
+    if (isInteractiveKind(anc.kind)) {
+      interactiveAncestor = anc;
+      break;
+    }
+    cursor = anc.parentId;
+  }
+
+  const allIncoming = input.candidateSubtreeNodes || input.incomingRootNodes;
+  if (interactiveAncestor) {
+    const offending = allIncoming.find((n) => isInteractiveKind(n.kind));
+    if (offending) {
+      return {
+        valid: false,
+        code: "NESTED_INTERACTIVE",
+        error: `Cannot place interactive "${offending.name}" inside interactive "${interactiveAncestor.name}".`,
+      };
+    }
+  }
+
+  // Also check internally within candidateSubtreeNodes if a root interactive contains another interactive
+  if (allIncoming.length > 1) {
+    const incomingMap = new Map(allIncoming.map((n) => [n.id, n]));
+    for (const n of allIncoming) {
+      if (!isInteractiveKind(n.kind)) continue;
+      let p = n.parentId;
+      const seen = new Set<string>();
+      while (p && !seen.has(p)) {
+        seen.add(p);
+        const pNode = incomingMap.get(p);
+        if (!pNode) break;
+        if (isInteractiveKind(pNode.kind)) {
+          return {
+            valid: false,
+            code: "NESTED_INTERACTIVE",
+            error: `Interactive "${n.name}" cannot be nested inside "${pNode.name}".`,
+          };
+        }
+        p = pNode.parentId;
+      }
+    }
+  }
+
+  return { valid: true };
 }
 
 export interface GraphValidationIssue {
@@ -165,7 +359,7 @@ export function validateSiteGraph(graph: SiteGraphDocument): GraphValidationIssu
 
   // 2. Component definitions cycle check (A20)
   for (const def of Object.values(graph.definitions)) {
-    if (definitionContainsCycle(graph.definitions, def.id)) {
+    if (hasDefinitionCycle(graph.definitions, def.id)) {
       issues.push({
         severity: "error",
         code: "DEFINITION_CYCLE",
@@ -174,19 +368,27 @@ export function validateSiteGraph(graph: SiteGraphDocument): GraphValidationIssu
     }
   }
 
-  // 3. Per-document accessibility checks (C18 heading outline, B21 alt, F13 nested interactive)
+  // 3. Per-document accessibility checks across all named slots (C18 heading outline, B21 alt, F13 nested interactive)
   for (const doc of Object.values(graph.documents)) {
     const walkOrdered: GraphNode[] = [];
-    const visit = (parentId: string | null, slotName: string) => {
+    const seen = new Set<string>();
+    const visit = (parentId: string | null) => {
       const children = Object.values(doc.nodes)
-        .filter((n) => n.parentId === parentId && n.slotName === slotName)
-        .sort((a, b) => a.order - b.order);
+        .filter((n) => n.parentId === parentId && (parentId !== null || n.slotName === "root"))
+        .sort((a, b) => a.slotName.localeCompare(b.slotName) || a.order - b.order);
       for (const child of children) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
         walkOrdered.push(child);
-        visit(child.id, "default");
+        visit(child.id);
       }
     };
-    visit(null, "root");
+    visit(null);
+
+    // Also include any orphaned nodes for completeness checks
+    for (const node of Object.values(doc.nodes)) {
+      if (!seen.has(node.id)) walkOrdered.push(node);
+    }
 
     let prevHeading = 0;
     for (const node of walkOrdered) {
@@ -216,12 +418,14 @@ export function validateSiteGraph(graph: SiteGraphDocument): GraphValidationIssu
         });
       }
       // Check interactive ancestor hazard (F13)
-      if (node.kind === "button" || node.kind === "link") {
+      if (isInteractiveKind(node.kind)) {
         let p = node.parentId;
-        while (p) {
+        const ancVisited = new Set<string>();
+        while (p && !ancVisited.has(p)) {
+          ancVisited.add(p);
           const ancestor = doc.nodes[p];
           if (!ancestor) break;
-          if (ancestor.kind === "link" || ancestor.kind === "button") {
+          if (isInteractiveKind(ancestor.kind)) {
             issues.push({
               severity: "error",
               code: "NESTED_INTERACTIVE",

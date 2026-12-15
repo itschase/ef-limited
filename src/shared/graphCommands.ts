@@ -7,6 +7,8 @@ import type {
   SlotOverrideMode,
   ValueDisposition,
 } from "./pageGraph";
+import { hasDefinitionCycle, validatePlacement } from "./pageGraphValidation";
+import { materializeDetachedSubtree } from "./graphResolution";
 
 export interface CommandReceipt {
   commandId: string;
@@ -87,17 +89,7 @@ export function definitionContainsCycle(
   definitionId: string,
   stack = new Set<string>(),
 ): boolean {
-  if (stack.has(definitionId)) return true;
-  const def = definitions[definitionId];
-  if (!def) return false;
-  const next = new Set(stack);
-  next.add(definitionId);
-  for (const node of Object.values(def.nodes)) {
-    if (node.definitionRef && definitionContainsCycle(definitions, node.definitionRef.definitionId, next)) {
-      return true;
-    }
-  }
-  return false;
+  return hasDefinitionCycle(definitions, definitionId, stack);
 }
 
 export function computeFallbackFocusNodeId(
@@ -215,19 +207,26 @@ export function executeMoveNode(
     };
   }
   const targetParentId = params.targetParentId;
-  if (targetParentId && !doc.nodes[targetParentId]) {
-    return { ok: false, graph, selectedNodeId: node.id, error: "Destination container does not exist." };
-  }
-  if (wouldCreateParentCycle(doc, node.id, targetParentId)) {
+  const slotName = targetParentId === null ? "root" : params.targetSlotName || "default";
+  const subtreeIds = collectSubtreeIds(doc, node.id);
+  const subtreeNodes = subtreeIds.map((id) => doc.nodes[id]).filter(Boolean);
+  const placement = validatePlacement({
+    graph,
+    documentId: params.documentId,
+    targetParentId,
+    targetSlotName: slotName,
+    incomingRootNodes: [node],
+    candidateSubtreeNodes: subtreeNodes,
+    ignoreExistingNodeIds: [node.id],
+  });
+  if (!placement.valid) {
     return {
       ok: false,
       graph,
       selectedNodeId: node.id,
-      error: "Cannot move a component inside itself or one of its descendants.",
+      error: placement.error || "Move rejected by slot placement policy.",
     };
   }
-
-  const slotName = targetParentId === null ? "root" : params.targetSlotName || "default";
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
   const nextNode = nextDoc.nodes[params.nodeId];
@@ -280,21 +279,23 @@ export function executeInsertNode(
   const doc = graph.documents[params.documentId];
   if (!doc) return { ok: false, graph, selectedNodeId: null, error: "Document not found." };
   const targetParentId = params.targetParentId;
-  if (targetParentId && !doc.nodes[targetParentId]) {
-    return { ok: false, graph, selectedNodeId: null, error: "Destination parent not found." };
-  }
-  if (
-    params.node.definitionRef &&
-    definitionContainsCycle(graph.definitions, params.node.definitionRef.definitionId)
-  ) {
+  const slotName = targetParentId === null ? "root" : params.targetSlotName || "default";
+  const placement = validatePlacement({
+    graph,
+    documentId: params.documentId,
+    targetParentId,
+    targetSlotName: slotName,
+    incomingRootNodes: [params.node],
+    checkTargetLocked: true,
+  });
+  if (!placement.valid) {
     return {
       ok: false,
       graph,
       selectedNodeId: null,
-      error: "Cannot insert recursive reusable component definition.",
+      error: placement.error || "Insert rejected by slot placement policy.",
     };
   }
-  const slotName = targetParentId === null ? "root" : params.targetSlotName || "default";
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
   const siblings = Object.values(nextDoc.nodes)
@@ -431,20 +432,39 @@ export function executeWrapNodes(
     }
   }
 
-  const next = cloneGraph(graph);
-  const nextDoc = next.documents[params.documentId];
-  const minOrder = siblings[selectedIndices[0]].order;
   const wrapper: GraphNode = {
     id: params.wrapperId,
     kind: params.wrapperKind || "stack",
     name: params.wrapperName || "Group Container",
     parentId: firstParent,
     slotName: firstSlot,
-    order: minOrder,
+    order: 0,
     disposition: "authored",
     props: {},
     originTag: "authored",
   };
+  const wrapperPlacement = validatePlacement({
+    graph,
+    documentId: params.documentId,
+    targetParentId: firstParent,
+    targetSlotName: firstSlot,
+    incomingRootNodes: [wrapper],
+    candidateSubtreeNodes: [wrapper, ...members],
+    ignoreExistingNodeIds: params.nodeIds,
+  });
+  if (!wrapperPlacement.valid) {
+    return {
+      ok: false,
+      graph,
+      selectedNodeId: members[0].id,
+      error: wrapperPlacement.error || "Cannot wrap elements cleanly in target container.",
+    };
+  }
+
+  const next = cloneGraph(graph);
+  const nextDoc = next.documents[params.documentId];
+  const minOrder = siblings[selectedIndices[0]].order;
+  wrapper.order = minOrder;
   nextDoc.nodes[wrapper.id] = wrapper;
   selectedIndices.forEach((sibIdx, idx) => {
     const child = nextDoc.nodes[siblings[sibIdx].id];
@@ -482,6 +502,32 @@ export function executeUnwrapNode(
   const children = Object.values(doc.nodes)
     .filter((n) => n.parentId === wrapper.id)
     .sort((a, b) => a.order - b.order);
+
+  if (children.length > 0) {
+    const childSubtree: GraphNode[] = [];
+    for (const c of children) {
+      for (const id of collectSubtreeIds(doc, c.id)) {
+        if (doc.nodes[id]) childSubtree.push(doc.nodes[id]);
+      }
+    }
+    const unwrapCheck = validatePlacement({
+      graph,
+      documentId: params.documentId,
+      targetParentId: wrapper.parentId,
+      targetSlotName: wrapper.slotName,
+      incomingRootNodes: children,
+      candidateSubtreeNodes: childSubtree,
+      ignoreExistingNodeIds: [wrapper.id],
+    });
+    if (!unwrapCheck.valid) {
+      return {
+        ok: false,
+        graph,
+        selectedNodeId: wrapper.id,
+        error: unwrapCheck.error || "Cannot unwrap container into parent slot.",
+      };
+    }
+  }
 
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
@@ -583,48 +629,35 @@ export function executeDetachInstance(
     return { ok: false, graph, selectedNodeId: params.nodeId, error: "Node is not a component instance." };
   }
   const def = graph.definitions[instance.definitionRef.definitionId];
-  if (!def) {
-    return { ok: false, graph, selectedNodeId: instance.id, error: "Source component definition is missing." };
+  const mat = materializeDetachedSubtree({
+    graph,
+    doc,
+    instanceNode: instance,
+  });
+  if (!mat.ok || !mat.updatedInstance) {
+    return {
+      ok: false,
+      graph,
+      selectedNodeId: instance.id,
+      error: mat.error || "Failed to detach component instance.",
+    };
   }
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
-  const target = nextDoc.nodes[params.nodeId];
-  const defRoot = def.nodes[def.rootNodeIds[0]];
-  target.props = { ...(defRoot?.props || {}), ...target.props };
-  target.styles = { ...(defRoot?.styles || {}), ...(target.styles || {}) };
-  delete target.definitionRef;
-  delete target.variantId;
-  target.originTag = "authored";
-
-  // Materialize definition children if not overridden as blank
-  const idMap = new Map<string, string>();
-  idMap.set(def.rootNodeIds[0], target.id);
-  for (const defNode of Object.values(def.nodes)) {
-    if (defNode.id === def.rootNodeIds[0]) continue;
-    const override = target.slotOverrides?.[defNode.slotName];
-    if (override?.mode === "blank") continue;
-    const newId = `${target.id}--detached-${defNode.id}`;
-    idMap.set(defNode.id, newId);
-  }
-  for (const defNode of Object.values(def.nodes)) {
-    const mappedId = idMap.get(defNode.id);
-    if (!mappedId || mappedId === target.id) continue;
-    const cloned = structuredClone(defNode);
-    cloned.id = mappedId;
-    cloned.parentId = defNode.parentId ? idMap.get(defNode.parentId) || target.id : target.id;
-    cloned.originTag = "authored";
-    nextDoc.nodes[cloned.id] = cloned;
+  nextDoc.nodes[params.nodeId] = mat.updatedInstance;
+  for (const child of mat.createdNodes) {
+    nextDoc.nodes[child.id] = child;
   }
 
   return makeCommandResult(
-    `Detach ${instance.name} from ${def.name}`,
+    `Detach ${instance.name} from ${def?.name || instance.definitionRef.definitionId}`,
     params.documentId,
     graph,
     next,
-    [target.id],
+    [mat.updatedInstance.id, ...mat.createdNodes.map((n) => n.id)],
     [params.documentId],
     instance.id,
-    target.id,
+    mat.updatedInstance.id,
   );
 }
 
@@ -648,11 +681,30 @@ export function executeCrossDocumentMove(
   if (srcNode.locked) {
     return { ok: false, graph, selectedNodeId: srcNode.id, error: "Source node is locked." };
   }
+  const dstSlot = params.targetParentId === null ? "root" : params.targetSlotName || "default";
+  const subtree = collectSubtreeIds(srcDoc, params.nodeId);
+  const subtreeNodes = subtree.map((id) => srcDoc.nodes[id]).filter(Boolean);
+  const crossCheck = validatePlacement({
+    graph,
+    documentId: params.targetDocumentId,
+    targetParentId: params.targetParentId,
+    targetSlotName: dstSlot,
+    incomingRootNodes: [srcNode],
+    candidateSubtreeNodes: subtreeNodes,
+    checkTargetLocked: true,
+  });
+  if (!crossCheck.valid) {
+    return {
+      ok: false,
+      graph,
+      selectedNodeId: srcNode.id,
+      error: crossCheck.error || "Cross-document move rejected by destination slot policy.",
+    };
+  }
   const fallbackFocus = computeFallbackFocusNodeId(srcDoc, srcNode);
   const next = cloneGraph(graph);
   const nextSrc = next.documents[params.sourceDocumentId];
   const nextDst = next.documents[params.targetDocumentId];
-  const subtree = collectSubtreeIds(nextSrc, params.nodeId);
 
   for (const id of subtree) {
     const moved = structuredClone(nextSrc.nodes[id]);
@@ -716,9 +768,32 @@ export function pasteFragmentWithRemap(
     remappedIds[n.id] = `${params.idPrefix}-${n.id}`;
   }
   const fragmentIdSet = new Set(params.fragmentNodes.map((n) => n.id));
+  const incomingRoots = params.fragmentNodes.filter(
+    (n) => !n.parentId || !fragmentIdSet.has(n.parentId),
+  );
+  const slotName = params.targetParentId === null ? "root" : params.targetSlotName || "default";
+  const pasteCheck = validatePlacement({
+    graph,
+    documentId: params.targetDocumentId,
+    targetParentId: params.targetParentId,
+    targetSlotName: slotName,
+    incomingRootNodes: incomingRoots.length > 0 ? incomingRoots : [params.fragmentNodes[0]],
+    candidateSubtreeNodes: params.fragmentNodes,
+    checkTargetLocked: true,
+  });
+  if (!pasteCheck.valid) {
+    return {
+      ok: false,
+      graph,
+      selectedNodeId: null,
+      error: pasteCheck.error || "Paste rejected by destination slot policy.",
+      remappedIds: {},
+      unresolvedLinks: [],
+    };
+  }
+
   const next = cloneGraph(graph);
   const nextDst = next.documents[params.targetDocumentId];
-  const slotName = params.targetParentId === null ? "root" : params.targetSlotName || "default";
 
   let firstPastedId: string | null = null;
   for (const original of params.fragmentNodes) {

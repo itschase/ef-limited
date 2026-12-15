@@ -35,6 +35,7 @@ import {
   executeMoveNode,
   executeRenameRoute,
   executeScopedFindReplace,
+  executeSetSlotOverride,
   executeUnwrapNode,
   executeUpdateNode,
   executeWrapNodes,
@@ -56,7 +57,12 @@ import {
   StudioSandboxAndRecoveryModal,
 } from "./StudioModals";
 
-const RECOVERY_STORAGE_KEY = "ef-studio-recovery-draft";
+function getRecoveryStorageKey(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return `ef-studio-recovery-v2:${window.location.origin}`;
+  }
+  return "ef-studio-recovery-v2";
+}
 
 interface RecoveryPayload {
   documentRevision: number;
@@ -192,10 +198,15 @@ export function StudioWorkspace({
   const preSandboxGraphRef = useRef<SiteGraphDocument | null>(null);
   const [localRecovery, setLocalRecovery] = useState<RecoveryPayload | null>(() => {
     try {
-      const raw = window.localStorage.getItem(RECOVERY_STORAGE_KEY);
+      const raw = window.localStorage.getItem(getRecoveryStorageKey());
       if (!raw) return null;
       const parsed = JSON.parse(raw) as RecoveryPayload;
-      if (parsed && parsed.graph && typeof parsed.documentRevision === "number") {
+      if (
+        parsed &&
+        parsed.graph &&
+        !parsed.graph.isSyntheticSandbox &&
+        typeof parsed.documentRevision === "number"
+      ) {
         return parsed;
       }
     } catch {
@@ -240,7 +251,7 @@ export function StudioWorkspace({
         savedAt: Date.now(),
         graph,
       };
-      window.localStorage.setItem(RECOVERY_STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(getRecoveryStorageKey(), JSON.stringify(payload));
       setLocalRecovery(payload);
     } catch {
       // Ignore quota failures silently
@@ -298,8 +309,9 @@ export function StudioWorkspace({
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedBefore);
+    persistLocalBackup(entry.beforeGraph);
     onChangeGraph(entry.beforeGraph);
-  }, [undoStack, onChangeGraph]);
+  }, [undoStack, onChangeGraph, persistLocalBackup]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
@@ -307,25 +319,30 @@ export function StudioWorkspace({
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedAfter);
+    persistLocalBackup(entry.afterGraph);
     onChangeGraph(entry.afterGraph);
-  }, [redoStack, onChangeGraph]);
+  }, [redoStack, onChangeGraph, persistLocalBackup]);
 
   // Global Studio keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
+      const target = e.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        target &&
+          (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable),
+      );
       if (e.key.toLowerCase() === "k") {
         e.preventDefault();
         setFinderOpen((open) => !open);
       } else if (e.key.toLowerCase() === "z" && !e.shiftKey) {
-        const target = e.target as HTMLElement | null;
-        if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+        if (isEditableTarget) return;
         e.preventDefault();
         handleUndo();
       } else if ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y") {
-        const target = e.target as HTMLElement | null;
-        if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+        if (isEditableTarget) return;
         e.preventDefault();
         handleRedo();
       }
@@ -726,6 +743,8 @@ export function StudioWorkspace({
                     <GraphRenderer
                       document={activePublishedDocument}
                       graph={publishedGraph}
+                      shell={activeRoute ? publishedGraph.shells[activeRoute.shellId] : undefined}
+                      renderShellChrome
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
@@ -741,6 +760,8 @@ export function StudioWorkspace({
                     <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
+                      shell={activeRoute ? workingGraph.shells[activeRoute.shellId] : undefined}
+                      renderShellChrome
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
@@ -758,6 +779,8 @@ export function StudioWorkspace({
                     <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
+                      shell={activeRoute ? workingGraph.shells[activeRoute.shellId] : undefined}
+                      renderShellChrome
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
@@ -797,6 +820,17 @@ export function StudioWorkspace({
                 executeUpdateNode(workingGraph, {
                   documentId: activeDocument.id,
                   ...params,
+                }),
+              );
+            }}
+            onSetSlotOverride={(nodeId, slotName, mode) => {
+              if (!activeDocument) return;
+              applyCommand(
+                executeSetSlotOverride(workingGraph, {
+                  documentId: activeDocument.id,
+                  nodeId,
+                  slotName,
+                  mode,
                 }),
               );
             }}
@@ -956,14 +990,14 @@ export function StudioWorkspace({
           toast.info(`Loaded isolated sandbox fixture: ${fx.label}`);
         }}
         onRestoreLocalBackup={() => {
-          if (!localRecovery?.graph) return;
+          if (!localRecovery?.graph || localRecovery.graph.isSyntheticSandbox) return;
           setSelectedNodeId(null);
           onChangeGraph(structuredClone(localRecovery.graph));
           toast.success(`Recovered local draft snapshot r${localRecovery.documentRevision}.`);
         }}
         onDiscardLocalBackup={() => {
           try {
-            window.localStorage.removeItem(RECOVERY_STORAGE_KEY);
+            window.localStorage.removeItem(getRecoveryStorageKey());
           } catch {
             // ignore
           }

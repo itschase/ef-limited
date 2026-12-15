@@ -335,3 +335,135 @@ test("long About copy and custom page bodies survive draft save, publish, and re
   assert.equal(published?.pages.about.extraSections?.[0]?.body, narrative);
   assert.equal(published?.pages.site.customPages[0]?.sections[0]?.body, narrative);
 });
+
+test("publicSiteView strips private/disabled graph fields, synthetic graphs are rejected, and /api/public/collection enforces strict read-only boundary", async () => {
+  const { bucket } = storage();
+  const db = createLocalD1(":memory:");
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const { publicSiteView, publicationSummary } = await import("../../publicSitePublication");
+  const env = { DB: db, MEDIA_BUCKET: bucket };
+
+  try {
+    const bundle = createDefaultPresentationConfig();
+    const { state } = await ensureSiteState(env, async () => bundle);
+
+    // 1. Draft graph modification appears in publicationSummary & saveSiteDraft/publishSite reject isSyntheticSandbox
+    const draftGraph = migratePresentationToGraph(bundle);
+    draftGraph.documentRevision += 1;
+    draftGraph.routes["route-disabled-secret"] = {
+      id: "route-disabled-secret",
+      slug: "secret-hidden",
+      path: "/pages/secret-hidden",
+      aliases: [],
+      locale: "en-US",
+      folderId: "folder-public",
+      order: 99,
+      shellId: "shell-public",
+      documentId: "doc-secret-hidden",
+      title: "Secret Disabled Draft Page",
+      description: "Private",
+      robots: "noindex,nofollow",
+      canonicalMode: "self",
+      minAudience: "anonymous",
+      enabled: false,
+    };
+    draftGraph.documents["doc-secret-hidden"] = {
+      id: "doc-secret-hidden",
+      routeId: "route-disabled-secret",
+      rootNodeIds: ["secret-note-node"],
+      salvagedNodes: {},
+      nodes: {
+        "secret-note-node": {
+          id: "secret-note-node",
+          kind: "text",
+          name: "Private Text",
+          parentId: null,
+          slotName: "root",
+          order: 0,
+          disposition: "authored",
+          props: { text: "INTERNAL_UNPUBLISHED_BODY" },
+        },
+      },
+    };
+    draftGraph.documents["doc-home"].nodes["home-hero"].localNotes = [
+      {
+        id: "n-priv",
+        authorId: "admin",
+        text: "INTERNAL_AUTHOR_NOTE",
+        state: "default",
+        resolved: false,
+        createdAt: Date.now(),
+      },
+    ];
+
+    // Synthetic graph rejection on server save & publish
+    const synthGraph = structuredClone(draftGraph);
+    synthGraph.isSyntheticSandbox = true;
+    await assert.rejects(
+      () => saveSiteDraft(env, state.revision, { graph: synthGraph }),
+      /Synthetic sandbox/i,
+    );
+
+    // Clean graph draft saves & shows draft changes cleanly
+    const saved = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+    assert.equal(publicationSummary(saved).hasDraftChanges, true);
+    const pub = await publishSite(env, saved.revision);
+    const pubView = publicSiteView(pub.published);
+    const serializedPub = JSON.stringify(pubView);
+    assert.equal(serializedPub.includes("INTERNAL_AUTHOR_NOTE"), false);
+    assert.equal(serializedPub.includes("INTERNAL_UNPUBLISHED_BODY"), false);
+    assert.equal(Boolean(pubView.graph?.shells["shell-workspace"]), false);
+    assert.equal(Boolean(pubView.graph?.routes["route-admin"]), false);
+
+    // 2. GET /api/public/collection: read-only, validates query params, rejects guest price sort BEFORE touching DB, masks price
+    const badLimitUrl = new URL("https://example.test/api/public/collection?limit=999");
+    assert.equal((await handleApiRequest(new Request(badLimitUrl), env, badLimitUrl))?.status, 400);
+
+    const badSortUrl = new URL("https://example.test/api/public/collection?sortDir=sideways");
+    assert.equal((await handleApiRequest(new Request(badSortUrl), env, badSortUrl))?.status, 400);
+
+    const badFilterUrl = new URL("https://example.test/api/public/collection?filterField=name&filterOp=regex&filterValue=x");
+    assert.equal((await handleApiRequest(new Request(badFilterUrl), env, badFilterUrl))?.status, 400);
+
+    let dbPrepared = false;
+    const guardEnv = {
+      ...env,
+      DB: {
+        prepare() {
+          dbPrepared = true;
+          throw new Error("DB must not be hit on denied guest price sort");
+        },
+      },
+    };
+    const guestPriceSortUrl = new URL("https://example.test/api/public/collection?sortKey=price");
+    const deniedResp = await handleApiRequest(new Request(guestPriceSortUrl), guardEnv, guestPriceSortUrl);
+    assert.equal(deniedResp?.status, 403);
+    assert.equal(dbPrepared, false);
+
+    // Read-only enforcement & anonymous price redaction
+    const readOnlyDb = {
+      prepare(sql: string) {
+        if (/^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)/i.test(sql)) {
+          throw new Error(`Forbidden write on public read path: ${sql}`);
+        }
+        return db.prepare(sql);
+      },
+    };
+    db.prepare(
+      `INSERT INTO listings (id, name, description, url, price_amount, currency, is_available, detected_at, last_verified_at, last_http_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run("7815813", "Brutus EV", "Limited EV drop", "https://store.everfallcommunity.com/package/7815813", 4999, "USD", 1, 1796000001000, 1796000001000, 200);
+
+    const okUrl = new URL("https://example.test/api/public/collection?limit=3&sortKey=detectedAt&sortDir=desc");
+    const okResp = await handleApiRequest(new Request(okUrl), { ...env, DB: readOnlyDb }, okUrl);
+    assert.equal(okResp?.status, 200);
+    const okBody = (await okResp!.json()) as { items: Array<Record<string, unknown>>; audience: string };
+    assert.equal(okBody.audience, "anonymous");
+    assert.equal(okBody.items.length >= 1, true);
+    assert.equal("price" in okBody.items[0], false);
+    assert.equal("priceAmount" in okBody.items[0], false);
+  } finally {
+    db.close();
+  }
+});
+

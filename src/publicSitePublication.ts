@@ -11,7 +11,7 @@ import {
   websiteDraftErrors,
   websitePublicationErrors,
 } from "./shared/websiteValidation";
-import type { SiteGraphDocument } from "./shared/pageGraph";
+import { hasAudienceAccess, type SiteGraphDocument } from "./shared/pageGraph";
 import { validateSiteGraph } from "./shared/pageGraphValidation";
 
 export const SITE_STATE_KEY = "website/editor-state-v1.json";
@@ -87,9 +87,70 @@ function currentPolicyCopy(pages: SitePagesConfig): SitePagesConfig {
   return { ...pages, terms: policy("terms"), privacy: policy("privacy") };
 }
 
+function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
+  const publicRoutes: SiteGraphDocument["routes"] = {};
+  const publicDocIds = new Set<string>([
+    "doc-error-not-found",
+    "doc-error-unavailable",
+    "doc-error-denied",
+  ]);
+  for (const [id, route] of Object.entries(graph.routes)) {
+    if (!route.enabled || !hasAudienceAccess("anonymous", route.minAudience)) continue;
+    publicRoutes[id] = route;
+    publicDocIds.add(route.documentId);
+  }
+  const publicDocs: SiteGraphDocument["documents"] = {};
+  for (const docId of publicDocIds) {
+    const doc = graph.documents[docId];
+    if (!doc) continue;
+    const cleanNodes: SiteGraphDocument["documents"][string]["nodes"] = {};
+    for (const [nId, node] of Object.entries(doc.nodes)) {
+      const clone = structuredClone(node);
+      delete clone.localNotes;
+      cleanNodes[nId] = clone;
+    }
+    publicDocs[docId] = {
+      ...doc,
+      nodes: cleanNodes,
+      salvagedNodes: {},
+    };
+  }
+  const publicCollections: SiteGraphDocument["collections"] = {};
+  for (const [colId, col] of Object.entries(graph.collections || {})) {
+    publicCollections[colId] = {
+      ...col,
+      rows: (col.rows || []).filter((r) => r.status === "published"),
+    };
+  }
+  const publicShells: SiteGraphDocument["shells"] = {};
+  for (const [sId, shell] of Object.entries(graph.shells || {})) {
+    if (shell.kind === "workspace") continue;
+    publicShells[sId] = shell;
+  }
+  const cleanGraph: SiteGraphDocument = {
+    ...graph,
+    shells: publicShells,
+    routes: publicRoutes,
+    documents: publicDocs,
+    collections: publicCollections,
+  };
+  delete cleanGraph.isSyntheticSandbox;
+  return cleanGraph;
+}
+
 export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
   const pages = currentPolicyCopy(content.pages);
-  return { ...content, pages: { ...pages, site: { ...pages.site, customPages: pages.site.customPages.filter(page => page.enabled) } } };
+  return {
+    ...content,
+    pages: {
+      ...pages,
+      site: {
+        ...pages.site,
+        customPages: pages.site.customPages.filter((page) => page.enabled),
+      },
+    },
+    ...(content.graph ? { graph: sanitizePublicGraph(content.graph) } : {}),
+  };
 }
 
 async function digest(value: unknown) {
@@ -265,7 +326,17 @@ export function publicationSummary(state: SiteEditorState, detailed = true) {
       for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) compare((before as Record<string, unknown>)[key], (after as Record<string, unknown>)[key], [...path, key]);
     } else changes.push({ field: path.join(" › ").replace(/([a-z])([A-Z])/g, "$1 $2"), before: String(before === undefined ? "Not set" : typeof before === "object" ? JSON.stringify(before) : before).slice(0, 800), after: String(after === undefined ? "Removed" : typeof after === "object" ? JSON.stringify(after) : after).slice(0, 800) });
   };
-  if (detailed) compare({ pages: state.published.pages, hero: state.published.hero }, state.draft, []);
+  if (detailed) {
+    compare(
+      {
+        pages: state.published.pages,
+        hero: state.published.hero,
+        ...(state.published.graph ? { graph: state.published.graph } : {}),
+      },
+      state.draft,
+      [],
+    );
+  }
   return {
     ...(detailed ? { changes } : {}),
     revision: state.revision,
@@ -362,6 +433,9 @@ export async function saveSiteDraft(
     if (!patch.graph || patch.graph.schemaVersion !== 2 || typeof patch.graph.routes !== "object") {
       throw new SiteEditorError("Page graph payload must be schemaVersion 2.", 400);
     }
+    if (patch.graph.isSyntheticSandbox) {
+      throw new SiteEditorError("Synthetic sandbox fixtures cannot be saved to persistent site drafts.", 400);
+    }
     const graphErrors = validateSiteGraph(patch.graph).filter((i) => i.severity === "error");
     if (graphErrors.length > 0) {
       throw new SiteEditorError(graphErrors.map((e) => e.message).join(" "), 400);
@@ -428,6 +502,9 @@ export async function publishSite(
       hero: old.content.hero,
       ...(old.content.graph ? { graph: old.content.graph } : {}),
     };
+  }
+  if (draft.graph?.isSyntheticSandbox) {
+    throw new SiteEditorError("Synthetic sandbox fixtures cannot be published.", 400);
   }
   const graphErrors = draft.graph
     ? validateSiteGraph(draft.graph).filter((i) => i.severity === "error").map((i) => i.message)

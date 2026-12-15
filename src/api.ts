@@ -826,16 +826,46 @@ export async function handleApiRequest(
     return res;
   }
 
-  // 2a. Graph-driven Collection Query Endpoint (strict audience projection + sort/filter guard + Pin+Fill pagination)
+  // 2a. Graph-driven Collection Query Endpoint (strict audience projection + typed filter/sort guard + Pin+Fill pagination + read-only)
   if (method === "GET" && url.pathname === "/api/public/collection") {
     const viewerUser = await getCurrentSessionUser(request, env).catch(() => null);
     const audience = resolveViewerAudience(viewerUser);
     const sortKey = url.searchParams.get("sortKey") || undefined;
-    const sortDir = url.searchParams.get("sortDir") === "asc" ? "asc" : "desc";
+    const rawSortDir = url.searchParams.get("sortDir");
+    if (rawSortDir !== null && rawSortDir !== "asc" && rawSortDir !== "desc") {
+      return json({ ok: false, error: "Invalid sortDir parameter. Expected 'asc' or 'desc'." }, 400);
+    }
+    const sortDir = rawSortDir === "asc" ? "asc" : "desc";
+    const rawLimit = url.searchParams.get("limit");
+    if (rawLimit !== null && (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 48)) {
+      return json({ ok: false, error: "Invalid limit parameter. Expected an integer from 1 to 48." }, 400);
+    }
+    const limitParam = rawLimit ? Number(rawLimit) : 12;
+
     const filterField = url.searchParams.get("filterField") || undefined;
-    const filterValue = url.searchParams.get("filterValue") || undefined;
+    const rawFilterOp = url.searchParams.get("filterOp") || "eq";
+    const allowedFilterOps = new Set(["eq", "neq", "gt", "lt", "present", "absent", "includes"]);
+    if (!allowedFilterOps.has(rawFilterOp)) {
+      return json({ ok: false, error: "Invalid filterOp parameter." }, 400);
+    }
+    const rawFilterValue = url.searchParams.get("filterValue");
+    let typedFilterValue: string | number | boolean | undefined = rawFilterValue ?? undefined;
+    if (filterField && rawFilterValue !== null) {
+      if (filterField === "isAvailable") {
+        if (rawFilterValue !== "true" && rawFilterValue !== "false") {
+          return json({ ok: false, error: "Boolean filterValue for isAvailable must be 'true' or 'false'." }, 400);
+        }
+        typedFilterValue = rawFilterValue === "true";
+      } else if (filterField === "price" || filterField === "priceAmount" || filterField === "detectedAt") {
+        const parsedNum = Number(rawFilterValue);
+        if (!Number.isFinite(parsedNum)) {
+          return json({ ok: false, error: `Numeric filterValue required for "${filterField}".` }, 400);
+        }
+        typedFilterValue = parsedNum;
+      }
+    }
+
     const cursorParam = url.searchParams.get("cursor") || undefined;
-    const limitParam = Math.max(1, Math.min(48, Number(url.searchParams.get("limit") || "12") || 12));
     const pinnedIds = (url.searchParams.get("pinnedIds") || "").split(",").map((s) => s.trim()).filter(Boolean);
 
     const bindingSpec = {
@@ -845,7 +875,7 @@ export async function handleApiRequest(
       sortKey: sortKey || "detectedAt",
       sortDir: sortDir as "asc" | "desc",
       filters: filterField
-        ? [{ id: "f1", field: filterField, op: "eq" as const, value: filterValue }]
+        ? [{ id: "f1", field: filterField, op: rawFilterOp as "eq" | "neq" | "gt" | "lt" | "present" | "absent" | "includes", value: typedFilterValue }]
         : undefined,
     };
 
@@ -854,9 +884,11 @@ export async function handleApiRequest(
       return json({ ok: false, error: guard.reason || "Restricted field query denied." }, 403);
     }
 
-    const inputs = await ensureHistoricalKnownListingsPreserved(env, origin)
-      .then(() => Promise.all([getCatalogSnapshot(env), getListingOverridesMap(env), getListingPriceOverrides(env).catch(() => new Map())]))
-      .catch(() => null);
+    const inputs = await Promise.all([
+      getCatalogSnapshot(env),
+      getListingOverridesMap(env),
+      getListingPriceOverrides(env).catch(() => new Map()),
+    ]).catch(() => null);
     if (!inputs) {
       return json({ ok: false, error: "Collection records are temporarily unavailable." }, 503);
     }
