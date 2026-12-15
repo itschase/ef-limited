@@ -2,7 +2,7 @@
 
 ## 2026-12-14 - Unify the Terms of Service and Privacy Policy
 
-- Put policy disclosures in editable documents and reuse the same renderer in the Pages editor and public routes. Keep the contact address selectable and share the existing Discord card.
+- Put policy disclosures in editable documents and reuse the same renderer in the Pages editor and public routes. Keep the contact address selectable and share the existing Discord card. Project approved legal wording from verified legacy snapshots without publishing unrelated drafts.
 
 ## 2026-12-14 - Record directly granted reminder permission
 
