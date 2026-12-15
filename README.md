@@ -33,7 +33,7 @@ Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the 
 
 ## On this page
 
-[Quick start](#start-here) · [How stock and badges work](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy)
+[Quick start](#start-here) · [How stock and badges work](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing)
 
 ## Start here
 
@@ -386,6 +386,17 @@ npm run check:worker
 
 Read the [validation notes directory](docs/validation/) for scoped test evidence and operational follow-ups. Use a visible source change and an exact release tag to distinguish fixes in source from fixes shipped to Windows. A GitHub repository rename does not rename storage buckets, Discord app IDs, Worker routes, or the installed Windows executable. UI foundations are adapted from [shadcn-admin](https://github.com/satnaing/shadcn-admin) (MIT); upstream attribution is separate from the EF Limited maintainer identity.
 
+
+## Contributing
+
+A useful first pull request can be small: improve setup instructions, add a fixture for a storefront parsing edge case, fix an accessibility issue, or make a Discord preview match the delivered message. If you are proposing a new integration, changing what gets collected, or changing live Discord behavior, open an issue first so we can agree on the scope.
+
+1. **Start with a fork and a branch.** Use local fixtures or a test Discord server and isolated Cloudflare resources. Do not aim your runner, previews, or tests at production.
+2. **Open a focused pull request.** Explain the problem, what changed, and how you verified it. Include before/after screenshots for visual work, or a small sanitized fixture for parsing or data changes.
+3. **Run the relevant checks.** Start with [Develop and deploy](#develop-and-deploy). Keep tokens, server or user data, and personal messages out of commits, screenshots, and logs.
+
+> [!NOTE]
+> I’m [itschase](https://github.com/itschase). I built Everfall Limited Watcher for my own use and maintain it around that workflow. You’re welcome to use the hosted tool, fork the repository on GitHub, and send fixes or improvements. It’s a personal project rather than a managed service: outside setups are not guaranteed support, compatibility, or ongoing availability.
 
 ## Support and policies
 
