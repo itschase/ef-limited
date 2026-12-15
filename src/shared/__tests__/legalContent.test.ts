@@ -22,7 +22,7 @@ test("legal migration upgrades exact built-ins and preserves customized document
   assert.equal(migrated.privacy.sections[0].body, custom.sections[0].body);
   assert.equal(migrated.privacy.operatorName, "Owner alias");
   assert.equal(migrated.privacy.contactEmail, "custom@example.test");
-  assert.ok(migrated.privacy.sections.some(section => section.id === "current-priv-6"));
+  assert.equal(migrated.privacy.sections.length, 1);
   assert.deepEqual(normalizeSitePagesConfig(migrated), migrated);
 });
 
@@ -54,48 +54,39 @@ test("legal preview renders every visible saved clause without restoring hardcod
 
 test("publication validation rejects malformed, empty, hidden, oversized and unreachable-contact policies", () => {
   assert.deepEqual(legalContentErrors({ privacy: DEFAULT_LEGAL_CONTENT.privacy, terms: DEFAULT_LEGAL_CONTENT.terms }), []);
-  for (const patch of [null, { sections: null }, { sections: [null] }, { heading: 14 }, { sections: [] }, { showSections: false }, { contactUrl: "javascript:alert(1)" }, { sections: [{ id: "x", heading: "Clause", body: "a".repeat(LEGAL_BODY_LIMIT + 1) }] }]) {
+  for (const patch of [null, { sections: null }, { sections: [null] }, { heading: 14 }, { sections: [] }, { showSections: false }, { contactUrl: "javascript:alert(1)", contactEmail: "" }, { sections: [{ id: "x", heading: "Clause", body: "a".repeat(LEGAL_BODY_LIMIT + 1) }] }]) {
     const page = patch === null ? null : { ...DEFAULT_LEGAL_CONTENT.privacy, ...patch };
     assert.ok(legalContentErrors({ privacy: page }).length > 0);
   }
 });
 
-test("previously published policies show dated role disclosures without replacing authored clauses", () => {
+
+test("new legal pages render unified copy and a selectable contact", () => {
   for (const kind of ["privacy", "terms"] as const) {
-    const config = structuredClone(DEFAULT_SITE_PAGES_CONFIG[kind]);
-    delete config.notificationHeading;
-    delete config.notificationNotice;
-    delete config.notificationSourceHeading;
-    delete config.notificationSourceNotice;
-    config.effectiveDate = "November 30, 2026";
-    config.sections = [{ id: "owner-clause", heading: "Owner policy", body: "Keep this authored clause unchanged.", enabled: true }];
-    const html = renderToStaticMarkup(createElement(LegalPageSections, { kind, config, previewMode: true }));
-    assert.match(html, /Keep this authored clause unchanged/);
-    assert.match(html, /Effective December 2, 2026/);
-    assert.match(html, /Effective December 3, 2026/);
-    assert.match(html, /managed EF Limited|Managed EF Limited/);
-    assert.match(html, /EF Limited/);
-    assert.match(html, kind === "privacy" ? /100 recent interaction identifiers/ : /confirmation is visible only to that member/);
-    assert.match(html, /does not delete existing roles|preserves existing roles/);
+    const html = renderToStaticMarkup(createElement(LegalPageSections, { kind, config: DEFAULT_LEGAL_CONTENT[kind], previewMode: true,
+      creator: { username: "itschase", id: "123456789012345678", avatarUrl: "https://example.test/avatar.png", profileUrl: "https://discord.com/users/123456789012345678" } }));
+    assert.match(html, /privacy@itschase\.net/);
+    assert.match(html, /Select email address/);
+    assert.match(html, /Contact Chase/);
+    assert.match(html, /Everfall/);
+    assert.doesNotMatch(html, /mailto:|Effective December 2, 2026|Effective December 3, 2026/);
+    if (kind === "privacy") assert.match(html, /<ul[\s\S]*?<strong>Discord sign-in\.<\/strong>/);
   }
 });
 
-test("notification policy fields stay editable and round-trip without rewriting custom clauses", () => {
+test("v3 migration preserves owner-written edits, folds custom notices into clauses, and runs once", () => {
   const pages = structuredClone(DEFAULT_SITE_PAGES_CONFIG);
-  pages.privacy.notificationHeading = "Our notification settings";
-  pages.privacy.notificationNotice = "Our reviewed notification privacy notice.";
-  pages.privacy.notificationSourceNotice = "Our reviewed source-choice privacy notice.";
-  pages.terms.notificationHeading = "Our role controls";
-  pages.terms.notificationNotice = "Our reviewed notification terms.";
-  pages.terms.notificationSourceNotice = "Our reviewed source-choice terms.";
+  pages.privacy.contentVersion = 3;
+  pages.privacy.sections[0].body = "Our edited disclosures";
+  pages.privacy.notificationHeading = "Our role controls";
+  pages.privacy.notificationNotice = "Owner notification disclosure.";
+  pages.privacy.notificationSourceNotice = LEGAL_ADDITIONAL_COPY.privacy.notificationSourceNotice;
   const normalized = normalizeSitePagesConfig(pages);
-  assert.equal(normalized.privacy.notificationNotice, pages.privacy.notificationNotice);
-  assert.equal(normalized.terms.notificationNotice, pages.terms.notificationNotice);
-  assert.equal(normalized.privacy.notificationSourceNotice, pages.privacy.notificationSourceNotice);
-  assert.equal(normalized.terms.notificationSourceNotice, pages.terms.notificationSourceNotice);
-  assert.equal(normalized.privacy.notificationHeading, pages.privacy.notificationHeading);
-  assert.deepEqual(normalized.privacy.sections, pages.privacy.sections);
-  assert.ok(LEGAL_ADDITIONAL_COPY.privacy.notificationNotice.includes("No additional sign-in scopes or cookies"));
+  assert.equal(normalized.privacy.sections[0].body, "Our edited disclosures");
+  assert.equal(normalized.privacy.sections.at(-1)?.heading, "Our role controls");
+  assert.equal(normalized.privacy.sections.at(-1)?.body, "Owner notification disclosure.");
+  assert.equal(normalized.privacy.notificationNotice, undefined);
+  assert.deepEqual(normalizeSitePagesConfig(normalized), normalized);
 });
 
 test("D1 page saves round-trip edited legal/shared copy without touching other pages", async () => {

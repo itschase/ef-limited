@@ -1,39 +1,62 @@
 import { Link } from "@tanstack/react-router";
-import type { LegalPageContentConfig } from "@/lib/api";
+import { Fragment, type SyntheticEvent } from "react";
+import { CreatorContactCard } from "@/features/about/CreatorContactCard";
+import type { CreatorProfile, LegalPageContentConfig } from "@/lib/api";
 import { safePageDestination } from "../../../shared/pageSections";
 import { cn } from "@/lib/utils";
 import { SiteIcon } from "@/components/common/SiteIcon";
 import { getSpacingClasses } from "@/components/common/pageLayoutPresets";
 import { Card } from "@/components/ui/card";
-import { LEGAL_ADDITIONAL_COPY } from "../../../shared/legalContent";
+
+function legalInline(text: string, previewMode: boolean) {
+  return text.split(/(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\n]+\))/g).map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
+    const destination = link && safePageDestination(link[2]);
+    if (link && destination) {
+      return previewMode ? <span className="underline" key={index}>{link[1]}</span>
+        : <a href={destination} className="underline underline-offset-4" key={index}>{link[1]}</a>;
+    }
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+}
+
+function LegalBody({ text, previewMode }: { text: string; previewMode: boolean }) {
+  return <div className="space-y-3">{text.split(/\n{2,}/).map((block, index) => {
+    const lines = block.split("\n");
+    return lines.every(line => line.startsWith("- "))
+      ? <ul className="list-disc space-y-2 pl-5" key={index}>{lines.map((line, i) => <li key={i}>{legalInline(line.slice(2), previewMode)}</li>)}</ul>
+      : <p className="whitespace-pre-line" key={index}>{legalInline(block, previewMode)}</p>;
+  })}</div>;
+}
+
+function selectEmail(event: SyntheticEvent<HTMLSpanElement>) {
+  const label = event.currentTarget;
+  const selection = label?.ownerDocument.defaultView?.getSelection();
+  if (!label || !selection) return;
+  const range = label.ownerDocument.createRange();
+  range.selectNodeContents(label);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 
 export function LegalPageSections({
   kind,
   config,
-  platformServerNotice,
-  setupNotice,
+  creator,
   previewMode = false,
-  signInNotice,
-  deliveryNotice,
-  notificationNotice,
-  notificationSourceNotice,
 }: {
   kind: "privacy" | "terms";
   config: LegalPageContentConfig;
-  platformServerNotice?: string;
-  setupNotice?: string;
+  creator?: CreatorProfile;
   previewMode?: boolean;
-  signInNotice?: string;
-  deliveryNotice?: string;
-  notificationNotice?: string;
-  notificationSourceNotice?: string;
 }) {
   const spacing = getSpacingClasses(config.spacingPreset);
   const leftAligned = config.sectionAlignment !== "center";
 
   const visibleSections = config.sections.filter(section => section.enabled !== false);
   const contactUrl = safePageDestination(config.contactUrl);
-  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.contactEmail || "");
 
   return (
     <div
@@ -63,8 +86,6 @@ export function LegalPageSections({
         )}
 
         <div className="space-y-6 text-sm leading-relaxed text-zinc-300">
-          <section className="space-y-2"><h2 className="text-base font-semibold text-white sm:text-lg">{config.notificationHeading ?? LEGAL_ADDITIONAL_COPY[kind].notificationHeading}</h2><p>{notificationNotice ?? config.notificationNotice ?? LEGAL_ADDITIONAL_COPY[kind].notificationNotice}</p></section>
-          <section className="space-y-2"><h2 className="text-base font-semibold text-white sm:text-lg">{config.notificationSourceHeading ?? LEGAL_ADDITIONAL_COPY[kind].notificationSourceHeading}</h2><p>{notificationSourceNotice ?? config.notificationSourceNotice ?? LEGAL_ADDITIONAL_COPY[kind].notificationSourceNotice}</p></section>
           {config.showSections !== false &&
             visibleSections.map((sec) => (
               <section key={sec.id} className="space-y-2">
@@ -74,39 +95,9 @@ export function LegalPageSections({
                   )}
                   <span>{sec.heading}</span>
                 </h2>
-                <p className="whitespace-pre-line">{sec.body}</p>
+                <LegalBody text={sec.body} previewMode={previewMode} />
               </section>
             ))}
-
-          {(signInNotice ?? config.signInNotice) && (
-            <section className="space-y-2">
-              <h2 className="text-base font-semibold text-white sm:text-lg">{config.signInHeading ?? "Sign-in security"}</h2>
-              <p>{signInNotice ?? config.signInNotice}</p>
-            </section>
-          )}
-
-          {(deliveryNotice ?? config.deliveryNotice) && (
-            <section className="space-y-2">
-              <h2 className="text-base font-semibold text-white sm:text-lg">{config.deliveryHeading ?? "Alert delivery during interruptions"}</h2>
-              <p>{deliveryNotice ?? config.deliveryNotice}</p>
-            </section>
-          )}
-
-          {setupNotice && (
-            <section className="space-y-2">
-              <h2 className="text-base font-semibold text-white sm:text-lg">Private setup messages</h2>
-              <p>{setupNotice}</p>
-            </section>
-          )}
-
-          {platformServerNotice && (
-            <section className="space-y-2">
-              <h2 className="text-base font-semibold text-white sm:text-lg">Public Discord server</h2>
-              <p>{platformServerNotice}</p>
-            </section>
-          )}
-
-          {config.publicationNotice && <section className="space-y-2"><h2 className="text-base font-semibold text-white sm:text-lg">{config.publicationHeading}</h2><p>{config.publicationNotice}</p></section>}
 
           {config.showContact !== false && (
             <section className="space-y-2 border-t border-border pt-6">
@@ -114,13 +105,14 @@ export function LegalPageSections({
                 {config.contactHeading ?? "Contact"}
               </h2>
               {config.contactText && <p className="whitespace-pre-line">{config.contactText}</p>}
-              {config.contactEmail && <p className="break-words">{isEmail && !config.contactEmail.endsWith("@users.noreply.github.com") && !previewMode ? <a href={`mailto:${config.contactEmail}`} className="underline underline-offset-4">{config.contactEmail}</a> : config.contactEmail}</p>}
+              {config.contactEmail && <p><span role="button" tabIndex={0} className="select-all cursor-text break-all rounded underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={selectEmail} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectEmail(event); } }} title="Select email address">{config.contactEmail}</span></p>}
               {contactUrl && (previewMode ? <span className="underline underline-offset-4">{contactUrl}</span> : <a href={contactUrl} className="break-words underline underline-offset-4" target="_blank" rel="noopener noreferrer">{contactUrl}</a>)}
               <p className="mt-3">{previewMode ? <span className="underline">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</span> : <Link to={kind === "privacy" ? "/terms-of-service" : "/privacy-policy"} className="underline underline-offset-4">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</Link>}</p>
             </section>
           )}
         </div>
       </Card>
+      {creator && config.showContact !== false && <CreatorContactCard creator={creator} heading="Contact Chase" embedded previewMode={previewMode} />}
     </div>
   );
 }
