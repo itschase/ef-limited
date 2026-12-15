@@ -33,7 +33,7 @@ Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the 
 
 ## On this page
 
-[Live screenshots](#a-look-at-the-live-site) · [Quick start](#start-here) · [How stock and badges work](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing) · [Help and policies](#support-and-policies)
+[Live screenshots](#a-look-at-the-live-site) · [Quick start](#start-here) · [Using the archive](#using-the-archive) · [Stock and badges](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing) · [Help and policies](#support-and-policies)
 
 ## A look at the live site
 
@@ -56,9 +56,12 @@ Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the 
 
 ## Start here
 
+> [!TIP]
+> **Need one specific answer?** The [36 answered Q&A threads](https://github.com/itschase/ef-limited/discussions/categories/q-a) cover stock and photos, Discord setup, artwork, Windows Presence, and self-hosting. Start with [what the Watcher tracks](https://github.com/itschase/ef-limited/discussions/110), [server setup](https://github.com/itschase/ef-limited/discussions/119), or [self-hosting and Node.js](https://github.com/itschase/ef-limited/discussions/142).
+
 | If you want to… | Your first step |
 | --- | --- |
-| **Follow drops as a user** | [Browse public releases](https://everfall-limited-watcher.itschase.workers.dev/). Sign in with Discord for the full searchable history and saved prices where available. |
+| **Browse drops and past releases** | [Browse public releases](https://everfall-limited-watcher.itschase.workers.dev/). Sign in with Discord for the full searchable history and saved prices where available. |
 | **Set up alerts for a Discord server** | Open [Server Manager](https://everfall-limited-watcher.itschase.workers.dev/dashboard), select a server you manage, then follow [Discord setup](#discord-setup). |
 | **Run your own copy** | Follow [self-hosting](#set-up-your-own-environment). Start with a separate Discord application, test guild, and Cloudflare resources. |
 
@@ -89,6 +92,40 @@ The homepage shows recent releases. A direct `/history/{packageId}` URL can be s
 3. The sold-out car’s archive page and recorded gallery remain available. If a later check is blocked or incomplete, the Watcher keeps the last verified state rather than treating the interruption as another sell-out.
 
 </details>
+
+---
+
+## Using the archive
+
+### Find, inspect, and share a vehicle
+
+<details>
+<summary><strong>Screenshot: a sold-out vehicle’s archive page</strong></summary>
+
+<img src="docs/media/watcher-public-archive-detail.jpg" width="820" alt="Signed-out Monalisa archive detail showing package ID, a large vehicle photo, gallery thumbnails, and recorded status and dates">
+
+*The direct archive page keeps the gallery and package ID visible even after the car sells out.*
+
+</details>
+
+1. Open [Drop History](https://everfall-limited-watcher.itschase.workers.dev/history) and sign in with Discord if you want to search the full archive.
+2. Search by the vehicle name or the package number from an alert. If the name changed or a filter hides the result, search the number and start with **All**.
+3. Open the vehicle. The detail page keeps its gallery and metadata together even after it sells out. For comparison, see [the Monalisa archive record](https://everfall-limited-watcher.itschase.workers.dev/history/7872442).
+4. Share the vehicle’s direct link. Use the official store for buying decisions; a recorded price or stock label is not a checkout quote.
+
+| What you see | How to read it |
+| --- | --- |
+| **First Recorded** on a card / **First Detected** in a Discord preview | When the Watcher first saw that package. It may be later than the original release time. |
+| **Last Checked** on a card / **Last Verified** in a preview | A recorded timestamp for the item. The homepage may also show a separate, site-wide check time. Don’t read that newer clock as a change to every listing. |
+| **In Stock** | The latest recorded stock state for that item; stock can change before purchase. |
+| **Sold Out** | The item is not recorded as available. Its pictures and archive link can still be useful. |
+| **Showing the saved archive** | You’re viewing saved data because live history is unavailable. Newer releases may be missing. Retry when the control is available or check the store directly. |
+| **No price shown** | The viewer may not have access to a recorded price, or no verified price is available. A blank value is not zero. |
+
+> [!TIP]
+> A package ID is more reliable than a display name when reporting a mismatch. Include the number, the screen, and the time you saw it. Leave out order details, logins, and private messages.
+
+[How to read stock and prices](https://github.com/itschase/ef-limited/discussions/110) · [What the timestamps mean](https://github.com/itschase/ef-limited/discussions/114) · [Recovered and saved history](https://github.com/itschase/ef-limited/discussions/117)
 
 ---
 
@@ -157,6 +194,37 @@ Pick **Use existing mention roles** to name roles your server already owns, or *
 | `/add-role <@role>` / `/remove-role <@role>` | Change alert mention roles. |
 | `/check` | Request a store check, subject to safeguards. |
 | `/help` | Show configuration and available controls. |
+
+### Before you send anything
+
+<details>
+<summary><strong>Screenshot: the Live Widget tab on the Features page</strong></summary>
+
+<img src="docs/media/watcher-public-widget-tab.jpg" width="900" alt="Public Features page with the Live Widget tab selected, showing a sample Discord stock summary and recent releases">
+
+*The public preview shows layout and sample rendering. It does not deploy a Discord message or prove current availability.*
+
+</details>
+
+Use this order when setting up a new server. The most common mix-up is expecting permission checks, previews, or saved settings to post a message.
+
+| Action | What it does | Does it send something? |
+| --- | --- | --- |
+| **Check Permissions** | Checks the selected server and destination for supported actions. | No release alert. |
+| **Preview** | Renders an example with the selected template or listing. | No Discord message. |
+| **Save channel and roles** | Stores the destination and the roles for eligible future alerts. | Does not send a test alert or move older posts. |
+| **Deploy a live widget** | Creates a tracked summary message in the selected destination. | Yes; review the target before confirming. |
+| **Update Deployed Messages** | Updates the selected tracked posts with saved presentation settings. | Edits existing messages; it isn’t another storefront event. |
+| **Deploy Test Event** | Creates a labeled event in the selected Test server for the configured lifetime. | Yes, in that Test server only. |
+
+<details>
+<summary><strong>Worked setup: alerts in one channel, a widget in another</strong></summary>
+
+Choose an announcement channel in **Channel & Roles**, leaving mentions blank until you’ve verified it. Then open **Widgets**, choose the separate channel for your live summary, review its preview, and deploy it. If you later move the announcement channel, existing notices and the widget don’t follow it automatically. Move or replace the widget using its own controls. If one destination stops working, check that channel and its tracked post before rerunning anything elsewhere.
+
+</details>
+
+[Step-by-step setup Q&A](https://github.com/itschase/ef-limited/discussions/119) · [Permissions without Administrator](https://github.com/itschase/ef-limited/discussions/121) · [Announcement or widget?](https://github.com/itschase/ef-limited/discussions/128)
 
 ### Change or remove a setup
 
@@ -229,6 +297,19 @@ Version 1.3.12 checks for updates on launch, including after the normal three-ho
 - **Pages:** structured Shared, Home, Features, About, Privacy, and Terms editing with responsive previews, movable sections, icon choices, buttons, and optional content. Non-legal edits autosave per page and can be retried or discarded; Privacy and Terms require explicit **Review & publish**. Previewing does not publish a legal draft. The displayed check cadence is not a scheduler.
 - **Operations:** monitoring/dispatch status, permission checks, metadata overrides, gallery and widget media selection, template previews, retries, bot controls, and Test-server tools. The latest saved widget choice is separate from archive slot ordering.
 - **Member changelog:** members can read published releases after sign-in. Admins can review, edit, draft, publish, or withdraw a version. Saved website versions override the bundled version with the same ID, including withdrawals.
+
+### Where changes take effect
+
+| Change you made | Where users will see it | What to verify |
+| --- | --- | --- |
+| Edited a page draft | In the editor until it is published. | Preview at phone and desktop widths; review the intended page, then re-open the live route signed out. |
+| Saved an alert template | In previews and new output for that template. | Test the saved copy; use a scoped in-place update for existing messages when needed. |
+| Changed one listing’s metadata | In the views that use the effective listing record. | Compare the public card with the intended Discord presentation. Do not change a verified stock state to rewrite display copy. |
+| Used **Set Widget** | In layouts that use **Widget Slot**. | Check the selected artwork and preview, then refresh the tracked output where needed. The primary slot stays independent. |
+| Changed the expected scan cadence | In the site’s displayed timing and status context. | Update the actual store runner separately if you want a new schedule. |
+
+> [!NOTE]
+> **Preview, save, publish, and dispatch are different steps.** A valid preview shows how the content can look. It does not confirm that a site draft was published, a Discord message was delivered, or a vehicle is available.
 
 ## How it fits together
 
@@ -371,6 +452,14 @@ flowchart LR
 | **Check Permissions** | Inspects Discord readiness for a selected server without posting a test. |
 | **Update Deployed Messages** | Edits selected existing tracked Discord messages using saved configuration. Review scope before running; this is a write action. |
 | Protected `/cron` | Maintainer-managed runner entry point, not a health probe. Leave invocation to the configured runner or a deliberate test in an isolated environment. |
+
+### Troubleshoot one part at a time
+
+1. **Could the store be verified?** Check monitoring status and the last successful check. Keep last-known history intact if the storefront response was inconclusive.
+2. **Does the website show the same record?** Check the package ID and compare the homepage with the archive detail. A saved archive can stay available while live data is unhealthy.
+3. **Can Discord accept the action?** Check the destination, required permissions, and whether the tracked message still exists. Preview formatting separately from delivery.
+4. **What are you trying to fix?** Refresh one stale widget or announcement before retrying catalog-wide work. If only Windows presence is wrong, check the desktop connection and the verified public status first.
+5. **What evidence should you keep?** Note the time, affected surface, package ID, and expected versus actual output. For a repeatable bug, use [Issues](https://github.com/itschase/ef-limited/issues); for help interpreting a screen, use [Q&A](https://github.com/itschase/ef-limited/discussions/categories/q-a).
 
 ### Operations and usage
 
