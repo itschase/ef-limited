@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment, type MouseEvent } from "react";
+import { Fragment, type SyntheticEvent } from "react";
 import { CreatorContactCard } from "@/features/about/CreatorContactCard";
 import type { CreatorProfile, LegalPageContentConfig } from "@/lib/api";
 import { safePageDestination } from "../../../shared/pageSections";
@@ -30,8 +30,8 @@ function LegalBody({ text, previewMode }: { text: string; previewMode: boolean }
   })}</div>;
 }
 
-function selectEmail(event: MouseEvent<HTMLButtonElement>) {
-  const label = event.currentTarget.querySelector("span");
+function selectEmail(event: SyntheticEvent<HTMLSpanElement>) {
+  const label = event.currentTarget;
   const selection = label?.ownerDocument.defaultView?.getSelection();
   if (!label || !selection) return;
   const range = label.ownerDocument.createRange();
@@ -105,7 +105,7 @@ export function LegalPageSections({
                 {config.contactHeading ?? "Contact"}
               </h2>
               {config.contactText && <p className="whitespace-pre-line">{config.contactText}</p>}
-              {config.contactEmail && <p><button type="button" className="select-all cursor-text rounded text-left underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={selectEmail} title="Select email address"><span className="break-all">{config.contactEmail}</span></button></p>}
+              {config.contactEmail && <p><span role="button" tabIndex={0} className="select-all cursor-text break-all rounded underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={selectEmail} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectEmail(event); } }} title="Select email address">{config.contactEmail}</span></p>}
               {contactUrl && (previewMode ? <span className="underline underline-offset-4">{contactUrl}</span> : <a href={contactUrl} className="break-words underline underline-offset-4" target="_blank" rel="noopener noreferrer">{contactUrl}</a>)}
               <p className="mt-3">{previewMode ? <span className="underline">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</span> : <Link to={kind === "privacy" ? "/terms-of-service" : "/privacy-policy"} className="underline underline-offset-4">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</Link>}</p>
             </section>
