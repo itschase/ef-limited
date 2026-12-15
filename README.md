@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/media/presence-mark.png" width="72" height="72" alt=""></p>
 
-<h1 align="center">EF Limited</h1>
+<h1 align="center">Everfall Limited Watcher</h1>
 
 <p align="center"><strong>Follow limited vehicle drops. Keep the history.</strong></p>
 
@@ -12,15 +12,24 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-[![Use: Monitor drops + send alerts](https://img.shields.io/badge/Use-Monitor%20drops%20%2B%20send%20alerts-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)](#develop-and-deploy)
-[![Deploy: Cloudflare Workers](https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&labelColor=24283B&logo=cloudflare&logoColor=white)](#develop-and-deploy)
-[![Drop history: Browse archive](https://img.shields.io/badge/Drop%20history-Browse%20archive-315CA8?style=for-the-badge&labelColor=24283B)](https://everfall-limited-watcher.itschase.workers.dev/history)
-[![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
-![Alerts: Discord](https://img.shields.io/badge/Alerts-Discord-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
+<p align="center">
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/"><img alt="Live site: Latest drops" src="https://img.shields.io/badge/Live%20site-Latest%20drops-176B70?style=for-the-badge&amp;labelColor=24283B"></a>
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/dashboard"><img alt="Discord: Server setup" src="https://img.shields.io/badge/Discord-Server%20setup-4653A9?style=for-the-badge&amp;labelColor=24283B&amp;logo=discord&amp;logoColor=white"></a>
+  <a href="#develop-and-deploy"><img alt="CI: Node.js 24" src="https://img.shields.io/badge/CI-Node.js%2024-347E4C?style=for-the-badge&amp;labelColor=24283B&amp;logo=nodedotjs&amp;logoColor=white"></a>
+  <a href="#set-up-your-own-environment"><img alt="Deploy: Cloudflare Workers" src="https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&amp;labelColor=24283B&amp;logo=cloudflare&amp;logoColor=white"></a>
+  <a href="https://ko-fi.com/itschase"><img alt="kofi: buy me a coffee" src="https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge"></a>
+</p>
 
-EF Limited monitors the [Everfall Community](https://everfallcommunity.com/) Limited Cars store. It turns verified stock changes into Discord alerts, a searchable archive, and optional Windows presence. A listing stays in the archive after it sells out, including the details and photos recorded at release.
+<p align="center">
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/terms-of-service">Terms of Service</a> ·
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/privacy-policy">Privacy Policy</a> ·
+  <a href="https://everfall-limited-watcher.itschase.workers.dev/about">About the project</a>
+</p>
 
-> **Independent community project.** Maintained by [itschase](https://github.com/itschase), not affiliated with [Everfall](https://everfallcommunity.com/) or Tebex. EF Limited does not sell vehicles, reserve stock, or process checkout.
+Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the [Everfall store](https://store.everfallcommunity.com/category/limited-cars). It turns verified stock changes into Discord alerts, a searchable archive, and optional Windows presence. A listing stays in the archive after it sells out, including the details and photos recorded at release.
+
+> [!NOTE]
+> **Independent community project.** Maintained by [itschase](https://github.com/itschase). This is not an official [Everfall](https://everfall.net/) service or a Tebex product. The Watcher does not sell vehicles, reserve stock, or process checkout.
 
 ## On this page
 
@@ -28,7 +37,20 @@ EF Limited monitors the [Everfall Community](https://everfallcommunity.com/) Lim
 
 ## Start here
 
-**Players:** See the latest drops on the [live site](https://everfall-limited-watcher.itschase.workers.dev/) or sign in to search [Drop History](https://everfall-limited-watcher.itschase.workers.dev/history). **Discord server managers:** Follow the [Discord setup guide](#discord-setup) to install the bot and choose a channel. **Operators:** deploy a test copy before connecting a live Discord server or store runner.
+| If you want to… | Your first step |
+| --- | --- |
+| **Follow drops as a player** | [Browse public releases](https://everfall-limited-watcher.itschase.workers.dev/). Sign in with Discord for the full searchable history and saved prices where available. |
+| **Set up alerts for a Discord server** | Open [Server Manager](https://everfall-limited-watcher.itschase.workers.dev/dashboard), select a server you manage, then follow [Discord setup](#discord-setup). |
+| **Run your own copy** | Follow [self-hosting](#set-up-your-own-environment). Start with a separate Discord application, test guild, and Cloudflare resources. |
+
+<details>
+<summary><strong>What can I see without signing in?</strong></summary>
+
+The homepage shows recent releases. A direct `/history/{packageId}` URL can be shared without revealing member prices. Sign in for the full archive and eligible server settings. Windows personal activity is separate from website sign-in and Discord channel alerts.
+
+</details>
+
+### Choose the right surface
 
 | Goal | Where to start |
 | --- | --- |
@@ -79,10 +101,13 @@ The same store package may be renamed, repriced, or edited. As long as its packa
 
 ## Discord setup
 
-1. Use **Add to Discord** and authorize the bot for the target server.
-2. Sign in to the website with **Manage Server** or **Administrator** access. In **Dashboard → Channel & Roles**, choose the announcement channel and optional mention roles.
+1. Sign in to [Server Manager](https://everfall-limited-watcher.itschase.workers.dev/dashboard) with **Manage Server** or **Administrator** access. Select the server you manage, click **Invite Bot**, and review Discord’s requested permissions.
+2. In **Channel & Roles**, choose where release announcements should go. Add mention roles only if you want pings. Use **Check Permissions** to verify the destination without posting.
 3. Under **Widgets**, preview and explicitly deploy a live status widget. You can preview, refresh, move, or remove a tracked deployment.
 4. Under **Customizations**, optionally enable listing pins, widget pins, sticky placement, or Discord events. Saving settings does not send announcements, move widgets, or create events; enabled automation runs against verified state. Check permissions without sending anything.
+
+> [!IMPORTANT]
+> **Setup DMs are not release alerts.** When the on-screen notice is shown, continuing with **Invite Bot** authorizes the bot to DM the inviter for limited setup help. When enabled, this can include a welcome message and a delayed reminder if no alert channel has been configured. A direct Discord invite does not by itself authorize those DMs. Release alerts still go to the Discord channel you configure. See the [Terms of Service](https://everfall-limited-watcher.itschase.workers.dev/terms-of-service) and [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy).
 
 The [guild invite](src/shared/discordInstall.ts) requests guild-install permissions for the complete feature set, including roles, events, threads and pins. What the bot can actually do depends on the destination channel, per-channel overrides, and role hierarchy. You do not need to grant Administrator to test a normal alert.
 
@@ -103,6 +128,12 @@ Pick **Use existing mention roles** to name roles your server already owns, or *
 | `/add-role <@role>` / `/remove-role <@role>` | Change alert mention roles. |
 | `/check` | Request a store check, subject to safeguards. |
 | `/help` | Show configuration and available controls. |
+
+### Change or remove a setup
+
+- **Move alerts:** select a new announcement channel. This changes where future alerts go; it does not move existing posts.
+- **Move a widget:** use its explicit deployment controls. A live widget is tracked separately from the announcement channel.
+- **Remove and reinstall:** configure the channel, roles, and widgets again. Verified removal clears the old setup; it does not delete already-posted Discord messages.
 
 ### Templates, widgets, and artwork
 
@@ -190,9 +221,29 @@ Version 1.3.12 checks for updates on launch, including after the normal three-ho
 
 The hosted Watcher is ready to use as a member or server manager. The steps below are for an operator deploying a separate copy. Start with a test Discord server and separate Cloudflare resources; do not reuse the production IDs or seed data from this checkout.
 
+### Runtime requirements
+
+| Where | Use |
+| --- | --- |
+| **Web development, builds, and CI** | Use **Node.js 24** with npm to match [GitHub Actions](.github/workflows/deploy.yml). Node.js 26 is **not** required by the workflow. |
+| **Cloudflare production** | Runs on **Cloudflare Workers**, not on a Node.js server. Use the checked-in [Bun version](.bun-version) for frozen-lockfile build parity. |
+| **Store runner** | Python and Chromium; use the versions and setup in the [store monitor workflow](.github/workflows/store-monitor.yml). |
+| **Windows Presence** | Its own installer requirements: x64 **Node.js 22 or later** and **.NET Framework 4.x**. See the [Windows guide](desktop/windows/README.md). |
+
 ### 1. Run the site locally
 
-Install Node.js 24+ and npm. Clone [itschase/ef-limited](https://github.com/itschase/ef-limited), run `npm ci` and `npm run dev`, then open `http://localhost:3000`. The Node/Vite preview uses a local SQLite adapter and local compatibility bindings. It is for browsing and fixture-based development; it is not a production store monitor or a substitute for the Workers runtime.
+```sh
+git clone https://github.com/itschase/ef-limited.git
+cd ef-limited
+node --version
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000`. The Node/Vite preview uses a local SQLite adapter and local compatibility bindings. Use it to browse and test fixtures. It is not a production store monitor or a substitute for the Workers runtime.
+
+> [!CAUTION]
+> Do not point a local or staging project at production bindings or Discord destinations. A passing build is not evidence that Discord permissions, OAuth callbacks, or real alerts are configured.
 
 ### 2. Register your Discord application
 
@@ -253,6 +304,9 @@ Only the bot operator should follow the [pairing and key-rotation guide](desktop
 
 ## Advanced workflows and implementation
 
+<details>
+<summary><strong>From storefront verification to Discord delivery</strong></summary>
+
 ### Verification, delivery, and recovery
 
 ```mermaid
@@ -275,6 +329,8 @@ flowchart LR
 - **Scoped Discord rendering.** Announcement templates can use tokens such as `{vehicle_name}`, `{short_description}`, `{features}`, and `{last_verified}`; widgets use values such as `{active_count}`, `{recent_releases}`, and `{last_successful_check}`. The [template variable catalog](src/shared/variables.ts) records supported scopes. Do not assume a Windows activity token works in the website template editor. Text is normalized, mentions are controlled, and payloads are checked against Discord limits.
 - **Recovery without reposting.** Use a scoped automation retry after resolving permissions, or refresh an existing deployment after adjusting presentation. A manual edit is not a fresh store observation. A Discord event test is separately published into the designated Test server and cannot confirm live store behavior.
 
+</details>
+
 ### Read-only signals versus actions
 
 | Endpoint or control | What it tells you or does |
@@ -289,6 +345,9 @@ flowchart LR
 
 ### Operations and usage
 
+<details>
+<summary><strong>Troubleshooting by symptom</strong></summary>
+
 | Symptom | What to check first |
 | --- | --- |
 | Sign-in loop or Discord callback error | Compare public origin and redirect URI, including scheme and path. Verify that app ID and client secret belong to the same environment. |
@@ -302,11 +361,13 @@ flowchart LR
 
 Monitor Workers invocations, D1 rows read/written, Durable Object request counts and R2 operations separately in Cloudflare. Rows read measure database work, not visitors. A Worker resource error is not evidence that a D1 daily quota was exhausted. For a spike, group by Worker and time window before attributing it to monitoring or caching. Old logs and older usage windows should not be mistaken for a current outage.
 
+</details>
+
 ---
 
 ## Develop and deploy
 
-Use Node.js **24+** for repository development, then run these checks before proposing a change.
+Use **Node.js 24** to reproduce the web CI environment. Run these checks before proposing code changes.
 
 ```sh
 npm run lint
@@ -324,3 +385,10 @@ npm run check:worker
 - For bundled member release notes, edit the marked website section of [CHANGELOG.md](CHANGELOG.md) and run `npm run changelog:generate`. Commit both the source and its generated catalog. Use the next version rather than overwriting member release history.
 
 Read the [validation notes directory](docs/validation/) for scoped test evidence and operational follow-ups. Use a visible source change and an exact release tag to distinguish fixes in source from fixes shipped to Windows. A GitHub repository rename does not rename storage buckets, Discord app IDs, Worker routes, or the installed Windows executable. UI foundations are adapted from [shadcn-admin](https://github.com/satnaing/shadcn-admin) (MIT); upstream attribution is separate from the EF Limited maintainer identity.
+
+
+## Support and policies
+
+- **Project help:** [Open a GitHub issue](https://github.com/itschase/ef-limited/issues) with the affected page or Discord action, the expected result, what happened, and the approximate time. Remove tokens, private messages, and anything else sensitive before attaching logs or screenshots.
+- **Privacy requests:** Follow the contact instructions on the [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy). Do not post personal details in a public issue.
+- **Service terms:** Read the [Terms of Service](https://everfall-limited-watcher.itschase.workers.dev/terms-of-service) for service availability, Discord messaging, and purchase boundaries.
