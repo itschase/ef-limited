@@ -17,6 +17,7 @@
   <a href="https://everfall-limited-watcher.itschase.workers.dev/dashboard"><img alt="Discord: Server setup" src="https://img.shields.io/badge/Discord-Server%20setup-4653A9?style=for-the-badge&amp;labelColor=24283B&amp;logo=discord&amp;logoColor=white"></a>
   <a href="#develop-and-deploy"><img alt="CI: Node.js 24" src="https://img.shields.io/badge/CI-Node.js%2024-347E4C?style=for-the-badge&amp;labelColor=24283B&amp;logo=nodedotjs&amp;logoColor=white"></a>
   <a href="#set-up-your-own-environment"><img alt="Deploy: Cloudflare Workers" src="https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&amp;labelColor=24283B&amp;logo=cloudflare&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="Source license: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/Source%20license-PolyForm%20Noncommercial%201.0.0-654B94?style=for-the-badge&amp;labelColor=24283B"></a>
   <a href="https://ko-fi.com/itschase"><img alt="kofi: buy me a coffee" src="https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge"></a>
 </p>
 
@@ -33,7 +34,7 @@ Everfall Limited Watcher (EF Limited) monitors the Limited Cars category on the 
 
 ## On this page
 
-[Live screenshots](#a-look-at-the-live-site) · [Quick start](#start-here) · [Using the archive](#using-the-archive) · [Stock and badges](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing) · [Help and policies](#support-and-policies)
+[Live screenshots](#a-look-at-the-live-site) · [Quick start](#start-here) · [Using the archive](#using-the-archive) · [Stock and badges](#from-the-store-to-the-archive) · [Discord](#discord-setup) · [Windows](#ef-limited-presence-for-windows) · [Design and admin](#website-design-and-admin-tools) · [Self-hosting](#set-up-your-own-environment) · [Technical workflows](#advanced-workflows-and-implementation) · [Development](#develop-and-deploy) · [Contribute](#contributing) · [License](#license) · [Help and policies](#support-and-policies)
 
 ## A look at the live site
 
@@ -528,6 +529,14 @@ A useful first pull request can be small: improve setup instructions, add a fixt
 
 > [!NOTE]
 > I’m [itschase](https://github.com/itschase). I built Everfall Limited Watcher for my own use and maintain it around that workflow. You’re welcome to use the hosted tool, fork the repository on GitHub, and send fixes or improvements. It’s a personal project rather than a managed service: outside setups are not guaranteed support, compatibility, or ongoing availability.
+
+## License
+
+Everfall Limited Watcher is **source-available**. The original software that the maintainers have the right to license is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, self-host, and share covered code for purposes permitted by that license. Commercial use outside those terms requires separate written permission from [itschase](https://github.com/itschase). The license text controls, including its provisions for certain organizations and its notice requirements.
+
+Required Notice: Copyright © 2026 itschase (https://github.com/itschase)
+
+The software license does not grant rights to the project’s branding, Everfall’s names or marks, store listings or media, Discord assets, or any other third-party material. Third-party code keeps its applicable licenses and notices; see [Third-party notices](THIRD_PARTY_NOTICES.md). The official hosted service is governed separately by its [Terms of Service](https://everfall-limited-watcher.itschase.workers.dev/terms-of-service) and [Privacy Policy](https://everfall-limited-watcher.itschase.workers.dev/privacy-policy).
 
 ## Support and policies
 
