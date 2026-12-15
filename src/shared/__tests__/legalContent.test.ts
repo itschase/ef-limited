@@ -10,6 +10,8 @@ import { createLocalD1 } from "../../localD1";
 import { createSessionToken } from "../../admin";
 import { handleApiRequest } from "../../api";
 import { getPresentationConfig, savePresentationPages } from "../../kv";
+import { editorBundle, projectPublicSite, publicSiteView, type SiteEditorState } from "../../publicSitePublication";
+import { createDefaultPresentationConfig } from "../presentation";
 
 test("legal migration upgrades exact built-ins and preserves customized documents idempotently", () => {
   const upgraded = normalizeSitePagesConfig({ privacy: LEGACY_LEGAL_CONTENT.privacy, terms: LEGACY_LEGAL_CONTENT.terms });
@@ -125,4 +127,20 @@ test("admin publication rejects truncated legal content before any write and nev
     assert.equal(res?.status, 200);
     assert.equal((await getPresentationConfig(env)).pages!.site.footerText, "Published test footer");
   } finally { globalThis.fetch = beforeFetch; db.close(); }
+});
+
+test("approved legal defaults update verified public snapshots without publishing or overwriting drafts", () => {
+  const prior = projectPublicSite(createDefaultPresentationConfig());
+  prior.pages.terms = structuredClone(LEGACY_LEGAL_CONTENT.terms);
+  prior.pages.privacy = structuredClone(LEGACY_LEGAL_CONTENT.privacy);
+  const draftPages = structuredClone(prior.pages);
+  draftPages.privacy.sections[0].body = "Unpublished owner-authored detail";
+  const state = { published: prior, draft: { pages: draftPages, hero: prior.hero } } as SiteEditorState;
+  const view = publicSiteView(prior);
+  assert.equal(view.pages.privacy.contactEmail, "privacy@itschase.net");
+  assert.deepEqual(view.pages.terms.sections, DEFAULT_LEGAL_CONTENT.terms.sections);
+  assert.equal(prior.pages.privacy.contactEmail, LEGACY_LEGAL_CONTENT.privacy.contactEmail);
+  assert.deepEqual(view.pages.about, prior.pages.about);
+  assert.equal(editorBundle(state).pages!.privacy.sections[0].body, "Unpublished owner-authored detail");
+  assert.notEqual(view.pages.privacy.sections[0].body, "Unpublished owner-authored detail");
 });
