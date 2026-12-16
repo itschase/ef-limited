@@ -1,0 +1,8 @@
+# Native History and vehicle detail parity
+
+Studio's standard view uses the existing History rendering. The Page Sections editor and the experimental graph composition are separate; the experimental view is not a substitute for the real archive. The public route, existing copy, and data contracts are unchanged.
+
+- **History:** The anonymous preview displays the native sign-in gate and never loads member-only history or prices. An authorized signed-in editor can switch to a member view and use the existing filters, search, cards, and paging. Preview changes stay inside the canvas. The signed-in preview reuses the archive content, not the operational workspace chrome; admin tools and outbound links are inert or omitted.
+- **Vehicle details:** Select a listed vehicle or enter a numeric package ID. This uses the real public vehicle-detail endpoint for a guest preview, with no credentials. The gallery, selected image, description, state and timeline render through the same components as the site. A missing ID uses the real missing-state layout. The saved-draft preview opens privately in a separate tab, with the selected package ID and the visitor view.
+- **Appearance:** The existing History-specific inspector fields apply to the native draft instead of the approximate graph. Text and visibility changes still require an explicit edit and the existing save/publication process. Links, API filters, stock state, prices and access policy are not editable presentation fields.
+- **Evidence:** Run `docs/ideas153/history-live-preview-parity.cjs` for a read-only live versus local browser comparison. The browser fixture never uses a signed-in production account. Preview branch code is not itself a deployment or publication.

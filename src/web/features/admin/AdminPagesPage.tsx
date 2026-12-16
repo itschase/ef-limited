@@ -81,6 +81,9 @@ import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExampl
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
 import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
+import { StudioHistoryFrame } from "./StudioHistoryFrame";
+import { HistoryStudioReference } from "@/features/history/HistoryPage";
+import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { StudioChangelogReference, StudioLegalReference } from "./StudioPolicyReference";
 import type { PublicReleaseNote } from "../../../shared/releaseNotes";
 import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
@@ -1562,6 +1565,18 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 if (graphDirty || saveMutation.isPending) return;
                 setActiveTab(page === "changelog" ? "site" : page);
                 setEditorMode("sections");
+              }}
+              nativeHistoryPreview={({ route, source, audience, packageId, graph, frame }) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                const detail = route === "history_detail";
+                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
+                  <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId}
+                    publicOrigin={livePresentation?.publicOrigin}
+                    historyPresentation={resolveHistoryNativePresentation("published", graph)}
+                    readOnlyShell={{ graph, creator: legalPreviewSession?.creatorProfile,
+                      currentPath: detail && packageId ? "/history/" + packageId : "/history" }} />
+                </StudioHistoryFrame>;
               }}
               legacyCustomPage={(route, source) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;

@@ -34,6 +34,8 @@ interface VehicleDetailCardProps {
   closeLabel?: string;
   historyPresentation?: ReturnType<typeof import("../../../shared/historyNativePresentation").resolveHistoryNativePresentation>;
   isAdmin?: boolean;
+  readOnly?: boolean;
+  showMemberPrice?: boolean;
   className?: string;
 }
 
@@ -43,6 +45,8 @@ export function VehicleDetailCard({
   closeLabel = "Back to Limited Drop History",
   historyPresentation,
   isAdmin = false,
+  readOnly = false,
+  showMemberPrice = true,
   className,
 }: VehicleDetailCardProps) {
   const copy = historyPresentation?.detail;
@@ -115,7 +119,8 @@ export function VehicleDetailCard({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={handleCopyId}
+                    onClick={readOnly ? undefined : handleCopyId}
+                    aria-disabled={readOnly || undefined}
                     className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-zinc-900/80 px-2.5 py-1 font-mono text-xs text-zinc-300 transition hover:border-zinc-600 hover:text-white cursor-pointer"
                   >
                     {copiedId ? (
@@ -278,7 +283,7 @@ export function VehicleDetailCard({
                   listing.isAvailable ? "text-emerald-400" : "text-red-400"
                 )}
               >
-                {listing.isAvailable ? (copy?.("history-detail-badge","availableLabel") ?? "Available in Store") : (copy?.("history-detail-badge","soldOutLabel") ?? "Sold Out")}<ListingPrice id={listing.id} inStock={listing.isAvailable} inline />
+                {listing.isAvailable ? (copy?.("history-detail-badge","availableLabel") ?? "Available in Store") : (copy?.("history-detail-badge","soldOutLabel") ?? "Sold Out")}{showMemberPrice && <ListingPrice id={listing.id} inStock={listing.isAvailable} inline />}
               </p>
             </div>
             <div>
@@ -352,8 +357,9 @@ export function VehicleDetailCard({
               )}
 
               <a
+                aria-disabled={readOnly || undefined}
                 href={
-                  listing.isAvailable
+                  readOnly ? undefined : listing.isAvailable
                     ? listingUrl
                     : "https://store.everfallcommunity.com/"
                 }
