@@ -71,10 +71,18 @@ const origin = 'http://127.0.0.1:' + port;
     await page.locator('[aria-label="Baseline native Home page"] main').waitFor();
     await page.locator('[aria-label="Draft native Home page"] main').waitFor();
     await page.getByRole('button',{name:'Compare',exact:true}).click();
+    await page.getByText('Preview scenarios',{exact:true}).click();
+    await page.getByRole('button',{name:'Loading',exact:true}).click();
+    await page.getByText('Simulated preview',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Experimental composition',{exact:true}).count(),0);
+    await page.getByTitle('Mobile 375px',{exact:true}).click();
     await page.getByLabel('Route and document').click();
     await page.getByRole('option',{name:/^\/features/}).click();
     const featureFrame=page.frameLocator('iframe[title="Native Features page preview"]');
     await featureFrame.locator('main').waitFor();
+    await page.getByText('Native preview',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Simulated preview',{exact:true}).count(),0);
+    assert.equal(await featureFrame.locator('html').evaluate(el=>el.ownerDocument.defaultView.innerWidth),375);
     assert.equal(new URL(page.url()).searchParams.get('studioRoute'),'route-features');
     await page.reload({waitUntil:'domcontentloaded'});
     await featureFrame.locator('main').waitFor();
@@ -96,8 +104,32 @@ const origin = 'http://127.0.0.1:' + port;
     await go('/admin/pages?savedPreview=route-history-detail&vehicle=not-an-id');
     await page.frameLocator('iframe[title="Native vehicle detail preview"]').getByRole('heading',{name:'Invalid Package ID',exact:true}).waitFor();
     assert.equal(publicDetailReads.length,beforeMalformed,'malformed saved package never fetches fallback vehicle data');
+    // Simulate a valid local crash backup with an authored edit and real undo entry.
+    const {migratePresentationToGraph}=require('../../src/shared/graphMigration.ts');
+    const {executeUpdateNode}=require('../../src/shared/graphCommands.ts');
+    const originalGraph=migratePresentationToGraph(bundle);
+    const backupEdit=executeUpdateNode(originalGraph,{
+      documentId:'doc-home',nodeId:'home-listings-section',label:'Fixture recovered edit',
+      patchProps:{sectionTitle:'Recovered fixture heading',homeReleaseTitleAuthored:true},
+    });
+    assert.ok(backupEdit.ok && backupEdit.historyEntry);
+    await page.evaluate(payload=>localStorage.setItem('ef-studio-recovery-v3:123456789012345678',JSON.stringify(payload)),{
+      routeId:'route-home',baseRevision:1,documentRevision:backupEdit.graph.documentRevision,savedAt:1796000000000,
+      graph:backupEdit.graph,undo:[backupEdit.historyEntry],redo:[],
+    });
+    await go('/admin/pages?mode=studio&studioRoute=route-home');
+    await home.locator('main').waitFor();
+    await page.getByText('Preview scenarios',{exact:true}).click();
+    await page.getByRole('button',{name:'Loading',exact:true}).click();
+    await page.getByText('Simulated preview',{exact:true}).waitFor();
+    await page.getByTitle('Mobile 375px',{exact:true}).click();
+    await page.getByRole('button',{name:'Sandbox and draft recovery',exact:true}).click();
+    await page.getByRole('button',{name:'Restore Backup',exact:true}).click();
+    await page.getByText('Native preview',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Undo: Fixture recovered edit',exact:true}).waitFor();
+    assert.equal(await frame.locator('html').evaluate(el=>el.ownerDocument.defaultView.innerWidth),375);
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errors,[]);
-    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home guest identity and Compare, route-preserving reload/Back to Studio, live link and private saved-draft tab, no mutations.');
+    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home guest identity and Compare, route-preserving reload/Back to Studio, live link and private saved-draft tab, simulation navigation and recovery reset retained Mobile and Undo, no mutations.');
   } finally { await browser?.close(); server.httpServer?.closeAllConnections(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });

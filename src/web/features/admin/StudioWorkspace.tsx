@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
   Columns2,
@@ -332,7 +333,7 @@ export function StudioWorkspace({
   const errorAnchor = errorKind && activeDocument?.id === workingGraph.errorVariants[errorKind]?.documentId
     ? getNativeErrorLayoutAnchor(workingGraph, errorKind) : undefined;
   const [showErrorDocumentByRoute, setShowErrorDocumentByRoute] = useState<Record<string, boolean>>({});
-  const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId]);
+  const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId] && previewState === "default");
   const [detailId, setDetailId] = useState(() => typeof window === "undefined" ? ""
     : historyPackageId(new URLSearchParams(window.location.search).get("vehicle")) ?? "");
   const [enteredHistoryId, setEnteredHistoryId] = useState("");
@@ -581,17 +582,47 @@ export function StudioWorkspace({
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
   const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
-  const experimentalCanvas = Boolean((builtInKey || nativeCustom) && !nativeCanvas && !candidateGraph && !workingGraph.isSyntheticSandbox);
   const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
     nativeChangelog || editorialPage || errorAnchor || nativeCustom);
-  const returnToNative = () => {
+  const previewMode = resolveStudioPreviewMode({
+    componentComparison: Boolean(candidateGraph), sandbox: Boolean(workingGraph.isSyntheticSandbox),
+    native: nativeCanvas, nativeAvailable: canReturnToNative, builtIn: Boolean(builtInKey),
+    explicitComposition: (builtInKey === "home" && showHomeComposition) ||
+      (builtInKey === "features" && showFeaturesComposition) ||
+      (Boolean(nativeHistoryRoute) && showHistoryComposition) ||
+      (builtInKey === "changelog" && showChangelogComposition) ||
+      Boolean(editorialPage && editorialCompositionByRoute[activeRouteId]) ||
+      Boolean(errorAnchor && showErrorDocumentByRoute[activeRouteId]),
+    runtimeState: previewState,
+  });
+  const previewModeLabel = {
+    component: "Component comparison", sandbox: "Sandbox", native: "Native preview",
+    simulation: "Simulated preview", experimental: "Experimental composition",
+    composition: "Studio composition", custom: "Custom layout",
+  }[previewMode];
+  const compositionWarning = previewMode === "experimental" || previewMode === "composition" || previewMode === "simulation";
+  const resetPreviewMode = useCallback(() => {
     setShowHomeComposition(false);
     setShowFeaturesComposition(false);
     setShowHistoryComposition(false);
     setShowChangelogComposition(false);
-    setEditorialCompositionByRoute(current => ({ ...current, [activeRouteId]: false }));
-    setShowErrorDocumentByRoute(current => ({ ...current, [activeRouteId]: false }));
+    setEditorialCompositionByRoute({});
+    setShowErrorDocumentByRoute({});
     setPreviewState("default");
+    setSimulatedNowMs(undefined);
+    setSimulateServerContext(false);
+  }, []);
+  const previewRoute = useRef({ id: activeRouteId, sandbox: Boolean(workingGraph.isSyntheticSandbox) });
+  useEffect(() => {
+    const sandbox = Boolean(workingGraph.isSyntheticSandbox);
+    if (previewRoute.current.id === activeRouteId && previewRoute.current.sandbox === sandbox) return;
+    previewRoute.current = { id: activeRouteId, sandbox };
+    resetPreviewMode();
+    // Keep compatible role and framing preferences. This does not touch draft/history.
+    if (editorialPage || builtInKey === "features" || nativeCustom) setPreviewAudience("anonymous");
+  }, [activeRouteId, workingGraph.isSyntheticSandbox, resetPreviewMode, editorialPage, builtInKey, nativeCustom]);
+  const returnToNative = () => {
+    resetPreviewMode();
     if (editorialPage || builtInKey === "features" || nativeCustom || (activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience)))
       setPreviewAudience("anonymous");
   };
@@ -1045,9 +1076,8 @@ export function StudioWorkspace({
                 Previewing <strong className="font-mono text-zinc-100">{activeRoute?.path || "/"}</strong> ·{" "}
                 {previewAudience} · {previewState} ({previewWidth === "fluid" ? "fits canvas" : `${previewWidth}px`})
               </span>
-              {activeRoute && <Badge variant="outline" className={experimentalCanvas ? "border-amber-500/50 text-amber-200" : "text-zinc-200"}>
-                {candidateGraph ? "Component comparison" : workingGraph.isSyntheticSandbox ? "Sandbox"
-                  : nativeCanvas ? "Native preview" : experimentalCanvas ? "Experimental composition" : "Custom layout"}
+              {activeRoute && <Badge variant="outline" className={compositionWarning ? "border-amber-500/50 text-amber-200" : "text-zinc-200"}>
+                {previewModeLabel}
               </Badge>}
               {savedPreviewHref && <a href={savedPreviewHref} target="_blank" rel="noopener noreferrer"
                 className="rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
@@ -1062,14 +1092,15 @@ export function StudioWorkspace({
               )}
             </div>
 
-            {experimentalCanvas && (
+            {compositionWarning && (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                 <p role="status"><strong>Preview only.</strong> This model can look different from the live page.
-                  On built-in pages, only supported native fields affect what publishes.</p>
+                  {previewMode === "simulation" ? " The selected role or state is a simulation, not the live page." :
+                    " On built-in pages, only supported native fields affect what publishes."}</p>
                 {canReturnToNative && <Button type="button" size="sm" variant="outline" onClick={returnToNative}>Return to native preview</Button>}
               </div>
             )}
-            {activeRoute && !workingGraph.isSyntheticSandbox && !experimentalCanvas && (
+            {activeRoute && !workingGraph.isSyntheticSandbox && !compositionWarning && (
               <p className="mb-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                 {!activeRoute.builtInKey
                   ? "Custom page: the public page reads this page's published layout."
@@ -1842,6 +1873,8 @@ export function StudioWorkspace({
         onRestoreLocalBackup={() => {
           if (!localRecovery?.graph || localRecovery.graph.isSyntheticSandbox) return;
           setSelectedNodeId(null);
+          resetPreviewMode();
+          setPreviewAudience("anonymous");
           setActiveRouteId(localRecovery.routeId);
           setUndoStack(localRecovery.undo);
           setRedoStack(localRecovery.redo);
