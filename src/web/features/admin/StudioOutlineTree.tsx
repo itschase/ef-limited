@@ -497,7 +497,7 @@ export function StudioOutlineTree({
   const salvagedList = doc ? Object.values(doc.salvagedNodes || {}) : [];
 
   return (
-    <div className="flex h-full flex-col gap-3 rounded-xl border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
       {/* Route Selector */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-200">
@@ -631,7 +631,7 @@ export function StudioOutlineTree({
       <div role="status" className="text-xs text-muted-foreground empty:hidden">{notice}</div>
 
       {/* Tree */}
-      <div ref={treeRef} role="tree" aria-label="Document structure outline" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto thin-scrollbar pr-1">
+      <div ref={treeRef} role="tree" aria-label="Document structure outline" className="min-w-0 space-y-0.5 pr-1">
         {doc && doc.rootNodeIds.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
             Blank document (0 root elements). Add a primitive above.
@@ -642,7 +642,7 @@ export function StudioOutlineTree({
       </div>
 
       {stateRoots.length > 0 && (
-        <section aria-label={`State-only elements: ${previewState}`} className="max-h-44 overflow-auto border-t border-border pt-2">
+        <section aria-label={`State-only elements: ${previewState}`} className="border-t border-border pt-2">
           <h3 className="px-2 text-xs font-medium">State-only elements: {previewState}</h3>
           {renderStateOutline(stateRoots)}
         </section>
@@ -852,7 +852,7 @@ export function StudioOutlineTree({
           <div className="text-[11px] font-medium text-amber-300">
             Salvaged Elements ({salvagedList.length})
           </div>
-          <div className="max-h-24 space-y-1 overflow-y-auto thin-scrollbar">
+          <div className="space-y-1">
             {salvagedList.map((entry) => (
               <div
                 key={entry.node.id}

@@ -127,7 +127,106 @@ const frame='iframe[title^="Public page preview at"]';
   await home.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('studioRoute'),'route-home');
   assert.equal(new URL(page.url()).searchParams.get('vehicle'),null);
-  assert.deepEqual(detailReads,[]);
+  // On short desktop, scroll the sidebars by keyboard without scrolling the
+  // surrounding page, the other sidebar, or the actual native page frame.
+  await page.setViewportSize({width:1840,height:560});
+  const outlinePanel=page.getByRole('complementary',{name:'Page outline'});
+  const inspector=page.getByRole('complementary',{name:'Editor inspector'});
+  const panelBounds=locator=>locator.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return {top:box.top,bottom:box.bottom,client:el.clientHeight,total:el.scrollHeight,tab:el.getAttribute('tabindex')};
+  });
+  await outlinePanel.scrollIntoViewIfNeeded();
+  await inspector.focus();
+  assert.equal((await panelBounds(inspector)).tab,'0');
+  assert.equal((await panelBounds(outlinePanel)).tab,'0');
+  await page.waitForFunction(()=>document.querySelector('aside[aria-label="Editor inspector"]').getBoundingClientRect().bottom<=innerHeight);
+  const short=await panelBounds(inspector);
+  assert.ok(short.total>short.client && short.bottom<=560 && short.top>=64,JSON.stringify(short));
+  const offsets=()=>page.evaluate(selector=>({
+    outer:document.scrollingElement.scrollTop,
+    outline:document.querySelector('aside[aria-label="Page outline"]').scrollTop,
+    inspect:document.querySelector('aside[aria-label="Editor inspector"]').scrollTop,
+    frame:document.querySelector(selector).contentWindow.scrollY,
+    width:document.querySelector(selector).contentWindow.innerWidth
+  }),frame);
+  async function settledOffsets(){
+    // Chromium animates keyboard page scrolling even with reduced motion.
+    let previous='', steady=0;
+    for(let i=0;i<24;i++){
+      const current=await offsets(), signature=JSON.stringify(current);
+      steady=signature===previous?steady+1:0;
+      if(steady===3)return current;
+      previous=signature;
+      await new Promise(resolve=>setTimeout(resolve,60));
+    }
+    throw new Error('Viewport scroll did not settle');
+  }
+  const inspectorStart=await settledOffsets();
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(label=>document.querySelector('aside[aria-label="'+label+'"]').scrollTop>0,'Editor inspector');
+  const inspectorEnd=await settledOffsets();
+  assert.ok(inspectorEnd.inspect>inspectorStart.inspect);
+  assert.deepEqual({...inspectorEnd,inspect:inspectorStart.inspect},inspectorStart);
+  await page.keyboard.press('Tab');
+  assert.ok(await inspector.evaluate(el=>el.contains(document.activeElement) && el!==document.activeElement));
+  await outlinePanel.focus();
+  const outlineStart=await settledOffsets();
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(label=>document.querySelector('aside[aria-label="'+label+'"]').scrollTop>0,'Page outline');
+  const outlineEnd=await settledOffsets();
+  assert.ok(outlineEnd.outline>outlineStart.outline);
+  assert.deepEqual({...outlineEnd,outline:outlineStart.outline},outlineStart);
+  // The native Compare embeds already scroll themselves, so their labeled
+  // cards must not introduce a second vertical scroller or tab stop.
+  await chooseRoute(/^\/features/);
+  const outlineDuringDialog=page.locator('aside[aria-label="Page outline"]');
+  const opener=outlineDuringDialog.locator('[data-tree-node-id]').first();
+  await opener.focus();
+  await opener.press('Control+k');
+  const finder=page.getByRole('dialog',{name:'Studio Quick Finder'});
+  await finder.waitFor();
+  await outlineDuringDialog.evaluate(el=>{el.scrollTop=el.scrollHeight});
+  assert.equal(await opener.evaluate(el=>
+    el.getBoundingClientRect().bottom<=el.closest('aside').getBoundingClientRect().top),true,'opener starts clipped');
+  await finder.getByRole('textbox').press('Escape');
+  await finder.waitFor({state:'hidden'});
+  assert.equal(await opener.evaluate(el=>{
+    const node=el.getBoundingClientRect(),panel=el.closest('aside').getBoundingClientRect();
+    return el===document.activeElement&&node.top>=Math.max(64,panel.top)&&node.bottom<=Math.min(innerHeight,panel.bottom);
+  }),true,'Escape restores visible focus, not only DOM focus');
+  await viewBtn('Tablet 768px').press('Enter');
+  await page.getByRole('button',{name:'Compare',exact:true}).click();
+  const baseCompare=page.getByRole('region',{name:'Published',exact:true});
+  const workCompare=page.getByRole('region',{name:'Working Draft',exact:true});
+  const compareFrame=panel=>panel.frameLocator('iframe[title="Native Features page preview"]');
+  for(const panel of [baseCompare,workCompare]){
+    const content=compareFrame(panel).locator('main');
+    await content.waitFor();
+    assert.equal(await panel.evaluate(el=>getComputedStyle(el).overflowY),'visible');
+    assert.equal(await panel.getAttribute('tabindex'),null);
+    assert.equal(await content.evaluate(el=>el.ownerDocument.defaultView.innerWidth),768);
+  }
+  const outerCompare=await page.evaluate(()=>document.scrollingElement.scrollTop);
+  await compareFrame(baseCompare).locator('main').evaluate(el=>el.ownerDocument.defaultView.scrollTo(0,250));
+  await compareFrame(baseCompare).locator('main').evaluate(el=>{
+    if(el.ownerDocument.defaultView.scrollY===0)throw new Error('Native Compare frame did not scroll');
+  });
+  assert.equal(await compareFrame(workCompare).locator('main').evaluate(el=>el.ownerDocument.defaultView.scrollY),0);
+  assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),outerCompare);
+  await page.getByRole('button',{name:'Compare',exact:true}).click();
+  await page.setViewportSize({width:375,height:812});
+  await page.waitForFunction(()=>[...document.querySelectorAll('aside[tabindex="0"]')].every(el=>
+    !['Page outline','Editor inspector'].includes(el.getAttribute('aria-label'))));
+  for(const panel of [outlinePanel,inspector]) {
+    assert.equal(await panel.evaluate(el=>getComputedStyle(el).overflowY),'visible');
+    assert.equal(await panel.evaluate(el=>el.clientHeight+1>=el.scrollHeight),true);
+  }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // Very short desktop recovers the same normal-flow layout.
+  await page.setViewportSize({width:1840,height:400});
+  assert.equal(await inspector.evaluate(el=>getComputedStyle(el).overflowY),'visible');
+  console.log('PASS desktop keyboard side-panel scrolling is local; mobile and very short windows use document scrolling.');  assert.deepEqual(detailReads,[]);
   assert.deepEqual(writes,[]); assert.deepEqual(faults,[]);
   console.log('PASS per-route camera and selection, same true CSS viewport in Fit/Actual, separate account settings, stale fallback, saved isolation and no graph or API writes.');
  }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}

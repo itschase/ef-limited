@@ -157,6 +157,71 @@ function StudioNativeComparison({
   );
 }
 
+function useScrollablePanel<T extends HTMLElement>() {
+  const host = useRef<T>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+
+  useEffect(() => {
+    const panel = host.current;
+    const content = body.current;
+    if (!panel || !content) return;
+    const measure = () => {
+      setScrollable(getComputedStyle(panel).overflowY === "auto" && panel.scrollHeight > panel.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
+  return { host, body, scrollable };
+}
+
+/** Narrow and very short layouts use regular page scrolling. */
+function WorkspaceSidePanel({ label, children }: { label: string; children: ReactNode }) {
+  const { host, body, scrollable } = useScrollablePanel<HTMLElement>();
+  return (
+    <aside
+      ref={host}
+      aria-label={label}
+      tabIndex={scrollable ? 0 : undefined}
+      className="min-w-0 scroll-mt-20 scroll-py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(min-height:440px)]:@[62rem]/studio:pr-1 [@media(min-height:440px)]:@[62rem]/studio:sticky [@media(min-height:440px)]:@[62rem]/studio:top-[4.5rem] [@media(min-height:440px)]:@[62rem]/studio:max-h-[var(--studio-rail-height,calc(100dvh-5.25rem))] [@media(min-height:440px)]:@[62rem]/studio:overflow-y-auto [@media(min-height:440px)]:@[62rem]/studio:overscroll-y-contain thin-scrollbar"
+    >
+      <div ref={body} className="flex min-w-0 flex-col gap-2">{children}</div>
+    </aside>
+  );
+}
+
+/** Native comparison frames own the vertical scroll; inline graph panes do not have a frame. */
+function WorkspaceComparisonPane({ label, draft, framed, children }: {
+  label: string; draft?: boolean; framed: boolean; children: ReactNode;
+}) {
+  const { host, body, scrollable } = useScrollablePanel<HTMLElement>();
+  return (
+    <section
+      ref={host}
+      aria-label={label}
+      tabIndex={scrollable ? 0 : undefined}
+      className={"min-w-0 rounded-lg border border-border bg-[#09090B] thin-scrollbar " +
+        (framed ? "" : "[@media(min-height:440px)]:@[62rem]/studio:max-h-[calc(100dvh-5.25rem)] [@media(min-height:440px)]:@[62rem]/studio:overflow-y-auto overscroll-y-contain scroll-py-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
+    >
+      <div ref={body} className="min-w-0">
+        <h3 className={"border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider " +
+          (draft ? "text-amber-300 " : "text-zinc-400 ") + (framed ? "" : "sticky top-0 z-10")}>
+          {label}
+        </h3>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 const historyPackageId = (id: string | undefined | null) => id && /^\d{1,64}$/.test(id) ? id : undefined;
 type FeaturesReferenceSection = "metadata_demo" | "galleries" | "widget_showcase" | "archive_showcase";
 const FEATURES_REFERENCE_OPTIONS = {
@@ -369,7 +434,15 @@ export function StudioWorkspace({
     const fallback = finderButton.current;
     finderOpener.current = null;
     const target = opener?.isConnected && opener.getClientRects().length && !opener.matches(':disabled') ? opener : fallback;
-    target?.focus({ preventScroll: true });
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const bounds = target.getBoundingClientRect();
+    const parentPanel = target.closest("aside[aria-label]");
+    const panelBounds = parentPanel?.getBoundingClientRect();
+    if (bounds.top < Math.max(64, panelBounds?.top ?? 0) ||
+        bounds.bottom > Math.min(window.innerHeight, panelBounds?.bottom ?? window.innerHeight)) {
+      target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    }
   }, []);
   const [routesModalOpen, setRoutesModalOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
@@ -595,6 +668,8 @@ export function StudioWorkspace({
       : null;
   const hasOriginalReference = Boolean(originalPage || originalCustom);
   const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
+  const framedComparison = Boolean(showNativeFeatures || showNativeHistory || showNativeChangelog || showNativeEditorial || showNativeCustom);
+  const framedLegacyComparison = legacyComparison && (originalPage === "features" || Boolean(editorialPage));
   const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
     ((nativeChangelog && activeRoute.minAudience === "member") ||
@@ -779,6 +854,33 @@ export function StudioWorkspace({
       ...(working ? { selectedNodeId, onSelectNode: selectWorkspaceNode } : {}),
     });
 
+  const workspaceGrid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const grid = workspaceGrid.current;
+    if (!grid) return;
+    let pending = 0;
+    const measure = () => {
+      pending = 0;
+      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const top = Math.max(4.5 * rootFont, grid.getBoundingClientRect().top);
+      const next = Math.max(180, Math.floor(window.innerHeight - top - 0.75 * rootFont)) + "px";
+      if (grid.style.getPropertyValue("--studio-rail-height") !== next)
+        grid.style.setProperty("--studio-rail-height", next);
+    };
+    const schedule = () => { if (!pending) pending = window.requestAnimationFrame(measure); };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
+    observer?.observe(grid);
+    if (grid.parentElement?.previousElementSibling) observer?.observe(grid.parentElement.previousElementSibling);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule);
+      if (pending) window.cancelAnimationFrame(pending);
+    };
+  }, [standalonePreviewId]);
   const savedPreviewToolbar = useRef<HTMLElement>(null);
   const [savedFrameHeight, setSavedFrameHeight] = useState(780);
   useEffect(() => {
@@ -1029,9 +1131,9 @@ export function StudioWorkspace({
 
       {/* 3-Column Studio Workspace Grid */}
       <div className="@container/studio min-w-0">
-      <div data-studio-workspace-grid className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)_minmax(16rem,19rem)] @[90rem]/studio:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)_minmax(19rem,23rem)]">
+      <div ref={workspaceGrid} data-studio-workspace-grid className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)_minmax(16rem,19rem)] @[90rem]/studio:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)_minmax(19rem,23rem)]">
         {/* Left Pane: Route & Outline Tree */}
-        <aside aria-label="Page outline" className="min-w-0 @[62rem]/studio:h-[680px]">
+        <WorkspaceSidePanel label="Page outline">
           <StudioOutlineTree
             graph={workingGraph}
             activeRouteId={activeRouteId}
@@ -1226,7 +1328,7 @@ export function StudioWorkspace({
               );
             }}
           />
-        </aside>
+        </WorkspaceSidePanel>
         {/* Center Pane: Responsive Isolated Preview Stage */}
         <div className="min-w-0">
           <div className="rounded-xl border border-border bg-[#121215] p-2.5">
@@ -1510,11 +1612,8 @@ export function StudioWorkspace({
                   </div>}
                 />
               ) : comparePane && activePublishedDocument ? (
-                <div className="grid gap-2 md:grid-cols-2">
-                  <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
-                    <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      {useSaved ? "Saved draft" : "Published"}
-                    </div>
+                <div className="grid min-w-0 items-start gap-2 md:grid-cols-2">
+                  <WorkspaceComparisonPane label={useSaved ? "Saved draft" : "Published"} framed={framedComparison || framedLegacyComparison}>
                     {showNativeFeatures ? (
                       <div aria-label="Baseline native Features page">
                         {legacyPage("features", comparisonSource, "anonymous", featuresReferenceSection, previewWidth, undefined, baseline, frame)}
@@ -1555,11 +1654,8 @@ export function StudioWorkspace({
                       previewMode
                       simulatedNowMs={simulatedNowMs}
                     /></StudioFeatureExamples.Provider>}
-                  </div>
-                  <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
-                    <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                      Working Draft
-                    </div>
+                  </WorkspaceComparisonPane>
+                  <WorkspaceComparisonPane label="Working Draft" draft framed={framedComparison}>
                     {showNativeCustom ? (
                       <div aria-label="Draft native custom page">
                         {activeRoute && renderCustom(activeRoute, "saved", workingGraph, { width: previewWidth, ...frame }, true)}
@@ -1595,7 +1691,7 @@ export function StudioWorkspace({
                       onSelectNode={selectWorkspaceNode}
                       simulatedNowMs={simulatedNowMs}
                     />}
-                  </div>
+                  </WorkspaceComparisonPane>
                 </div>
               ) : showNativeCustom && activeRoute ? (
                 <div aria-label="Studio native custom page">
@@ -1651,7 +1747,7 @@ export function StudioWorkspace({
         </div>
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
-        <aside aria-label="Editor inspector" className="flex min-w-0 flex-col gap-2 @[62rem]/studio:max-h-[calc(100dvh-6rem)] @[62rem]/studio:overflow-y-auto @[62rem]/studio:pr-1">
+        <WorkspaceSidePanel label="Editor inspector">
           {activeRoute && (
             <nav aria-label="Selected element path" className="rounded-lg border border-border bg-card px-2.5 py-2">
               <ol className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs">
@@ -1892,7 +1988,7 @@ export function StudioWorkspace({
               />
             </details>
           )}
-        </aside>
+        </WorkspaceSidePanel>
       </div>
       </div>
 

@@ -1,4 +1,4 @@
-// Local real-font Browser witness for Page Studio R01.
+// Local R03 witness for real fonts, card spacing and CSS viewport parity.
 const assert=require('node:assert/strict');
 const { chromium }=require(process.env.PLAYWRIGHT_CORE||'D:/Caches/ef-links-browser/node_modules/playwright-core');
 const {createDefaultPresentationConfig}=require('../../src/shared/presentation.ts');
@@ -8,6 +8,10 @@ bundle.hero.autoRotate=false;
 // Do not conflate typography with the separately reported unconfigured
 // community CTA visibility discrepancy between live and preview.
 bundle.pages.home.showCommunity=false;
+const carousel='main .snap-mandatory';
+const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/axQAAAAASUVORK5CYII=';
+const cards=Array.from({length:3},(_,i)=>({id:String(8400001+i),name:'Fixture vehicle '+(i+1),isAvailable:i%2===0,
+  images:[image],description:'Synthetic.',detectedAt:1796000000000-i,url:origin+'/fixture/record/'+i}));
 const sample='Label Home 2026: quick WAVE and www';
 const paths={sans:'/assets/fonts/plus-jakarta-sans-latin.woff2',mono:'/assets/fonts/jetbrains-mono-latin.woff2'};
 const frames='iframe[title^="Public page preview at"],iframe[title="Native Home page preview"]';
@@ -36,18 +40,37 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
    await native.locator('main').waitFor();
    const expected=await typography(live.page);
    assertBaseline(expected,width);
+   const expectedCards=await cardGeometry(live.page);
+   assertCards(expectedCards,width);
    assert.deepEqual(await typography(native),expected,'working-native matches exact real public metrics');
+   assert.deepEqual(await cardGeometry(native),expectedCards,'untouched Working Home card layout');
    const saved=await owner.page.getByRole('link',{name:'Open saved draft preview in a new tab'}).getAttribute('href');
    await owner.page.getByRole('button',{name:'Compare',exact:true}).click();
    for(const name of ['Baseline native Home page','Draft native Home page']){
      const pane=owner.page.locator('[aria-label="'+name+'"]').locator('iframe').contentFrame();
      assert.deepEqual(await typography(pane),expected,name+' loads the same font and uses the same measured viewport and geometry');
+     assert.deepEqual(await cardGeometry(pane),expectedCards,name+' matches release-card geometry');
    }
    await owner.page.setViewportSize({width,height:950});
    await owner.page.goto(origin+saved,{waitUntil:'domcontentloaded'});
    await native.locator('main').waitFor();
    assert.deepEqual(await typography(native),expected,'private saved snapshot matches public font and layout');
+   assert.deepEqual(await cardGeometry(native),expectedCards,'standalone Saved card layout');
    if(width===375){
+   // Prove this is not a superficial screenshot/family/column-count check:
+   // only alter the column gap of a real rendered saved-preview carousel.
+   const target=native.locator(carousel);
+   await target.evaluate(el=>el.style.columnGap='0px');
+   try{
+     const drift=await cardGeometry(native);
+     assert.equal(drift.width,expectedCards.width);
+     assert.equal(drift.display,expectedCards.display);
+     assert.deepEqual(drift.cards.map(card=>[card[0],card[3]]),expectedCards.cards.map(card=>[card[0],card[3]]));
+     assert.equal(expectedCards.gap-drift.gap,16);
+     assert.equal(expectedCards.cards[1][1]-drift.cards[1][1],16);
+     assert.notDeepEqual(drift,expectedCards);
+   }finally{await target.evaluate(el=>el.style.removeProperty('column-gap'));}
+   assert.deepEqual(await cardGeometry(native),expectedCards,'restored negative-control preview');
    const broken=await open(browser,'/',width,{label:'missing face',dropSans:true});
    try{
      const missingFace=await typography(broken.page);
@@ -67,15 +90,18 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
    console.log('PASS local WOFF2, exact public/native/Compare/saved metrics at '+width+' CSS px; no external font traffic or writes.');
   }finally{await live.ctx.close();await owner.ctx.close();}
   }
-  for(const width of (process.env.EF_FONT_EDGE_WIDTH?[Number(process.env.EF_FONT_EDGE_WIDTH)]:[320,2116])){
+  for(const width of (process.env.EF_FONT_EDGE_WIDTH?[Number(process.env.EF_FONT_EDGE_WIDTH)]:[320,767,768,769,2116])){
     const live=await open(browser,'/',width,{label:'edge public'});
     const saved=await open(browser,'/admin/pages?savedPreview=route-home',width,{label:'edge saved',owner:true});
     try{
       const expected=await typography(live.page);
       assertBaseline(expected,width);
+   const expectedCards=await cardGeometry(live.page);
+   assertCards(expectedCards,width);
       const savedFrame=saved.page.frameLocator(frames);
       const observed=await typography(savedFrame);
       assert.deepEqual(observed,expected,'fluid Saved width matches true public at '+width);
+      assert.deepEqual(await cardGeometry(savedFrame),expectedCards,'fluid saved card geometry at '+width);
       console.log('PASS exact public and fluid standalone Saved font/layout at '+width+' CSS px.');
     }finally{await live.ctx.close();await saved.ctx.close();}
   }
@@ -85,6 +111,45 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
  }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
+async function cardGeometry(scope){
+ const track=scope.locator(carousel);
+ await track.locator(':scope > div').nth(2).waitFor();
+ const read=()=>track.evaluate(el=>{
+   const d=el.ownerDocument,w=d.defaultView,css=w.getComputedStyle(el),bounds=el.getBoundingClientRect();
+   const px=number=>Math.round(number*1000)/1000;
+   return {width:w.innerWidth,display:css.display,gap:parseFloat(css.columnGap),
+    overflow:el.scrollWidth-el.clientWidth,
+    arrows:Boolean(d.querySelector('button[aria-label="Scroll right"]')?.getClientRects().length),
+    cards:[...el.children].map(child=>{
+      const b=child.getBoundingClientRect();
+      const title=child.querySelector('[data-preview-region="vehicle-title"] > :first-child');
+      const textBounds=title.getBoundingClientRect(), textStyle=w.getComputedStyle(title);
+      return [title.textContent.trim(),px(b.x-bounds.x),px(b.y-bounds.y),px(b.width),
+        [px(textBounds.x-b.x),px(textBounds.y-b.y),px(textBounds.width),px(textBounds.height),textStyle.fontFamily,textStyle.fontWeight]];
+    })};
+ });
+ let previous='',stable=0;
+ for(let i=0;i<24;i++){
+   const info=await read(), signature=JSON.stringify(info);
+   stable=previous===signature?stable+1:0;
+   if(stable===3)return info;
+   previous=signature;
+   await new Promise(resolve=>setTimeout(resolve,60));
+ }
+ throw new Error('Carousel geometry never settled');
+}
+function assertCards(info,width){
+ const mobile=width<768;
+ assert.equal(info.width,width);
+ assert.equal(info.display,mobile?'flex':'grid');
+ assert.equal(info.gap,mobile?16:24);
+ assert.equal(info.arrows,mobile);
+ assert.equal(info.overflow>0,mobile);
+ assert.deepEqual(info.cards.map(card=>card[0]),cards.map(card=>card.name));
+ assert.ok(info.cards.every((card,i)=>card[2]===0&&card[3]>0&&(!i||
+   Math.abs(card[1]-info.cards[i-1][1]-info.cards[i-1][3]-info.gap)<0.1)),JSON.stringify(info));
+ if(mobile)assert.ok(Math.abs(info.cards[0][3]-Math.min(340,width*.82))<0.1);
+}
 function assertBaseline(info,width){
  assert.equal(info.width,width);
  assert.match(info.family,/Plus Jakarta Sans/);
@@ -95,6 +160,7 @@ function assertBaseline(info,width){
  assert.ok(info.widths[0]!==info.widths[2],'font fixture observes variable normal weights');
 }
 async function typography(scope){
+ await scope.locator(carousel).locator(':scope > div').nth(2).waitFor();
  const main=scope.locator('main');
  await main.waitFor();
  const measure=()=>main.evaluate(async (m,text)=>{
@@ -111,7 +177,7 @@ async function typography(scope){
   const bounds=n=>{const r=n.getBoundingClientRect();return [r.x,r.y+w.scrollY,r.width,r.height].map(Math.round);};
   return {
    width:w.innerWidth,family:w.getComputedStyle(m).fontFamily,faces,widths,
-   headings:[...m.querySelectorAll('h1,h2,h3')].filter(n=>n.getClientRects().length).map(n=>[n.tagName,n.innerText,bounds(n)]),
+   headings:[...m.querySelectorAll('h1,h2,h3')].filter(n=>n.getClientRects().length&&!n.closest('[data-preview-region="vehicle-title"]')).map(n=>[n.tagName,n.innerText,bounds(n)]),
    remoteLinks:[...d.head.querySelectorAll('link[href]')].filter(l=>/fonts\.(?:googleapis\.com|gstatic\.com)/.test(l.href)).length,
    overflow:d.documentElement.scrollWidth>w.innerWidth,
   };
@@ -148,6 +214,7 @@ async function open(browser,path,viewport,opt){
   }
   if(p==='/api/admin/pages-editor')return r.fulfill({json:{bundle,activeBundle:bundle,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}});
   if(p==='/api/public/presentation')return r.fulfill({json:{...bundle,source:'published',publicOrigin:origin}});
+  if(p==='/api/public/home-listings'||p==='/api/public/listings')return r.fulfill({json:{listings:cards}});
   if(p.startsWith('/api/'))return r.fulfill({json:{listings:[]}});
   return r.continue();
  });
