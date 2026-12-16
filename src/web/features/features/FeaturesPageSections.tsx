@@ -893,7 +893,7 @@ export function FeaturesPageSections({
                 {recentArchivePreview.length > 0 ? (
                   <div className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
                     {recentArchivePreview.map((listing) => (
-                      <VehicleCard key={listing.id} listing={listing} />
+                      <VehicleCard previewMode={previewMode} key={listing.id} listing={listing} />
                     ))}
                   </div>
                 ) : (

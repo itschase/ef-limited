@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-15 - Pages editor integration
+
+- Restore both lockfiles from the unchanged pre-export manifest, remove planning inputs from public assets and deny development access.
+- Scope recovery by account and retain bounded undo and redo history. Split graph regression tests to isolate stock badges, access checks and pagination.
+- Compare Home, About and Features against separate published and saved source snapshots. Retain intentional blank sections and the existing public renderers.
+- Keep newer saved drafts when restoring archived site content. Continue pinned selections using their requested order when older matches change.
+- Separate History browse and detail into editable previews with scoped fixture records and explicit error states. Add presentation-only Server Settings recipes; keep operational controls on the native route.
+- Confirm accessible tab and dialog behavior inside the editor canvas. Record browser and direct HTTP checks separately from release parity.
+
 ## 2026-12-14 - Unify the Terms of Service and Privacy Policy
 
 - Put policy disclosures in editable documents and reuse the same renderer in the Pages editor and public routes. Keep the contact address selectable and share the existing Discord card. Project approved legal wording from verified legacy snapshots without publishing unrelated drafts.

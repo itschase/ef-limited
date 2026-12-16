@@ -76,6 +76,11 @@ import {
 import { migratePresentationToGraph } from "../../../shared/graphMigration";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { StudioWorkspace } from "./StudioWorkspace";
+import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
+import { StudioFeaturesReference } from "./StudioFeaturesReference";
+import { StudioChangelogReference, StudioLegalReference } from "./StudioPolicyReference";
+import type { PublicReleaseNote } from "../../../shared/releaseNotes";
+import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
@@ -583,6 +588,12 @@ function FeatureCardCrudList({
 }
 
 export function AdminPagesPage() {
+  const { data } = useSession();
+  if (!data?.authenticated || !data.user?.isAdmin) return null;
+  return <AccountPagesEditor key={data.user.id} accountId={data.user.id} />;
+}
+
+function AccountPagesEditor({accountId}: {accountId: string}) {
   const queryClient = useQueryClient();
   const { data: legalPreviewSession } = useSession();
 
@@ -593,7 +604,7 @@ export function AdminPagesPage() {
     isFetching,
     refetch,
   } = useQuery<PresentationBundleResponse>({
-    queryKey: ["pages-editor"],
+    queryKey: ["pages-editor", accountId],
     queryFn: () => apiFetch<PresentationBundleResponse>("/api/admin/pages-editor"),
     staleTime: 20_000,
   });
@@ -688,6 +699,11 @@ export function AdminPagesPage() {
     [presentationRes?.bundle?.graph, savedNormalizedHero, savedNormalizedPages]
   );
 
+  const publishedGraph = useMemo(() => {
+    const active = presentationRes?.activeBundle;
+    return active?.graph ?? (active ? migratePresentationToGraph(active) : undefined);
+  }, [presentationRes?.activeBundle]);
+
   const graphDirty = useMemo(
     () =>
       Boolean(
@@ -735,7 +751,7 @@ export function AdminPagesPage() {
         }),
       }),
     onSuccess: (res, vars) => {
-      queryClient.setQueryData(["pages-editor"], res);
+      queryClient.setQueryData(["pages-editor", accountId], res);
       // Preserve edits made during the request and drafts on every other page.
       if (vars.hero) setHeroDraft(prev => JSON.stringify(prev) === JSON.stringify(vars.hero) ? normalizeHeroConfig(res.bundle.hero) : prev);
       if (vars.graph && res.bundle.graph) {
@@ -1498,7 +1514,7 @@ export function AdminPagesPage() {
           </div>
 
           <div className="space-y-6" onBlurCapture={(event) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) saveLatest.current(); }}>
-          <PublicationControls response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending} onImport={(pages, hero) => { setPagesDraft(normalizeSitePagesConfig(pages)); setHeroDraft(normalizeHeroConfig(hero)); }} />
+          <PublicationControls accountId={accountId} response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending} onImport={(pages, hero) => { setPagesDraft(normalizeSitePagesConfig(pages)); setHeroDraft(normalizeHeroConfig(hero)); }} />
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -1535,7 +1551,78 @@ export function AdminPagesPage() {
 
           {editorMode === "studio" && graphDraft ? (
             <StudioWorkspace
-              publishedGraph={savedGraph}
+              key={legalPreviewSession?.user?.id}
+              accountId={accountId}
+              serverRevision={presentationRes?.publication?.revision}
+              publishedGraph={publishedGraph ?? savedGraph}
+              savedGraph={savedGraph}
+              onOpenPageFields={(page) => {
+                if (graphDirty || saveMutation.isPending) return;
+                setActiveTab(page === "changelog" ? "site" : page);
+                setEditorMode("sections");
+              }}
+              legacyCustomPage={(route, source) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                const site = bundle?.pages?.site;
+                if (!site || !findStudioCustomPageReference(site.customPages, route)) return null;
+                return <WebsitePreviewContext.Provider value={site}>
+                  <WebsiteBoundary>
+                    <StudioCustomPageReference pages={site.customPages} route={route} />
+                  </WebsiteBoundary>
+                </WebsitePreviewContext.Provider>;
+              }}
+              legacyPage={(page, source, audience, focusSection, viewportWidth) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
+                const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
+                const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
+                const featuresListings = listingsData?.listings || [];
+                const activeVersion = presentationRes?.publication?.active?.version;
+                const artwork = page === "features" && source === "active" && activeVersion !== undefined
+                  ? galleryPreviewRequest(featuresListings, widget, inStock, soldOut)
+                  : undefined;
+                const cachedArtwork = artwork ? queryClient.getQueryData<GalleryPreviewArtwork>(
+                  ["public-gallery-artwork", artwork.ids, artwork.banner, listingsData?.catalogVersion, activeVersion],
+                ) : undefined;
+                return <WebsitePreviewContext.Provider value={bundle.pages.site}>
+                  <WebsiteBoundary>
+                    {page === "about" ? <AboutPageSections about={bundle.pages.about} previewMode />
+                    : page === "features" ? <StudioFeaturesReference
+                        featuresCopy={bundle.pages.features}
+                        scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
+                        listings={listingsData?.listings || []}
+                        inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
+                        soldOutTemplate={bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE}
+                        widgetTemplate={bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE}
+                        monitorStatus={listingsData?.monitorStatus || null}
+                        publicOrigin={typeof window === "undefined" ? undefined : window.location.origin}
+                        focusSection={focusSection}
+                        viewportWidth={viewportWidth}
+                        galleryArtwork={cachedArtwork}
+                      />
+                    : page === "terms" || page === "privacy" ? <StudioLegalReference
+                        kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile}
+                      />
+                    : page === "changelog" ? <StudioChangelogReference
+                        heading={bundle.pages.site.changelogHeading}
+                        description={bundle.pages.site.changelogDescription}
+                        isMember={audience !== "anonymous" && Boolean(legalPreviewSession?.user)}
+                        isAdmin={audience === "admin" && Boolean(legalPreviewSession?.user?.isAdmin)}
+                        entries={legalPreviewSession?.user
+                          ? queryClient.getQueryData<{ entries: PublicReleaseNote[] }>(["release-notes"])?.entries
+                          : undefined}
+                      />
+                    : <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
+                      heroConfig={bundle.hero} listings={listingsData?.listings || []}
+                      botStatus={listingsData?.botStatus} monitorHealth={listingsData?.monitorHealth}
+                      scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
+                      lastCheckedAt={listingsData?.lastCheckedAt} lastVerifiedSuccessAt={listingsData?.lastSuccessAt}
+                      isAuthenticated={audience !== "anonymous"} previewMode />}
+                  </WebsiteBoundary>
+                </WebsitePreviewContext.Provider>;
+              }}
+              hasPublishedBaseline={Boolean(publishedGraph)}
               workingGraph={graphDraft}
               listings={listingsData?.listings || []}
               dirty={graphDirty}

@@ -278,6 +278,7 @@ export function parseCollectionCursor(
       parsed.audience !== audience ||
       parsed.queryDigest !== expectedDigest ||
       typeof parsed.offset !== "number" ||
+      !Number.isSafeInteger(parsed.offset) ||
       parsed.offset < 0
     ) {
       return {
@@ -458,6 +459,26 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
     slice = remainderTail.slice(0, pageSize);
     hasMore = remainderTail.length > slice.length;
     nextOffset = pinnedRecords.length + (computedRemainder.length - remainderTail.length) + slice.length;
+  } else if (cursor.valid && cursor.phase === "pins" && cursor.lastId !== undefined) {
+    // Anchor to the requested pin sequence, not the mutable count of matching pins.
+    const indexById = new Map<string, number>();
+    pinIds.forEach((id, index) => {
+      if (!indexById.has(id)) indexById.set(id, index);
+    });
+    const anchor = indexById.get(cursor.lastId);
+    if (anchor === undefined) {
+      return {
+        ...resolveCollectionView(records, binding, audience),
+        cursorResetReason: "Continuation pin no longer belongs to this query. Restarted at page 1.",
+      };
+    }
+    const tail = [
+      ...pinnedRecords.filter((record) => (indexById.get(record.id) ?? -1) > anchor),
+      ...computedRemainder,
+    ];
+    slice = tail.slice(0, pageSize);
+    hasMore = tail.length > slice.length;
+    nextOffset = cursor.offset + slice.length;
   } else {
     const combined = [...pinnedRecords, ...computedRemainder];
     slice = combined.slice(cursor.offset, cursor.offset + pageSize);
@@ -479,7 +500,7 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
       audience,
       lastIsRemainder
         ? { phase: "remainder", lastSortValue: lastItem[sortKey], lastId: lastItem.id }
-        : { phase: "pins" },
+        : { phase: "pins", lastId: lastItem.id },
     );
   }
 
@@ -645,6 +666,31 @@ export function formatBoundValue(
   }
 }
 
+/** A missing or malformed source value is not a confirmed sellout. */
+export function normalizeHistoryAvailability(value: unknown): "in-stock" | "sold-out" | "unknown" {
+  return value === true ? "in-stock" : value === false ? "sold-out" : "unknown";
+}
+
+/** Only parse explicit ISO timestamps and finite epoch milliseconds.
+ * Locale-formatted display strings are not provider values. */
+export function formatHistoryDataTimestamp(value: unknown, formatter?: FieldFormatterSpec) {
+  const timestamp =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" &&
+          /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)
+        ? Date.parse(value)
+        : Number.NaN;
+  const valid = Number.isFinite(timestamp) && Number.isFinite(new Date(timestamp).valueOf());
+  const opts = { timeZone: "UTC", ...formatter, kind: "date" as const };
+  try {
+    return formatBoundValue(valid ? timestamp : undefined, opts);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    // Keep an invalid author formatter local to this value, not the whole collection.
+    return formatBoundValue(undefined, opts);
+  }
+}
 export function validateCollectionRow(
   schema: UserCollectionSchema,
   values: Record<string, unknown>,

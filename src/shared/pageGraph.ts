@@ -8,6 +8,23 @@ export type RuntimeViewState =
   | "unavailable"
   | "denied";
 
+export const STATE_ONLY_ROOT_SLOT = "state-only";
+
+export function getStateOnlyRootState(node: Pick<GraphNode, "parentId" | "slotName"> | undefined): Exclude<RuntimeViewState, "default"> | null {
+  if (node?.parentId !== null || typeof node.slotName !== "string" || !node.slotName.startsWith(STATE_ONLY_ROOT_SLOT + ":")) return null;
+  const state = node.slotName.slice(STATE_ONLY_ROOT_SLOT.length + 1);
+  switch (state) {
+    case "loading":
+    case "empty":
+    case "stale":
+    case "unavailable":
+    case "denied":
+      return state;
+    default:
+      return null;
+  }
+}
+
 export type ValueDisposition =
   | "authored"
   | "explicit_blank"

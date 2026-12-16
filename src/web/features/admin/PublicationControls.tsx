@@ -23,10 +23,12 @@ import { websiteDraftErrors, websitePublicationErrors } from "../../../shared/we
 import type { SitePagesConfig, HeroConfig } from "../../../shared/presentation";
 
 export function PublicationControls({
+  accountId,
   response,
   unsaved,
   onImport,
 }: {
+  accountId: string;
   response?: PresentationBundleResponse;
   unsaved: boolean;
   onImport: (pages: SitePagesConfig, hero: HeroConfig) => void;
@@ -48,7 +50,7 @@ export function PublicationControls({
         body: JSON.stringify({ ...action, expectedRevision: status?.revision }),
       }),
     onSuccess: (result) => {
-      client.setQueryData(["pages-editor"], result);
+      client.setQueryData(["pages-editor", accountId], result);
       void client.invalidateQueries({ queryKey: ["public-presentation"] });
       void client.invalidateQueries({ queryKey: ["public-status"] });
       setReview(null);

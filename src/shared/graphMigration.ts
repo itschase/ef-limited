@@ -1,16 +1,23 @@
 import {
   DEFAULT_HERO_CONFIG,
+  DEFAULT_FEATURES_SECTION_ORDER,
+  DEFAULT_ABOUT_SECTION_ORDER,
+  getHeroActiveMessages,
   DEFAULT_SITE_PAGES_CONFIG,
   type HeroConfig,
   type PresentationConfigBundle,
   type SitePagesConfig,
 } from "./presentation";
+import { orderedPageSections } from "./pageSections";
+import { HISTORY_DETAIL_COPY } from "./historyDetailPresentation";
+import { SERVER_MANAGER_INVITE_PATH } from "./discordInstall";
+import { buildAdminPageRecipes } from "./adminPageRecipes";
+import { buildServerSettingsPageRecipe } from "./serverSettingsPageRecipe";
 import { DEFAULT_SITE_CONTENT } from "./siteContent";
 import { DEFAULT_LEGAL_CONTENT, LEGAL_CONTENT_VERSION } from "./legalContent";
 import { MONITOR_COPY, DEFAULT_WEBSITE_LINKS } from "./website";
 import {
   deterministicDigest,
-  type AudienceRole,
   type ComponentDefinition,
   type ErrorDocVariant,
   type GraphNode,
@@ -25,33 +32,29 @@ import {
 
 const SERVER_CONTROL_BASELINE = [
   {
-    id: "srv-ctrl-channel",
-    title: "Choose Your Notification Channel",
-    description:
-      "Select the text channel in your server where automated limited-vehicle announcements are sent.",
-    icon: "send",
+    "id": "srv-ctrl-channel",
+    "title": "Notification Channels",
+    "description": "Bind any text channel with /setup or your Server Dashboard. Saving settings never triggers surprise test broadcasts.",
+    "icon": "Server"
   },
   {
-    id: "srv-ctrl-roles",
-    title: "Target Role Mentions",
-    description:
-      "Choose pingable community roles for alerts, with built-in permission verification and clear remediation.",
-    icon: "users",
+    "id": "srv-ctrl-roles",
+    "title": "Mention Roles",
+    "description": "Notify collectors with /add-role and /remove-role on initial In Stock drops, while suppressing role pings on Sold Out edits.",
+    "icon": "Users"
   },
   {
-    id: "srv-ctrl-reminders",
-    title: "Scheduled Check Cadence",
-    description:
-      "Monitor checks are scheduled continuously while preserving historical listing records on any transient outage.",
-    icon: "clock",
+    "id": "srv-ctrl-widget",
+    "title": "Live Status Widgets",
+    "description": "Run /widget for a private preview before posting publicly, or deploy, move, template-switch, and sync directly from your dashboard.",
+    "icon": "LayoutDashboard"
   },
   {
-    id: "srv-ctrl-widget",
-    title: "One-Click Persistent Status Widget",
-    description:
-      "Deploy a persistent live Discord board directly to any server channel from the dashboard or /widget command.",
-    icon: "layout-panel-top",
-  },
+    "id": "srv-ctrl-reminders",
+    "title": "Controlled Updates & Scans",
+    "description": "Trigger /check for on-demand verification, keep stock accurate when the storefront blocks crawlers, and inspect server sync health.",
+    "icon": "RefreshCw"
+  }
 ] as const;
 
 function buildDefaultTokenSets(): Record<string, StyleTokenSet> {
@@ -323,17 +326,168 @@ function addNode(
   return node.id;
 }
 
+function addReleaseCard(doc: PageGraphDocument, feedId: string, prefix: string) {
+  const cardTemplateId = addNode(doc, {
+    id: prefix + "-item-template",
+    kind: "release_card",
+    name: "Release Card Template",
+    parentId: feedId,
+    slotName: "itemTemplate",
+    definitionRef: { definitionId: "def-release-card", version: 1 },
+    originTag: "migrated_legacy",
+    legacySourceKey: prefix === "home-listings" ? "home.listings.card" : "history.listings.card",
+    props: { showPriceForMembers: true },
+  });
+  addNode(doc, {
+    id: prefix + "-card-media",
+    kind: "image",
+    name: "Card Cover Media",
+    parentId: cardTemplateId,
+    slotName: "media",
+    originTag: "migrated_legacy",
+    props: { placeholderLabel: "Preview Unavailable", useVehicleNameAsAlt: true },
+    binding: {
+      providerId: "releases",
+      fieldPath: "coverUrl",
+      requiredAudience: "anonymous",
+    },
+  });
+  addNode(doc, {
+    id: prefix + "-card-badge",
+    kind: "badge",
+    name: "Availability Status Badge",
+    parentId: cardTemplateId,
+    slotName: "badge",
+    originTag: "migrated_legacy",
+    props: {},
+    binding: {
+      providerId: "releases",
+      fieldPath: "isAvailable",
+      requiredAudience: "anonymous",
+    },
+  });
+  addNode(doc, {
+    id: prefix + "-card-title",
+    kind: "heading",
+    headingLevel: 3,
+    name: "Vehicle Title",
+    parentId: cardTemplateId,
+    slotName: "default",
+    originTag: "migrated_legacy",
+    props: { text: "Vehicle Drop" },
+    binding: {
+      providerId: "releases",
+      fieldPath: "name",
+      requiredAudience: "anonymous",
+    },
+  });
+  addNode(doc, {
+    id: prefix + "-card-desc",
+    kind: "text",
+    name: "Vehicle Summary",
+    parentId: cardTemplateId,
+    slotName: "default",
+    originTag: "migrated_legacy",
+    props: { text: "" },
+    binding: {
+      providerId: "releases",
+      fieldPath: "description",
+      requiredAudience: "anonymous",
+    },
+  });
+  addNode(doc, {
+    id: prefix + "-card-price",
+    kind: "field_binding",
+    name: "Member Store Price",
+    parentId: cardTemplateId,
+    slotName: "metadata",
+    visibleAudiences: ["member", "manager", "admin"],
+    originTag: "migrated_legacy",
+    props: { label: "Store Price" },
+    binding: {
+      providerId: "releases",
+      fieldPath: "price",
+      requiredAudience: "member",
+      formatter: {
+        kind: "currency",
+        currency: "USD",
+        zeroText: "$0.00 (Free)",
+        omitWhenMissing: true,
+      },
+    },
+  });
+  addNode(doc, {
+    id: prefix + "-card-link",
+    kind: "link",
+    name: "View Vehicle Details",
+    parentId: cardTemplateId,
+    slotName: "actions",
+    originTag: "migrated_legacy",
+    props: {
+      label: "View details",
+      href: "/history",
+      hrefTemplate: "/history/{id}",
+    },
+  });
+}
+
 function buildEmptyDoc(id: string, routeId: string): PageGraphDocument {
   return { id, routeId, rootNodeIds: [], nodes: {}, salvagedNodes: {} };
+}
+
+// Preserve the same built-in and inserted-section sequence as the public view.
+function orderSections(
+  doc: PageGraphDocument, order: readonly string[], extras: SitePagesConfig["home"]["extraSections"],
+  prefix: string, groups: Record<string, string[]>, trailing: string[] = [],
+) {
+  appendExtraSections(doc, extras, prefix);
+  const ids = orderedPageSections(order, extras).flatMap((key) =>
+    key.startsWith("extra:") ? [prefix + "-extra-" + key.slice(6)] : groups[key] ?? [],
+  );
+  doc.rootNodeIds = [...new Set([...ids, ...trailing])].filter((id) => Boolean(doc.nodes[id]));
+  doc.rootNodeIds.forEach((id, index) => { doc.nodes[id].order = index; });
+  const hidden = new Set(Object.keys(doc.nodes).filter((id) => !doc.nodes[id].parentId && !doc.rootNodeIds.includes(id)));
+  for (const node of Object.values(doc.nodes)) {
+    if (node.parentId && hidden.has(node.parentId)) hidden.add(node.id);
+  }
+  for (const id of hidden) delete doc.nodes[id];
+}
+
+function addAction(doc: PageGraphDocument, parentId: string, id: string, label: string, href: string, slotName = "default") {
+  addNode(doc, {
+    id, parentId, slotName, kind: "link", name: label || id, originTag: "migrated_legacy",
+    disposition: label === "" ? "explicit_blank" : "authored", props: { label, href },
+  });
+}
+
+function addHistoryStatePanel(
+  doc: PageGraphDocument,
+  parentId: string,
+  id: string,
+  slotName: "empty" | "stale" | "unavailable",
+  title: string,
+  body: string,
+  retryLabel?: string,
+) {
+  addNode(doc, {
+    id, parentId, slotName, kind: "section", name: title || id,
+    originTag: "migrated_legacy", props: { sectionTitle: title, sectionSubtitle: body },
+  });
+  if (retryLabel) addNode(doc, {
+    id: id + "-retry", parentId: id, slotName: "default", kind: "button",
+    name: retryLabel, originTag: "migrated_legacy", props: { label: retryLabel },
+    action: { actionId: "retry_provider", label: retryLabel },
+  });
 }
 
 function appendExtraSections(
   doc: PageGraphDocument,
   sections: SitePagesConfig["home"]["extraSections"],
   prefix: string,
+  retainHidden = false,
 ) {
   for (const sec of sections || []) {
-    if (!sec.enabled) continue;
+    if (!sec.enabled && !retainHidden) continue;
     addNode(doc, {
       id: `${prefix}-extra-${sec.id}`,
       kind: sec.kind && sec.kind !== "text" ? "state_panel" : "section",
@@ -341,7 +495,8 @@ function appendExtraSections(
       parentId: null,
       slotName: "root",
       originTag: "migrated_legacy",
-      legacySourceKey: `extraSections.${sec.id}`,
+      legacySourceKey: "extraSections." + sec.id,
+      disposition: sec.enabled ? "authored" : "explicit_blank",
       props: {
         legacySection: sec,
         heading: sec.title,
@@ -393,7 +548,8 @@ export function migratePresentationToGraph(
       path: route.path,
       sourceOwner,
       atomCount: Object.keys(doc.nodes).length,
-      preservedExactCopy: true,
+      // Migration alone does not establish rendered or live snapshot parity.
+      preservedExactCopy: false,
       initializedBlank: Boolean(route.initializedBlank),
       discrepanciesResolved,
       digest: deterministicDigest(doc),
@@ -402,16 +558,17 @@ export function migratePresentationToGraph(
 
   // 1. HOME (/) - Explicit blank vs authored sectionOrder preserved WITHOUT resurrection (A01, A06, G01)
   const homeDoc = buildEmptyDoc("doc-home", "route-home");
-  const homeSectionOrderRaw = pagesInput?.home?.sectionOrder;
-  const homeInitializedBlank =
-    Array.isArray(homeSectionOrderRaw) && homeSectionOrderRaw.length === 0;
+  const homeInitializedBlank = pages.home.initializedBlank === true
+    || (Array.isArray(pages.home.sectionOrder) && pages.home.sectionOrder.length === 0);
+  const orderList = homeInitializedBlank
+    ? pages.home.sectionOrder ?? []
+    : pages.home.sectionOrder?.length
+      ? pages.home.sectionOrder
+      : DEFAULT_SITE_PAGES_CONFIG.home.sectionOrder || ["hero", "telemetry", "community", "listings", "features", "slash_commands"];
 
-  if (!homeInitializedBlank) {
-    const orderList =
-      Array.isArray(homeSectionOrderRaw) && homeSectionOrderRaw.length > 0
-        ? homeSectionOrderRaw
-        : DEFAULT_SITE_PAGES_CONFIG.home.sectionOrder || ["hero", "telemetry", "community", "listings", "features", "slash_commands"];
+  if (orderList.length > 0) {
 
+    const community = { ...DEFAULT_SITE_PAGES_CONFIG.home.sectionText, ...pages.home.sectionText };
     for (const key of orderList) {
       if (key === "hero" && pages.home.showHero !== false) {
         const heroId = addNode(homeDoc, {
@@ -426,14 +583,27 @@ export function migratePresentationToGraph(
             badgeText: pages.home.badgeText,
             showHeroBadge: pages.home.showHeroBadge !== false,
             heroConfig: hero,
+            hasMessageSlots: true,
+            hasActionSlots: true,
             primaryCtaLabel: pages.home.primaryCtaLabel ?? "",
             primaryCtaDisposition:
               pages.home.primaryCtaLabel === "" ? "explicit_blank" : "authored",
             primaryCtaUrl: pages.home.primaryCtaUrl ?? "",
             communityCtaUrl: pages.home.communityCtaUrl ?? "",
             featuresCtaLabel: pages.home.featuresCtaLabel,
-            secondaryCtaUrl: pages.home.secondaryCtaUrl ?? "/history",
+            secondaryCtaUrl: pages.home.secondaryCtaUrl || "/features",
           },
+        });
+        const first = getHeroActiveMessages(hero)[0] ?? DEFAULT_HERO_CONFIG.messages[0];
+        addNode(homeDoc, {
+          id: "home-hero-heading", parentId: heroId, slotName: "default", kind: "heading",
+          name: "Hero heading", headingLevel: 1, originTag: "migrated_legacy",
+          props: { text: [first.text.trim(), first.highlightText?.trim()].filter(Boolean).join(" ") },
+        });
+        addNode(homeDoc, {
+          id: "home-hero-description", parentId: heroId, slotName: "default", kind: "text",
+          name: "Hero description", originTag: "migrated_legacy",
+          props: { text: first.subtext?.trim() || hero.secondaryDescription },
         });
         addNode(homeDoc, {
           id: "home-hero-primary-cta",
@@ -447,7 +617,7 @@ export function migratePresentationToGraph(
             pages.home.primaryCtaLabel === "" ? "explicit_blank" : "authored",
           props: {
             label: pages.home.primaryCtaLabel ?? "",
-            href: pages.home.primaryCtaUrl ?? "",
+            href: pages.home.primaryCtaUrl || SERVER_MANAGER_INVITE_PATH,
           },
           action: {
             actionId: "navigate",
@@ -456,6 +626,7 @@ export function migratePresentationToGraph(
             minimumAudience: "anonymous",
           },
         });
+        addAction(homeDoc, heroId, "home-hero-secondary-cta", pages.home.featuresCtaLabel, pages.home.secondaryCtaUrl || "/features", "actions");
       } else if (key === "telemetry" && pages.home.showTelemetry !== false) {
         addNode(homeDoc, {
           id: "home-telemetry",
@@ -482,9 +653,14 @@ export function migratePresentationToGraph(
           legacySourceKey: "home.community",
           props: {
             communityCtaUrl: pages.home.communityCtaUrl ?? "",
+            title: community["community-title"],
+            description: community["community-description"],
             modalNotice: pages.home.sectionText?.["home.communityNotice"] ?? "",
           },
         });
+        if (pages.home.communityCtaUrl) {
+          addAction(homeDoc, "home-community", "home-community-join", community["community-button"], pages.home.communityCtaUrl);
+        }
       } else if (key === "listings" && pages.home.showListingsSection !== false) {
         const listSecId = addNode(homeDoc, {
           id: "home-listings-section",
@@ -506,6 +682,9 @@ export function migratePresentationToGraph(
             refreshErrorText: MONITOR_COPY.refreshError,
           },
         });
+        const recentLimit = typeof pages.home.listingsLimit === "number" && pages.home.listingsLimit > 0
+          ? Math.min(12, Math.round(pages.home.listingsLimit))
+          : 3;
         const feedId = addNode(homeDoc, {
           id: "home-listings-collection",
           kind: "collection",
@@ -514,118 +693,19 @@ export function migratePresentationToGraph(
           slotName: "default",
           originTag: "migrated_legacy",
           legacySourceKey: "home.listings.feed",
-          props: { itemLimit: 3, showFilterTabs: true },
+          props: {
+            itemLimit: recentLimit, showFilterTabs: true,
+            emptyTitle: pages.home.archiveEmptyTitle, emptyText: pages.home.archiveEmptyDescription,
+          },
           binding: {
             providerId: "releases",
-            limit: 3,
+            limit: recentLimit,
             sortKey: "detectedAt",
             sortDir: "desc",
             requiredAudience: "anonymous",
           },
         });
-        const cardTemplateId = addNode(homeDoc, {
-          id: "home-listings-item-template",
-          kind: "release_card",
-          name: "Release Card Template",
-          parentId: feedId,
-          slotName: "itemTemplate",
-          definitionRef: { definitionId: "def-release-card", version: 1 },
-          originTag: "migrated_legacy",
-          legacySourceKey: "home.listings.card",
-          props: { showPriceForMembers: true },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-media",
-          kind: "image",
-          name: "Card Cover Media",
-          parentId: cardTemplateId,
-          slotName: "media",
-          originTag: "migrated_legacy",
-          altText: "Vehicle drop preview",
-          props: { placeholderLabel: "No preview image" },
-          binding: {
-            providerId: "releases",
-            fieldPath: "coverUrl",
-            requiredAudience: "anonymous",
-          },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-badge",
-          kind: "badge",
-          name: "Availability Status Badge",
-          parentId: cardTemplateId,
-          slotName: "badge",
-          originTag: "migrated_legacy",
-          props: {},
-          binding: {
-            providerId: "releases",
-            fieldPath: "isAvailable",
-            requiredAudience: "anonymous",
-          },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-title",
-          kind: "heading",
-          headingLevel: 3,
-          name: "Vehicle Title",
-          parentId: cardTemplateId,
-          slotName: "default",
-          originTag: "migrated_legacy",
-          props: { text: "Vehicle Drop" },
-          binding: {
-            providerId: "releases",
-            fieldPath: "name",
-            requiredAudience: "anonymous",
-          },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-desc",
-          kind: "text",
-          name: "Vehicle Summary",
-          parentId: cardTemplateId,
-          slotName: "default",
-          originTag: "migrated_legacy",
-          props: { text: "" },
-          binding: {
-            providerId: "releases",
-            fieldPath: "description",
-            requiredAudience: "anonymous",
-          },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-price",
-          kind: "field_binding",
-          name: "Member Store Price",
-          parentId: cardTemplateId,
-          slotName: "metadata",
-          visibleAudiences: ["member", "manager", "admin"],
-          originTag: "migrated_legacy",
-          props: { label: "Store Price" },
-          binding: {
-            providerId: "releases",
-            fieldPath: "price",
-            requiredAudience: "member",
-            formatter: {
-              kind: "currency",
-              currency: "USD",
-              zeroText: "$0.00 (Free)",
-              omitWhenMissing: true,
-            },
-          },
-        });
-        addNode(homeDoc, {
-          id: "home-listings-card-link",
-          kind: "link",
-          name: "View Vehicle Details",
-          parentId: cardTemplateId,
-          slotName: "actions",
-          originTag: "migrated_legacy",
-          props: {
-            label: "View details",
-            href: "/history",
-            hrefTemplate: "/history/{id}",
-          },
-        });
+        addReleaseCard(homeDoc, feedId, "home-listings");
       } else if (key === "features" && pages.home.showFeaturesSection !== false) {
         const featSec = addNode(homeDoc, {
           id: "home-features-section",
@@ -667,12 +747,18 @@ export function migratePresentationToGraph(
           slotName: "root",
           originTag: "migrated_legacy",
           legacySourceKey: "home.slashCommands",
-          props: { mode: "summary" },
+          props: {
+            mode: "summary", title: "Discord Slash Commands",
+            body: "Server configuration commands require Manage Server or Administrator permissions inside your Discord server.",
+          },
         });
       }
     }
-    appendExtraSections(homeDoc, pages.home.extraSections, "home");
   }
+  orderSections(homeDoc, orderList, pages.home.extraSections, "home", {
+    hero: ["home-hero"], telemetry: ["home-telemetry"], community: ["home-community"],
+    listings: ["home-listings-section"], features: ["home-features-section"], slash_commands: ["home-slash-commands"],
+  });
 
   registerRoute(
     {
@@ -705,9 +791,12 @@ export function migratePresentationToGraph(
 
   // 2. FEATURES (/features) - A07, G02, D30
   const featuresDoc = buildEmptyDoc("doc-features", "route-features");
-  const featOrderRaw = pagesInput?.features?.sectionOrder;
-  const featBlank = Array.isArray(featOrderRaw) && featOrderRaw.length === 0;
-  if (!featBlank) {
+  const feature = pages.features;
+  const featBlank = feature.initializedBlank ?? (Array.isArray(feature.sectionOrder) && feature.sectionOrder.length === 0);
+  const featOrder = featBlank ? feature.sectionOrder ?? [] : feature.sectionOrder?.length ? feature.sectionOrder : DEFAULT_FEATURES_SECTION_ORDER;
+  {
+    const copy = { ...DEFAULT_SITE_PAGES_CONFIG.features.sectionText, ...feature.sectionText };
+    const line = (index: number) => copy["features-text-" + index] ?? "";
     addNode(featuresDoc, {
       id: "features-header",
       kind: "heading",
@@ -725,6 +814,8 @@ export function migratePresentationToGraph(
         secondaryCtaLabel: pages.features.secondaryCtaLabel,
       },
     });
+    addAction(featuresDoc, "features-header", "features-header-primary", feature.primaryCtaLabel, feature.primaryCtaUrl || SERVER_MANAGER_INVITE_PATH);
+    addAction(featuresDoc, "features-header", "features-header-secondary", feature.secondaryCtaLabel, feature.secondaryCtaUrl || "#discord-showcase");
     if (pages.features.showPreviews !== false) {
       addNode(featuresDoc, {
         id: "features-previews",
@@ -735,9 +826,15 @@ export function migratePresentationToGraph(
         originTag: "migrated_legacy",
         legacySourceKey: "features.previews",
         props: {
+          sectionBadge: line(1),
           heading: pages.features.previewsHeading,
           subheading: pages.features.previewsSubheading,
           provenanceLabel: "Illustrative Example Data",
+          anchorId: "discord-showcase",
+          inStockEmptyHeading: line(2),
+          inStockEmptyBody: line(3),
+          soldOutEmptyHeading: line(4),
+          soldOutEmptyBody: line(5),
         },
         binding: { providerId: "features_examples", requiredAudience: "anonymous" },
       });
@@ -751,7 +848,7 @@ export function migratePresentationToGraph(
         slotName: "root",
         originTag: "migrated_legacy",
         legacySourceKey: "features.serverControls",
-        props: { heading: "Per-Server Controls" },
+        props: { sectionBadge: line(24), heading: line(25), subheading: line(26), columns: 2 },
         styles: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "1rem" },
       });
       for (const sc of SERVER_CONTROL_BASELINE) {
@@ -766,7 +863,7 @@ export function migratePresentationToGraph(
         });
       }
     }
-    if (pages.features.showCapabilities !== false) {
+    if (feature.showCapabilities !== false && feature.capabilities?.some((card) => card.enabled !== false)) {
       const capGrid = addNode(featuresDoc, {
         id: "features-capabilities-grid",
         kind: "grid",
@@ -776,12 +873,14 @@ export function migratePresentationToGraph(
         originTag: "migrated_legacy",
         legacySourceKey: "features.capabilities",
         props: {
+          sectionBadge: line(27),
           heading: pages.features.capabilitiesHeading,
           subheading: pages.features.capabilitiesSubheading,
           columns: pages.features.capabilitiesColumns || 3,
         },
       });
       for (const cap of pages.features.capabilities || []) {
+        if (cap.enabled === false) continue;
         addNode(featuresDoc, {
           id: `features-cap-${cap.id}`,
           kind: "quote",
@@ -793,7 +892,61 @@ export function migratePresentationToGraph(
         });
       }
     }
-    appendExtraSections(featuresDoc, pages.features.extraSections, "features");
+    const steps = (feature.workflowSteps?.length ? feature.workflowSteps : DEFAULT_SITE_PAGES_CONFIG.features.workflowSteps ?? [])
+      .filter((step) => step.enabled !== false);
+    if (feature.showWorkflow !== false && steps.length) {
+      const parentId = addNode(featuresDoc, {
+        id: "features-workflow", name: feature.workflowHeading, kind: "grid", parentId: null, slotName: "root",
+        originTag: "migrated_legacy", props: { sectionBadge: line(6), heading: feature.workflowHeading, subheading: feature.workflowSubheading },
+      });
+      for (const step of steps) addNode(featuresDoc, {
+        id: "features-workflow-" + step.id, name: step.title, parentId, kind: "quote", slotName: "default",
+        originTag: "migrated_legacy", props: { ...step },
+      });
+    }
+    for (const [key, index, visible] of [
+      ["metadata_demo", 7, feature.showMetadataDemo], ["galleries", 12, feature.showGalleries],
+      ["widget_showcase", 16, feature.showWidgetShowcase], ["archive_showcase", 19, feature.showArchiveShowcase],
+    ] as const) {
+      if (visible === false) continue;
+      const parentId = addNode(featuresDoc, {
+        id: "features-" + key, name: line(index + 1), kind: "section", parentId: null, slotName: "root",
+        originTag: "migrated_legacy",
+        legacySourceKey: "features.sectionText",
+        props: {
+          sectionBadge: line(index), sectionTitle: line(index + 1), sectionSubtitle: line(index + 2),
+          ...(key === "metadata_demo" ? { noFeatureBadgesText: line(10) } : {}),
+          ...(key === "galleries" ? { emptyBody: line(15) } : {}),
+          ...(key === "archive_showcase" ? { emptyHeading: line(22), emptyBody: line(23) } : {}),
+        },
+      });
+      if (key === "metadata_demo") addNode(featuresDoc, {
+        id: "features-metadata-note", parentId, kind: "text", slotName: "default", name: "Metadata note",
+        originTag: "migrated_legacy", props: { text: line(11) },
+      });
+    }
+    if (feature.showSlashCommands !== false) addNode(featuresDoc, {
+      id: "features-slash-commands", name: "Discord Slash Commands", parentId: null, slotName: "root",
+      kind: "section", originTag: "migrated_legacy", props: {
+        sectionTitle: "Discord Slash Commands",
+        sectionSubtitle: "Control alert destinations, mention roles, manual checks, and live status boards right inside Discord—restricted cleanly to authorized server managers.",
+      },
+    });
+    if (feature.showCta !== false) {
+      const parentId = addNode(featuresDoc, {
+        id: "features-cta", name: feature.ctaTitle, parentId: null, slotName: "root",
+        kind: "section", originTag: "migrated_legacy",
+        props: { sectionTitle: feature.ctaTitle, sectionSubtitle: feature.ctaDescription },
+      });
+      addAction(featuresDoc, parentId, "features-cta-primary", feature.primaryCtaLabel, feature.primaryCtaUrl || SERVER_MANAGER_INVITE_PATH);
+    }
+    orderSections(featuresDoc, featOrder, feature.extraSections, "features", {
+      header: feature.showHeader === false ? [] : ["features-header"], previews: ["features-previews"],
+      workflow: ["features-workflow"], metadata_demo: ["features-metadata_demo"], galleries: ["features-galleries"],
+      widget_showcase: ["features-widget_showcase"], archive_showcase: ["features-archive_showcase"],
+      server_controls: ["features-server-controls-grid"], capabilities: ["features-capabilities-grid"],
+      slash_commands: ["features-slash-commands"], cta: ["features-cta"],
+    });
   }
   registerRoute(
     {
@@ -822,9 +975,10 @@ export function migratePresentationToGraph(
 
   // 3. ABOUT (/about) - A08, A09, G03
   const aboutDoc = buildEmptyDoc("doc-about", "route-about");
-  const aboutOrderRaw = pagesInput?.about?.sectionOrder;
-  const aboutBlank = Array.isArray(aboutOrderRaw) && aboutOrderRaw.length === 0;
-  if (!aboutBlank) {
+  const about = pages.about;
+  const aboutBlank = about.initializedBlank ?? (Array.isArray(about.sectionOrder) && about.sectionOrder.length === 0);
+  const aboutOrder = aboutBlank ? about.sectionOrder ?? [] : about.sectionOrder?.length ? about.sectionOrder : DEFAULT_ABOUT_SECTION_ORDER;
+  {
     addNode(aboutDoc, {
       id: "about-header",
       kind: "heading",
@@ -867,7 +1021,40 @@ export function migratePresentationToGraph(
         showLinks: true,
       },
     });
-    appendExtraSections(aboutDoc, pages.about.extraSections, "about");
+    // The creator card is outside the body order and may render even when its body is blank.
+    addAction(aboutDoc, "about-header", "about-cta-primary", about.primaryCtaLabel, about.primaryCtaUrl || "/features");
+    addAction(aboutDoc, "about-header", "about-cta-secondary", about.secondaryCtaLabel, about.secondaryCtaUrl || "/history");
+    const steps = (about.workflowSteps ?? []).filter((step) => step.enabled !== false);
+    if (about.showWorkflow !== false && steps.length) {
+      const parentId = addNode(aboutDoc, {
+        id: "about-workflow", kind: "grid", name: about.workflowHeading, slotName: "root", parentId: null,
+        originTag: "migrated_legacy", props: { heading: about.workflowHeading, columns: about.workflowColumns ?? 2 },
+      });
+      for (const step of steps) addNode(aboutDoc, {
+        id: "about-step-" + step.id, kind: "quote", name: step.title, slotName: "default", parentId,
+        originTag: "migrated_legacy", props: { ...step },
+      });
+    }
+    const aboutNotes = ([
+      ["architecture", about.showArchitecture, about.architectureHeading, about.architectureBody, about.architectureIcon],
+      ["disclaimer", about.showDisclaimer, about.disclaimerHeading, about.disclaimerBody, about.disclaimerIcon],
+    ] as const).filter(([, visible]) => visible !== false);
+    if (aboutNotes.length) {
+      const parentId = addNode(aboutDoc, {
+        id: "about-architecture-disclaimer", kind: "grid", name: "Architecture and disclaimer",
+        parentId: null, slotName: "root", originTag: "migrated_legacy",
+        legacySourceKey: "about.architecture_disclaimer", props: { columns: aboutNotes.length },
+      });
+      for (const [key, , heading, body, icon] of aboutNotes) addNode(aboutDoc, {
+        id: "about-" + key, kind: "rich_article", name: heading, parentId, slotName: "default",
+        originTag: "migrated_legacy", legacySourceKey: "about." + key, props: { heading, body, icon },
+      });
+    }
+    orderSections(aboutDoc, aboutOrder, about.extraSections, "about", {
+      header: about.showHeader === false ? [] : ["about-header"],
+      mission: about.showMission === false ? [] : ["about-mission"],
+      workflow: ["about-workflow"], architecture_disclaimer: ["about-architecture-disclaimer"],
+    }, pages.site.showCreatorContact ? ["about-creator-credit"] : []);
   }
   registerRoute(
     {
@@ -918,19 +1105,19 @@ export function migratePresentationToGraph(
         },
       });
     }
-    if (docData.showSections !== false) {
-      for (const clause of docData.sections || []) {
-        addNode(graphDoc, {
-          id: `${kind}-clause-${clause.id}`,
-          kind: "rich_article",
-          name: clause.heading,
-          parentId: null,
-          slotName: "root",
-          locked: Boolean(clause.locked),
-          originTag: "migrated_legacy",
-          props: { heading: clause.heading, body: clause.body },
-        });
-      }
+    for (const clause of docData.sections || []) {
+      addNode(graphDoc, {
+        id: `${kind}-clause-${clause.id}`,
+        kind: "rich_article",
+        name: clause.heading,
+        parentId: null,
+        slotName: "root",
+        locked: Boolean(clause.locked),
+        originTag: "migrated_legacy",
+        legacySourceKey: `${kind}.sections.${clause.id}`,
+        disposition: docData.showSections === false || clause.enabled === false ? "explicit_blank" : "authored",
+        props: { heading: clause.heading, body: clause.body, icon: clause.icon },
+      });
     }
     if (docData.showContact !== false) {
       addNode(graphDoc, {
@@ -1004,6 +1191,9 @@ export function migratePresentationToGraph(
       allLabel: MONITOR_COPY.all,
       inStockLabel: MONITOR_COPY.inStock,
       soldOutLabel: MONITOR_COPY.soldOut,
+      searchPlaceholder: "Search by vehicle name or ID...",
+      staleInStockLabel: "Live stock unavailable",
+      queryParameters: ["q", "status", "page"],
     },
   });
   addNode(historyDoc, {
@@ -1013,7 +1203,12 @@ export function migratePresentationToGraph(
     parentId: null,
     slotName: "root",
     originTag: "migrated_legacy",
-    props: { pageSize: 12 },
+    props: {
+      pageSize: 12,
+      previousPageLabel: "Previous",
+      nextPageLabel: "Next",
+      staleInStockEmptyText: "Live stock is temporarily unavailable. Select All to see saved vehicles.",
+    },
     binding: {
       providerId: "releases",
       limit: 12,
@@ -1022,6 +1217,16 @@ export function migratePresentationToGraph(
       requiredAudience: "anonymous",
     },
   });
+  addReleaseCard(historyDoc, "history-collection", "history-listings");
+  addNode(historyDoc, {
+    id: "history-empty-copy", parentId: "history-collection", slotName: "empty",
+    kind: "text", name: "No matching archive entries", originTag: "migrated_legacy",
+    props: { text: "No vehicles match your search. Try another name or vehicle ID." },
+  });
+  addHistoryStatePanel(historyDoc, "history-collection", "history-archive-notice", "stale",
+    "Showing the saved archive", "Live history is temporarily unavailable. Newer releases may be missing.", "Retry live history");
+  addHistoryStatePanel(historyDoc, "history-collection", "history-unavailable-copy", "unavailable",
+    "", "Failed to load historical archive.", "Retry");
   registerRoute(
     {
       id: "route-history",
@@ -1048,6 +1253,15 @@ export function migratePresentationToGraph(
 
   const historyDetailDoc = buildEmptyDoc("doc-history-detail", "route-history-detail");
   addNode(historyDetailDoc, {
+    id: "history-detail-guest-heading", kind: "heading", headingLevel: 1,
+    name: "Public archive heading", parentId: null, slotName: "root",
+    visibleAudiences: ["anonymous"], originTag: "migrated_legacy",
+    props: {
+      text: HISTORY_DETAIL_COPY.publicTitle,
+      subheading: HISTORY_DETAIL_COPY.publicDescription,
+    },
+  });
+  addNode(historyDetailDoc, {
     id: "history-detail-root",
     kind: "vehicle_detail",
     name: "Vehicle Detail Composition",
@@ -1061,6 +1275,29 @@ export function migratePresentationToGraph(
     },
     binding: { providerId: "release_detail", requiredAudience: "anonymous" },
   });
+  const detailParts: Array<Pick<GraphNode, "id" | "kind" | "name" | "props"> & Partial<GraphNode>> = [
+    { id: "history-detail-back", kind: "link", name: "Return to History", props: { label: HISTORY_DETAIL_COPY.backLabel, href: "/history", preserveHistorySearch: true } },
+    { id: "history-detail-title", kind: "heading", name: "Vehicle Title", headingLevel: 2,
+      binding: { providerId: "release_detail", fieldPath: "name" }, props: {} },
+    { id: "history-detail-badge", kind: "badge", name: "Stock Status",
+      binding: { providerId: "release_detail", fieldPath: "isAvailable" },
+      props: { availableLabel: "Available in Store", soldOutLabel: "Sold Out" } },
+    { id: "history-detail-gallery", kind: "gallery", name: "Vehicle Gallery",
+      binding: { providerId: "release_detail", fieldPath: "images" },
+      props: { useVehicleNameAsAlt: true, emptyText: "Preview Unavailable" } },
+    { id: "history-detail-description-heading", kind: "heading", name: "Description Title",
+      headingLevel: 3, props: { text: "Vehicle Description" } },
+    { id: "history-detail-description", kind: "text", name: "Full Description",
+      binding: { providerId: "release_detail", fieldPath: "description" },
+      props: { text: "No store description is available for this vehicle." } },
+    { id: "history-detail-timeline", kind: "timeline", name: "Release Timeline",
+      props: { detectedLabel: "First Recorded", verifiedLabel: "Last Checked", soldOutLabel: "Confirmed Unavailable" } },
+  ];
+  for (const part of detailParts) {
+    addNode(historyDetailDoc, {
+      parentId: "history-detail-root", slotName: "default", originTag: "migrated_legacy", ...part,
+    });
+  }
   addNode(historyDetailDoc, {
     id: "history-detail-member-price",
     kind: "field_binding",
@@ -1074,9 +1311,26 @@ export function migratePresentationToGraph(
       providerId: "release_detail",
       fieldPath: "price",
       requiredAudience: "member",
+      formatter: { kind: "currency", currency: "USD", zeroText: "$0.00 (Free)", omitWhenMissing: true },
       fallbackDisposition: "explicit_blank",
     },
   });
+  addHistoryStatePanel(historyDetailDoc, "history-detail-root", "history-detail-archive-notice", "stale",
+    "Showing the saved archive", "Live history is temporarily unavailable. Newer releases may be missing.", "Retry live history");
+  addHistoryStatePanel(historyDetailDoc, "history-detail-root", "history-detail-missing", "empty",
+    HISTORY_DETAIL_COPY.missingTitle, "");
+  addHistoryStatePanel(historyDetailDoc, "history-detail-root", "history-detail-unavailable", "unavailable",
+    HISTORY_DETAIL_COPY.unavailableTitle, "", HISTORY_DETAIL_COPY.retryLabel);
+  for (const panelId of ["history-detail-missing", "history-detail-unavailable"]) {
+    const id = panelId + "-return";
+    addAction(historyDetailDoc, panelId, id, HISTORY_DETAIL_COPY.returnLabel, "/history");
+    historyDetailDoc.nodes[id].props.preserveHistorySearch = true;
+    addNode(historyDetailDoc, {
+      id: panelId + "-home", kind: "link", parentId: panelId, slotName: "default",
+      name: HISTORY_DETAIL_COPY.homeLabel, originTag: "migrated_legacy", visibleAudiences: ["anonymous"],
+      props: { label: HISTORY_DETAIL_COPY.homeLabel, href: "/" },
+    });
+  }
   registerRoute(
     {
       id: "route-history-detail",
@@ -1173,8 +1427,13 @@ export function migratePresentationToGraph(
     parentId: null,
     slotName: "root",
     originTag: "migrated_legacy",
-    props: { emptyText: "No Discord servers with Manage Server permissions were found for your account." },
-    binding: { providerId: "server_summary", requiredAudience: "manager" },
+    props: { emptyText: "No Discord servers found with Manage Server or Administrator permissions." },
+    binding: { providerId: "server_summary", requiredAudience: "manager", sortKey: "name", sortDir: "asc" },
+  });
+  addNode(dashDoc, {
+    id: "dashboard-server-title", name: "Server name", parentId: "dashboard-servers-list",
+    slotName: "itemTemplate", kind: "heading", headingLevel: 2, originTag: "migrated_legacy",
+    binding: { providerId: "server_summary", requiredAudience: "manager", fieldPath: "name" }, props: {},
   });
   registerRoute(
     {
@@ -1200,11 +1459,11 @@ export function migratePresentationToGraph(
     ["Authored task hub distinct from per-server settings (G11)"],
   );
 
-  const srvSettingsDoc = buildEmptyDoc("doc-server-settings", "route-server-settings");
+  const { route: srvSettingsRoute, document: srvSettingsDoc, source: srvSettingsSource } = buildServerSettingsPageRecipe();
   const srvPanel = addNode(srvSettingsDoc, {
     id: "srv-settings-form",
     kind: "setup_panel",
-    name: "Guarded Server Alert Settings",
+    name: "Server settings simulation",
     parentId: null,
     slotName: "root",
     locked: true,
@@ -1229,91 +1488,15 @@ export function migratePresentationToGraph(
     originTag: "migrated_legacy",
     props: { text: "Choose an alert channel and optional notification roles for this server." },
   });
-  registerRoute(
-    {
-      id: "route-server-settings",
-      slug: "server-settings",
-      path: "/dashboard/servers/:serverId/settings",
-      aliases: [],
-      locale: "en-US",
-      folderId: "folder-member",
-      order: 1,
-      shellId: "shell-workspace",
-      documentId: "doc-server-settings",
-      title: "Server Settings | Everfall Limited Watcher",
-      description: "Configure alert channels, role mentions, and live widgets for a server.",
-      robots: "noindex,nofollow",
-      canonicalMode: "self",
-      minAudience: "manager",
-      dynamicKey: "serverId",
-      enabled: true,
-      builtInKey: "server_settings",
-    },
-    srvSettingsDoc,
-    "src/web/features/dashboard/DashboardPage.tsx (per-server panel)",
-    ["Enforced requiredContext=guildId and runtime read freshness checks (A14/D17/D22/G12/E31)"],
-  );
+  registerRoute(srvSettingsRoute, srvSettingsDoc, srvSettingsSource, [
+    "Editable presentation only; native guild capability and operational actions are unchanged.",
+    "The guarded settings simulator is preview-only and requires explicit fixture guild context.",
+  ]);
 
   // 8. ADMIN ROUTES (G13-G26 capability registration)
-  const adminSpecs: Array<{
-    key: NonNullable<RouteManifestEntry["builtInKey"]>;
-    slug: string;
-    path: string;
-    title: string;
-    desc: string;
-  }> = [
-    { key: "admin_overview", slug: "admin", path: "/admin", title: "Admin Overview", desc: "Listing availability, server readiness, and recent deliveries." },
-    { key: "admin_servers", slug: "admin-servers", path: "/admin/servers", title: "Connected Servers", desc: "Composed directory of connected Discord servers and readiness." },
-    { key: "admin_onboarding", slug: "admin-onboarding", path: "/admin/onboarding", title: "Onboarding", desc: "Invitation and setup guidance states." },
-    { key: "admin_widgets", slug: "admin-widgets", path: "/admin/widgets", title: "Status Widgets", desc: "Deployed live Discord widget templates and previews." },
-    { key: "admin_embeds", slug: "admin-embeds", path: "/admin/embeds", title: "Embed Manager", desc: "Discord announcement templates and read-only specimen previews." },
-    { key: "admin_metadata", slug: "admin-metadata", path: "/admin/metadata", title: "Vehicle Metadata", desc: "Metadata override editor for limited vehicle listings." },
-    { key: "admin_images", slug: "admin-images", path: "/admin/images", title: "Image Manager", desc: "R2 vehicle asset ordering and widget artwork slot controls." },
-    { key: "admin_pages", slug: "admin-pages", path: "/admin/pages", title: "Pages Studio", desc: "Unified Pages & Content Studio workspace." },
-    { key: "admin_hero", slug: "admin-hero", path: "/admin/hero", title: "Hero Section (Pages Studio)", desc: "Deep-link bridge to Homepage Hero inside Pages Studio." },
-    { key: "admin_changelog", slug: "admin-changelog", path: "/admin/changelog", title: "Release Notes Admin", desc: "Operator release notes authoring isolated from live deploy." },
-    { key: "admin_monitor", slug: "admin-monitor", path: "/admin/monitor", title: "Store Monitoring", desc: "Conditional monitoring status and manual verification triggers." },
-    { key: "admin_dispatch", slug: "admin-dispatch", path: "/admin/dispatch", title: "Dispatch & Deliveries", desc: "Announcement delivery logs and guarded resend controls." },
-    { key: "admin_testing", slug: "admin-testing", path: "/admin/testing", title: "Test Environment", desc: "Inert test environment rehearsal fixtures." },
-    { key: "admin_bot", slug: "admin-bot", path: "/admin/bot", title: "Bot Control", desc: "Slash commands, platform invite, and rich presence settings." },
-  ];
-  adminSpecs.forEach((spec, idx) => {
-    const aDoc = buildEmptyDoc(`doc-${spec.slug}`, `route-${spec.slug}`);
-    addNode(aDoc, {
-      id: `${spec.slug}-surface`,
-      kind: "setup_panel",
-      name: spec.title,
-      parentId: null,
-      slotName: "root",
-      locked: true,
-      lockReason: "Admin operational controls require administrator session.",
-      originTag: "migrated_legacy",
-      props: { title: spec.title, description: spec.desc, delegatesTo: spec.key === "admin_hero" ? "/admin/pages#home-hero" : undefined },
-    });
-    registerRoute(
-      {
-        id: `route-${spec.slug}`,
-        slug: spec.slug,
-        path: spec.path,
-        aliases: [],
-        locale: "en-US",
-        folderId: "folder-admin",
-        order: idx,
-        shellId: "shell-workspace",
-        documentId: aDoc.id,
-        title: `${spec.title} | Everfall Limited Watcher`,
-        description: spec.desc,
-        robots: "noindex,nofollow",
-        canonicalMode: "self",
-        minAudience: "admin",
-        enabled: true,
-        builtInKey: spec.key,
-      },
-      aDoc,
-      `src/web/features/admin (${spec.path})`,
-      [spec.key === "admin_hero" ? "Single-writer bridge to Pages Hero node (G25)" : `Capability boundary registered (${spec.key})`],
-    );
-  });
+  for (const { route, document, source } of buildAdminPageRecipes()) {
+    registerRoute(route, document, source, ["Service controls remain in guarded route."]);
+  }
 
   // 9. CUSTOM EDITORIAL PAGES (/pages/:slug) - G09, A02, A04, A05
   pages.site.customPages.forEach((cp, idx) => {
@@ -1330,7 +1513,11 @@ export function migratePresentationToGraph(
         props: { text: cp.title, description: cp.description },
       });
     }
-    appendExtraSections(cDoc, cp.sections, `custom-${cp.id}`);
+    const nativeSectionOrder = [
+      ...cp.sections.filter(section => section.after === "start"),
+      ...cp.sections.filter(section => section.after !== "start"),
+    ];
+    appendExtraSections(cDoc, nativeSectionOrder, "custom-" + cp.id, true);
     registerRoute(
       {
         id: `route-custom-${cp.id}`,

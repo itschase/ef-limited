@@ -1,0 +1,259 @@
+import { useEffect, useState } from "react";
+import type { ShellTemplate } from "../../../shared/pageGraph";
+
+type Region = "headerNodeIds" | "footerNodeIds";
+type LinkProperty = "links" | "navigation";
+
+export type StudioShellEdit =
+  | { type: "mobile"; value: ShellTemplate["mobileNavMode"] }
+  | { type: "navigation"; value: ShellTemplate["navigationStyle"] }
+  | { type: "width"; value: ShellTemplate["maxWidth"] }
+  | { type: "sticky"; value: boolean }
+  | { type: "visibility"; nodeId: string; visible: boolean }
+  | { type: "move"; region: Region; nodeId: string; delta: -1 | 1 }
+  | { type: "link-label"; nodeId: string; property: LinkProperty; linkId: string; expectedLabel: string; label: string }
+  | { type: "move-link"; nodeId: string; property: LinkProperty; index: number; delta: -1 | 1 };
+
+function moved<T>(items: readonly T[], index: number, delta: -1 | 1): T[] | null {
+  const target = index + delta;
+  if (!Number.isInteger(index) || index < 0 || index >= items.length || target < 0 || target >= items.length) return null;
+  const next = [...items];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+function isRegionNode(shell: ShellTemplate, nodeId: string) {
+  return shell.headerNodeIds.includes(nodeId) || shell.footerNodeIds.includes(nodeId);
+}
+
+// Applies presentation-only draft settings. Existing node/content/link objects survive
+// all other edits unchanged. No destinations, audiences or actions are regenerated.
+export function applyStudioShellEdit(shell: ShellTemplate, edit: StudioShellEdit): ShellTemplate {
+  if (edit.type === "mobile") return edit.value === shell.mobileNavMode ? shell : { ...shell, mobileNavMode: edit.value };
+  if (edit.type === "width") return edit.value === shell.maxWidth ? shell : { ...shell, maxWidth: edit.value };
+  if (edit.type === "sticky" || edit.type === "navigation") {
+    const property = edit.type === "sticky" ? "stickyHeader" : "navigationStyle";
+    if (shell[property] === edit.value) return shell;
+    const name = edit.type === "sticky" ? "sticky" : "navStyle";
+    const nodes = { ...shell.nodes };
+    for (const id of shell.headerNodeIds) {
+      const node = nodes[id];
+      if (node?.kind === "navbar") nodes[id] = { ...node, props: { ...node.props, [name]: edit.value } };
+    }
+    return edit.type === "sticky"
+      ? { ...shell, nodes, stickyHeader: edit.value }
+      : { ...shell, nodes, navigationStyle: edit.value };
+  }
+  const node = shell.nodes[edit.nodeId];
+  if (!node || node.locked || !isRegionNode(shell, edit.nodeId) || node.disposition === "intentionally_deleted") return shell;
+  if (edit.type === "move") {
+    const ids = shell[edit.region];
+    const index = ids.indexOf(edit.nodeId);
+    const next = moved(ids, index, edit.delta);
+    if (!next || shell.nodes[ids[index + edit.delta]]?.locked) return shell;
+    const nodes = { ...shell.nodes };
+    for (let order = 0; order < next.length; order++) {
+      const sibling = nodes[next[order]];
+      if (sibling && sibling.order !== order) nodes[sibling.id] = { ...sibling, order };
+    }
+    return { ...shell, [edit.region]: next, nodes };
+  }
+  if (edit.type === "link-label") {
+    const links = node.props[edit.property];
+    if (!Array.isArray(links) || !edit.label.trim() || edit.label === edit.expectedLabel) return shell;
+    const matches = links.map((link, index) => ({ link, index })).filter(({ link }) =>
+      link != null && typeof link === "object" && link.id === edit.linkId);
+    if (matches.length !== 1) return shell;
+    const { link, index } = matches[0];
+    if (!canRenameShellLink(link) || link.label !== edit.expectedLabel) return shell;
+    const next = [...links];
+    next[index] = { ...link, label: edit.label };
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props: { ...node.props, [edit.property]: next } } } };
+  }
+  if (edit.type === "move-link") {
+    const links = node.props[edit.property];
+    if (!Array.isArray(links)) return shell;
+    const sorted = moved(links, edit.index, edit.delta);
+    if (!sorted) return shell;
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props: { ...node.props, [edit.property]: sorted } } } };
+  }
+  const hidden = node.disposition === "explicit_blank";
+  if (edit.visible !== hidden) return shell;
+  const props = { ...node.props };
+  if (!edit.visible) props.studioPreviousDisposition = node.disposition;
+  const restored = props.studioPreviousDisposition === "inherited" ? "inherited" : "authored";
+  if (edit.visible) delete props.studioPreviousDisposition;
+  return {
+    ...shell,
+    nodes: { ...shell.nodes, [node.id]: { ...node, props, disposition: edit.visible ? restored : "explicit_blank" } },
+  };
+}
+
+function canRenameShellLink(link: Record<string, unknown> | null): link is Record<string, unknown> & { id: string; label: string } {
+  return Boolean(link && typeof link.id === "string" && link.id && typeof link.label === "string" &&
+    !link.action && !link.locked && !link.lockedByPolicy);
+}
+
+function ShellLinkLabelEditor({ label, disabled, onApply }: {
+  label: string;
+  disabled: boolean;
+  onApply: (expected: string, label: string) => void;
+}) {
+  const [draft, setDraft] = useState(label);
+  useEffect(() => setDraft(label), [label]);
+  const editable = !disabled && Boolean(draft.trim()) && draft !== label;
+  const apply = () => { if (editable) onApply(label, draft); };
+  return (
+    <div className="flex basis-full items-end gap-2">
+      <label className="grid min-w-0 flex-1 gap-1">
+        <span className="text-muted-foreground">Link label: {label}</span>
+        <input
+          type="text"
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") { event.preventDefault(); apply(); }
+            if (event.key === "Escape") { event.stopPropagation(); setDraft(label); }
+          }}
+          className="rounded-md border border-input bg-background px-2 py-1"
+        />
+      </label>
+      <button type="button" disabled={!editable} onClick={apply} className="rounded-md border border-input px-2 py-1 disabled:opacity-40">
+        Apply label
+      </button>
+    </div>
+  );
+}
+
+export function StudioShellControls({
+  shell,
+  onChange,
+  disabled = false,
+}: {
+  shell: ShellTemplate;
+  onChange: (shell: ShellTemplate, description: string) => void;
+  disabled?: boolean;
+}) {
+  const submit = (edit: StudioShellEdit, message: string) => {
+    if (disabled) return;
+    const next = applyStudioShellEdit(shell, edit);
+    if (next !== shell) onChange(next, message);
+  };
+  const selectClass = "rounded-md border border-input bg-background px-2 py-1 text-sm";
+  const buttonClass = "rounded-md border border-input px-2 py-1 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40";
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-4 rounded-lg border border-border p-3">
+      <legend className="px-1 text-sm font-semibold">Shared navigation and footer</legend>
+      <p className="text-xs text-muted-foreground">
+        Editing {shell.name} changes its shared draft, not the active site. Existing links keep their destinations and access rules.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs">
+          Mobile navigation
+          <select className={selectClass} value={shell.mobileNavMode} onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "drawer" || value === "inline" || value === "none") submit({ type: "mobile", value }, "Change mobile navigation");
+          }}>
+            <option value="drawer">Drawer</option><option value="inline">Inline</option><option value="none">Hidden</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs">
+          Navigation style
+          <select className={selectClass} value={shell.navigationStyle} onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "links" || value === "pills") submit({ type: "navigation", value }, "Change navigation style");
+          }}>
+            <option value="links">Links</option><option value="pills">Pills</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs">
+          Shared layout width
+          <select className={selectClass} value={shell.maxWidth} onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "standard" || value === "wide" || value === "full") submit({ type: "width", value }, "Change shared layout width");
+          }}>
+            <option value="standard">Standard</option><option value="wide">Wide</option><option value="full">Full</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={shell.stickyHeader} onChange={(event) => submit({ type: "sticky", value: event.currentTarget.checked }, "Change sticky header")} />
+          Sticky header
+        </label>
+      </div>
+      {(["headerNodeIds", "footerNodeIds"] as const).map((region) => (
+        <div key={region} className="space-y-2">
+          <h3 className="text-xs font-semibold">{region === "headerNodeIds" ? "Header" : "Footer"}</h3>
+          {shell[region].length ? (
+            <ol className="space-y-2">
+              {shell[region].map((id, index) => {
+                const node = shell.nodes[id];
+                if (!node) return <li key={id} className="text-xs text-muted-foreground">Missing component: {id}</li>;
+                const locked = Boolean(node.locked || node.disposition === "intentionally_deleted");
+                const visible = node.disposition !== "explicit_blank" && node.disposition !== "intentionally_deleted";
+                return (
+                  <li key={id} className="space-y-2 rounded border border-border p-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" checked={visible} disabled={locked}
+                          onChange={(event) => submit({ type: "visibility", nodeId: id, visible: event.currentTarget.checked }, "Change " + node.name + " visibility")} />
+                        Show {node.name}
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {([-1, 1] as const).map((delta) => {
+                          const target = shell[region][index + delta];
+                          const direction = delta < 0 ? "up" : "down";
+                          return <button key={delta} type="button" className={buttonClass}
+                            aria-label={"Move " + node.name + " " + direction}
+                            disabled={locked || !target || Boolean(shell.nodes[target]?.locked)}
+                            onClick={() => submit({ type: "move", region, nodeId: id, delta }, "Move " + node.name + " " + direction)}>
+                            {delta < 0 ? "Up" : "Down"}
+                          </button>;
+                        })}
+                      </div>
+                    </div>
+                    {(["links", "navigation"] as const).map((property) => {
+                      const value = node.props[property];
+                      if (!Array.isArray(value) || !value.length) return null;
+                      return (
+                        <ol key={property} aria-label={node.name + " " + property} className="ml-3 space-y-1 border-l border-border pl-2">
+                          {value.map((item, linkIndex) => {
+                            const entry = item && typeof item === "object" ? item as Record<string, unknown> : null;
+                            const text = typeof entry?.label === "string" && entry.label ? entry.label : "Link " + (linkIndex + 1);
+                            return (
+                              <li key={typeof entry?.id === "string" ? entry.id : linkIndex} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span>{text}</span>
+                                <div className="flex gap-1">
+                                  {([-1, 1] as const).map((delta) => {
+                                    const direction = delta < 0 ? "up" : "down";
+                                    return <button key={delta} type="button" className={buttonClass}
+                                      aria-label={"Move link " + text + " " + direction}
+                                      disabled={locked || linkIndex + delta < 0 || linkIndex + delta >= value.length}
+                                      onClick={() => submit({ type: "move-link", nodeId: id, property, index: linkIndex, delta }, "Move link " + text + " " + direction)}>
+                                      {delta < 0 ? "Up" : "Down"}
+                                    </button>;
+                                  })}
+                                </div>
+                                {canRenameShellLink(entry) && (
+                                  <ShellLinkLabelEditor label={entry.label} disabled={locked || disabled}
+                                    onApply={(expectedLabel, label) => submit(
+                                      { type: "link-label", nodeId: id, property, linkId: entry.id, expectedLabel, label },
+                                      "Change shared link label",
+                                    )} />
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      );
+                    })}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : <p className="text-xs text-muted-foreground">No components in this region.</p>}
+        </div>
+      ))}
+    </fieldset>
+  );
+}

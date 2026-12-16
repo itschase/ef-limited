@@ -1,3 +1,4 @@
+import { StudioErrorLayouts } from "./StudioErrorLayouts";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -12,7 +13,6 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
-  ErrorDocVariant,
   PageGraphDocument,
   RouteManifestEntry,
   SiteGraphDocument,
@@ -140,7 +140,7 @@ export function StudioRoutesAndErrorsModal({
   onRenameRoute,
   onToggleRouteEnabled,
   onUpdateRouteMeta,
-  onUpdateErrorVariant,
+  onOpenErrorDocument,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -149,7 +149,7 @@ export function StudioRoutesAndErrorsModal({
   onRenameRoute: (routeId: string, newPath: string, keepOldPathAsAlias: boolean) => void;
   onToggleRouteEnabled: (routeId: string, enabled: boolean) => void;
   onUpdateRouteMeta: (routeId: string, patch: Partial<RouteManifestEntry>) => void;
-  onUpdateErrorVariant: (kind: "not_found" | "unavailable" | "denied", patch: Partial<ErrorDocVariant>) => void;
+  onOpenErrorDocument?: (routeId: string) => void;
 }) {
   const [newSlug, setNewSlug] = useState("");
   const [newTitle, setNewTitle] = useState("");
@@ -315,33 +315,7 @@ export function StudioRoutesAndErrorsModal({
           </div>
         </div>
 
-        {/* Authored Error Documents (G28) */}
-        <div className="space-y-2 border-t border-border pt-3 text-xs">
-          <div className="font-semibold text-white">Authored HTTP Error Documents (404 / 403 / 503)</div>
-          {(["not_found", "denied", "unavailable"] as const).map((errKind) => {
-            const v = graph.errorVariants[errKind];
-            return (
-              <div key={errKind} className="grid gap-2 rounded-lg border border-border bg-zinc-950/60 p-2.5 sm:grid-cols-3">
-                <div className="space-y-1">
-                  <Label className="text-[10px]">HTTP {v.httpStatus} Heading</Label>
-                  <Input
-                    className="h-7 text-xs"
-                    value={v.heading}
-                    onChange={(e) => onUpdateErrorVariant(errKind, { heading: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <Label className="text-[10px]">Body Copy</Label>
-                  <Input
-                    className="h-7 text-xs"
-                    value={v.body}
-                    onChange={(e) => onUpdateErrorVariant(errKind, { body: e.target.value })}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <StudioErrorLayouts graph={graph} onOpen={onOpenErrorDocument} />
       </DialogContent>
     </Dialog>
   );
@@ -430,6 +404,9 @@ export function StudioFindReplaceModal({
 export function StudioSandboxAndRecoveryModal({
   open,
   onOpenChange,
+  backupMatchesSaved,
+  recoveryConflict,
+  recoveryComparison,
   localBackupRevision,
   localBackupSavedAt,
   onLoadSyntheticFixture,
@@ -438,6 +415,9 @@ export function StudioSandboxAndRecoveryModal({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  backupMatchesSaved: boolean;
+  recoveryConflict: boolean;
+  recoveryComparison: React.ReactNode;
   localBackupRevision: number | null;
   localBackupSavedAt: number | null;
   onLoadSyntheticFixture: (fixtureId: string) => void;
@@ -448,7 +428,7 @@ export function StudioSandboxAndRecoveryModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto max-w-4xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <FlaskConical className="h-4 w-4" aria-hidden="true" />
@@ -459,20 +439,22 @@ export function StudioSandboxAndRecoveryModal({
           </DialogDescription>
         </DialogHeader>
 
+        {recoveryComparison}
+        {recoveryConflict && !backupMatchesSaved && localBackupRevision !== null && <p role="alert">The saved version changed. Review both copies before restoring. Restoring only changes the local workspace.</p>}
         {localBackupRevision !== null && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                Unsaved recovery snapshot from revision #{localBackupRevision}
-                {localBackupSavedAt ? ` (${new Date(localBackupSavedAt).toLocaleTimeString()})` : ""}.
+                {backupMatchesSaved ? "Matches the saved draft" : "Local backup"} · revision #{localBackupRevision}
+                {localBackupSavedAt ? ` (${new Date(localBackupSavedAt).toLocaleString()})` : ""}.
               </span>
             </div>
             <div className="flex gap-1.5">
               <Button size="sm" variant="secondary" className="h-7 text-[11px]" onClick={() => { onRestoreLocalBackup(); onOpenChange(false); }}>
                 Restore Backup
               </Button>
-              <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={onDiscardLocalBackup}>
+              <Button size="sm" variant="outline" className="h-7 text-[11px]" aria-label="Discard local backup" onClick={onDiscardLocalBackup}>
                 <Trash2 className="h-3 w-3" />
               </Button>
             </div>

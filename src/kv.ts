@@ -1215,14 +1215,14 @@ export async function setListingAvailability(
   }
 }
 
-export async function getCatalogSnapshot(env: any): Promise<CatalogSnapshot> {
+export async function getCatalogSnapshot(env: any, options: { readOnly?: boolean } = {}): Promise<CatalogSnapshot> {
   const db = getD1Database(env);
   const kv = env.DISCORD_BOT as KVNamespace | undefined;
   if (db) {
-    await ensureListingsMigrated(db, kv);
+    if (!options.readOnly) await ensureListingsMigrated(db, kv);
     const [rowsRes, storedVersion] = await Promise.all([
       db.prepare("SELECT * FROM listings ORDER BY first_seen_at DESC").all(),
-      getMonitorStateValue<number>(db, "catalog:version"),
+      options.readOnly ? null : getMonitorStateValue<number>(db, "catalog:version"),
     ]);
     const records = rowsRes.results
       .map(listingRowToRecord)
@@ -1252,7 +1252,7 @@ export async function getCatalogSnapshot(env: any): Promise<CatalogSnapshot> {
   if (!allIds) {
     const listedKeys = await listKeysByPrefix(kv, "listing:");
     allIds = [...new Set(listedKeys.map((name) => name.slice("listing:".length)).filter(Boolean))];
-    if (allIds.length > 0) {
+    if (!options.readOnly && allIds.length > 0) {
       await kv.put("listings:all", JSON.stringify(allIds));
     }
   }
@@ -1269,7 +1269,7 @@ export async function getCatalogSnapshot(env: any): Promise<CatalogSnapshot> {
     .sort((a, b) => b.firstSeenAt - a.firstSeenAt);
 
   const built: CatalogSnapshot = { version: Date.now(), records };
-  if (records.length > 0) {
+  if (!options.readOnly && records.length > 0) {
     await kv.put(LISTING_SNAPSHOT_KEY, JSON.stringify(built));
   }
   return built;
@@ -2479,12 +2479,13 @@ export async function setPresentationConfig(
 // ---------- Per-Listing Metadata Overrides ----------
 
 export async function getListingOverridesMap(
-  env: any
+  env: any,
+  options: { readOnly?: boolean } = {},
 ): Promise<Record<string, VehicleMetadataOverride>> {
   const db = getD1Database(env);
   const kv = env.DISCORD_BOT as KVNamespace | undefined;
   if (db) {
-    await ensureOverridesMigrated(db, kv);
+    if (!options.readOnly) await ensureOverridesMigrated(db, kv);
     const res = await db
       .prepare("SELECT listing_id, data_json FROM listing_overrides")
       .all<{ listing_id: string; data_json: string }>();

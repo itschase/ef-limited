@@ -14,9 +14,10 @@ import {
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getStateOnlyRootState, hasAudienceAccess } from "../../../shared/pageGraph";
 import type {
   AudienceRole,
-  ErrorDocVariant,
+
   GraphNode,
   RouteManifestEntry,
   RuntimeViewState,
@@ -31,11 +32,15 @@ import {
   executeDeleteNode,
   executeDetachInstance,
   executeExtractDefinition,
+  executeInsertLinkedDefinition,
+  executeInsertStateOnlyNode,
   executeInsertNode,
   executeMoveNode,
   executeRenameRoute,
   executeScopedFindReplace,
   executeSetSlotOverride,
+  executeSetInstanceVariant,
+  executeCaptureInstanceVariant,
   executeUnwrapNode,
   executeUpdateNode,
   executeWrapNodes,
@@ -49,7 +54,13 @@ import { GraphRenderer } from "@/components/composer/GraphRenderer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StudioOutlineTree } from "./StudioOutlineTree";
+import { StudioShellControls } from "./StudioShellControls";
 import { StudioInspectors } from "./StudioInspectors";
+import { StudioStateControls } from "./StudioStateControls";
+import { StudioPreviewScenarios } from "./StudioPreviewScenarios";
+import { planPageStateBranch } from "../../../shared/studioPageStates";
+import { resolveStudioRoutePreviewData } from "../../../shared/studioRoutePreviewData";
+import { executeStudioComponentUpgrade, planStudioComponentUpgrade } from "../../../shared/studioComponentUpgrade";
 import {
   StudioCommandFinderModal,
   StudioFindReplaceModal,
@@ -57,14 +68,24 @@ import {
   StudioSandboxAndRecoveryModal,
 } from "./StudioModals";
 
-function getRecoveryStorageKey(): string {
-  if (typeof window !== "undefined" && window.location?.origin) {
-    return `ef-studio-recovery-v2:${window.location.origin}`;
-  }
-  return "ef-studio-recovery-v2";
-}
+const ORIGINAL_PAGE_NAMES = {
+  home: "Home", about: "About", features: "Features",
+  privacy: "Privacy", terms: "Terms", changelog: "Changelog",
+} as const;
+type OriginalPage = keyof typeof ORIGINAL_PAGE_NAMES;
+type FeaturesReferenceSection = "metadata_demo" | "galleries" | "widget_showcase" | "archive_showcase";
+const FEATURES_REFERENCE_OPTIONS = {
+  metadata_demo: "Metadata example", galleries: "Gallery example",
+  widget_showcase: "Widget example", archive_showcase: "Archive example",
+} as const;
+const isOriginalPage = (value: string | undefined): value is OriginalPage =>
+  Boolean(value && Object.hasOwn(ORIGINAL_PAGE_NAMES, value));
 
 interface RecoveryPayload {
+  baseRevision?: number;
+  routeId: string;
+  undo: CommandHistoryEntry[];
+  redo: CommandHistoryEntry[];
   documentRevision: number;
   savedAt: number;
   graph: SiteGraphDocument;
@@ -125,6 +146,10 @@ function defaultPropsForKind(kind: SemanticElementKind): {
         props: { itemLimit: 3 },
         binding: { providerId: "releases", limit: 3, sortKey: "detectedAt", sortDir: "desc" },
       };
+    case "badge":
+      return { name: "Badge", props: { text: "Badge" } };
+    case "metadata_pair":
+      return { name: "Metadata", props: { label: "Label", value: "—" } };
     case "field_binding":
       return {
         name: "Field Binding",
@@ -148,7 +173,14 @@ function defaultPropsForKind(kind: SemanticElementKind): {
 }
 
 export function StudioWorkspace({
+  accountId,
+  serverRevision,
   publishedGraph,
+  savedGraph,
+  legacyPage,
+  legacyCustomPage,
+  onOpenPageFields,
+  hasPublishedBaseline,
   workingGraph,
   listings,
   dirty,
@@ -157,7 +189,14 @@ export function StudioWorkspace({
   onChangeGraph,
   onSaveDraft,
 }: {
+  accountId?: string;
+  serverRevision?: number;
   publishedGraph: SiteGraphDocument;
+  savedGraph: SiteGraphDocument;
+  legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: number) => React.ReactNode;
+  legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved") => React.ReactNode;
+  onOpenPageFields?: (page: OriginalPage) => void;
+  hasPublishedBaseline: boolean;
   workingGraph: SiteGraphDocument;
   listings: ListingItem[];
   dirty: boolean;
@@ -166,6 +205,7 @@ export function StudioWorkspace({
   onChangeGraph: (next: SiteGraphDocument) => void;
   onSaveDraft: (graph: SiteGraphDocument) => void;
 }) {
+  const recoveryKey = accountId ? "ef-studio-recovery-v3:" + accountId : null;
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
     if (workingGraph.routes["route-home"]) return "route-home";
     return Object.keys(workingGraph.routes)[0] || "route-home";
@@ -183,6 +223,15 @@ export function StudioWorkspace({
 
   const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>("desktop");
   const [comparePane, setComparePane] = useState(false);
+  const [upgradeReview, setUpgradeReview] = useState<{
+    graph: SiteGraphDocument;
+    routeId: string;
+    documentId: string;
+    nodeId: string;
+    from: number;
+    to: number;
+    receipt: string;
+  } | null>(null);
   const [previewAudience, setPreviewAudience] = useState<AudienceRole>("anonymous");
   const [previewState, setPreviewState] = useState<RuntimeViewState>("default");
   const [simulatedNowMs, setSimulatedNowMs] = useState<number | undefined>(undefined);
@@ -195,17 +244,24 @@ export function StudioWorkspace({
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
 
+  const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null} | null>(null);
   const preSandboxGraphRef = useRef<SiteGraphDocument | null>(null);
   const [localRecovery, setLocalRecovery] = useState<RecoveryPayload | null>(() => {
     try {
-      const raw = window.localStorage.getItem(getRecoveryStorageKey());
+      if (!recoveryKey) return null;
+      const raw = window.localStorage.getItem(recoveryKey);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as RecoveryPayload;
       if (
         parsed &&
         parsed.graph &&
         !parsed.graph.isSyntheticSandbox &&
-        typeof parsed.documentRevision === "number"
+        parsed.graph.routes[parsed.routeId] &&
+        parsed.graph.documentRevision === parsed.documentRevision &&
+        Number.isSafeInteger(parsed.documentRevision) &&
+        Array.isArray(parsed.undo) && Array.isArray(parsed.redo) &&
+        [parsed.graph, ...[...parsed.undo, ...parsed.redo].flatMap(e => [e.beforeGraph, e.afterGraph])].every(g =>
+          g && !g.isSyntheticSandbox && !validateSiteGraph(g).some(i => i.severity === "error"))
       ) {
         return parsed;
       }
@@ -225,38 +281,92 @@ export function StudioWorkspace({
 
   const activeRoute = workingGraph.routes[activeRouteId];
   const activeDocument = activeRoute ? workingGraph.documents[activeRoute.documentId] : undefined;
-  const activePublishedDocument = activeRoute
-    ? publishedGraph.documents[activeRoute.documentId]
-    : undefined;
+  const [legacyComparisonByRoute, setLegacyComparisonByRoute] = useState<Record<string, boolean>>({});
+  const [detailId, setDetailId] = useState("");
+  const [previewScale, setPreviewScale] = useState<"fit" | "actual">("fit");
+  const [reducePreviewMotion, setReducePreviewMotion] = useState(false);
+  const [simulateServerContext, setSimulateServerContext] = useState(false);
+  const [compareSaved, setCompareSaved] = useState(false);
+  const [featuresReferenceSection, setFeaturesReferenceSection] = useState<FeaturesReferenceSection | undefined>();
+  const useSaved = compareSaved || !hasPublishedBaseline;
+  const baseline = useSaved ? savedGraph : publishedGraph;
+  const baselineRoute = baseline.routes[activeRouteId];
+  const activePublishedDocument = baselineRoute ? baseline.documents[baselineRoute.documentId] : undefined;
   const selectedNode =
     activeDocument && selectedNodeId ? activeDocument.nodes[selectedNodeId] : undefined;
+  const activeUpgrade = upgradeReview && upgradeReview.graph === workingGraph &&
+    upgradeReview.routeId === activeRouteId && upgradeReview.documentId === activeDocument?.id &&
+    upgradeReview.nodeId === selectedNodeId ? upgradeReview : null;
+  const candidateGraph = useMemo(() => {
+    if (!activeUpgrade) return undefined;
+    const result = executeStudioComponentUpgrade(workingGraph, {
+      documentId: activeUpgrade.documentId,
+      nodeId: activeUpgrade.nodeId,
+      expectedFromVersion: activeUpgrade.from,
+      expectedToVersion: activeUpgrade.to,
+      expectedReceipt: activeUpgrade.receipt,
+    });
+    return result.ok ? result.graph : undefined;
+  }, [activeUpgrade, workingGraph]);
+  useEffect(() => {
+    if (upgradeReview && !activeUpgrade) setUpgradeReview(null);
+  }, [upgradeReview, activeUpgrade]);
 
-  const liveRecords = useMemo<Array<{ id: string } & Record<string, unknown>>>(() => {
-    if (workingGraph.isSyntheticSandbox && sandboxRecords) {
-      return sandboxRecords;
-    }
-    return listings.map((item) => ({ ...item }));
-  }, [workingGraph.isSyntheticSandbox, sandboxRecords, listings]);
-
+  const isListingDetail = activeRoute?.builtInKey === "history_detail";
+  const { vehicleRecords, detailRecord, previewRecords, previewRecord, missingDetailSelection, canSimulateServer } =
+    resolveStudioRoutePreviewData({
+      route: activeRoute,
+      audience: previewAudience,
+      state: previewState,
+      listings: listings.map(record => ({ ...record })),
+      allowPublicReleaseCollections: Object.values(activeDocument?.nodes ?? {}).some(node =>
+        node.binding?.providerId === "releases" || (node.kind === "collection" && !node.binding)),
+      detailId,
+      simulateServerContext,
+      sandboxRecords: workingGraph.isSyntheticSandbox ? sandboxRecords ?? undefined : undefined,
+    });
+  const builtInKey = activeRoute?.builtInKey;
+  const originalPage =
+    !workingGraph.isSyntheticSandbox && !baseline.isSyntheticSandbox &&
+    activeRoute && baselineRoute && activePublishedDocument && baselineRoute.builtInKey === builtInKey &&
+    hasAudienceAccess(previewAudience, activeRoute.minAudience) &&
+    hasAudienceAccess(previewAudience, baselineRoute.minAudience) &&
+    isOriginalPage(builtInKey)
+      ? builtInKey
+      : null;
+  const comparisonSource = useSaved ? "saved" : "active";
+  const originalCustom = comparePane && legacyCustomPage && !workingGraph.isSyntheticSandbox && !baseline.isSyntheticSandbox &&
+    activeRoute && baselineRoute && activePublishedDocument && !activeRoute.builtInKey && !baselineRoute.builtInKey &&
+    hasAudienceAccess(previewAudience, activeRoute.minAudience) && hasAudienceAccess(previewAudience, baselineRoute.minAudience)
+      ? legacyCustomPage(baselineRoute, comparisonSource)
+      : null;
+  const hasOriginalReference = Boolean(originalPage || originalCustom);
+  const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
+  const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const validationIssues = useMemo(() => validateSiteGraph(workingGraph), [workingGraph]);
   const errorCount = validationIssues.filter((i) => i.severity === "error").length;
   const warningCount = validationIssues.filter((i) => i.severity === "warning").length;
 
-  // Persist crash-recovery snapshot when graph changes
-  const persistLocalBackup = useCallback((graph: SiteGraphDocument) => {
-    if (graph.isSyntheticSandbox) return;
-    try {
+  const persistLocalBackup = useCallback((graph: SiteGraphDocument, undo: CommandHistoryEntry[], redo: CommandHistoryEntry[]) => {
+    if (!recoveryKey || graph.isSyntheticSandbox) return;
+    // Keep the newest operations within the browser's storage quota.
+    for (const depth of [8, 4, 2, 1, 0]) {
       const payload: RecoveryPayload = {
-        documentRevision: graph.documentRevision,
-        savedAt: Date.now(),
-        graph,
+        routeId: activeRouteId, baseRevision: serverRevision,
+        documentRevision: graph.documentRevision, savedAt: Date.now(), graph,
+        undo: depth ? undo.slice(-depth) : [], redo: depth ? redo.slice(-depth) : [],
       };
-      window.localStorage.setItem(getRecoveryStorageKey(), JSON.stringify(payload));
-      setLocalRecovery(payload);
-    } catch {
-      // Ignore quota failures silently
+      try {
+        window.localStorage.setItem(recoveryKey, JSON.stringify(payload));
+        setLocalRecovery(payload);
+        if (!depth) toast.warning("Only the current draft fits in local storage.");
+        return;
+      } catch {
+        // Retry with less history before warning the author.
+      }
     }
-  }, []);
+    toast.error("Local recovery unavailable. Save a draft before leaving.");
+  }, [recoveryKey, activeRouteId, serverRevision]);
 
   const applyCommand = useCallback(
     (result: CommandResult, customNotice?: string) => {
@@ -274,10 +384,10 @@ export function StudioWorkspace({
         toast.success(customNotice);
       }
       setSelectedNodeId(result.selectedNodeId);
-      persistLocalBackup(result.graph);
+      persistLocalBackup(result.graph, result.historyEntry ? [...undoStack, result.historyEntry] : undoStack, result.historyEntry ? [] : redoStack);
       onChangeGraph(result.graph);
     },
-    [onChangeGraph, persistLocalBackup],
+    [onChangeGraph, persistLocalBackup, undoStack, redoStack],
   );
 
   const pushDirectMutation = useCallback(
@@ -297,10 +407,10 @@ export function StudioWorkspace({
       };
       setUndoStack((prev) => [...prev.slice(-39), entry]);
       setRedoStack([]);
-      persistLocalBackup(afterGraph);
+      persistLocalBackup(afterGraph, [...undoStack, entry], []);
       onChangeGraph(afterGraph);
     },
-    [workingGraph, selectedNodeId, onChangeGraph, persistLocalBackup],
+    [workingGraph, selectedNodeId, onChangeGraph, persistLocalBackup, undoStack],
   );
 
   const handleUndo = useCallback(() => {
@@ -309,9 +419,9 @@ export function StudioWorkspace({
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedBefore);
-    persistLocalBackup(entry.beforeGraph);
+    persistLocalBackup(entry.beforeGraph, undoStack.slice(0, -1), [...redoStack, entry]);
     onChangeGraph(entry.beforeGraph);
-  }, [undoStack, onChangeGraph, persistLocalBackup]);
+  }, [undoStack, redoStack, onChangeGraph, persistLocalBackup]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
@@ -319,14 +429,14 @@ export function StudioWorkspace({
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedAfter);
-    persistLocalBackup(entry.afterGraph);
+    persistLocalBackup(entry.afterGraph, [...undoStack, entry], redoStack.slice(0, -1));
     onChangeGraph(entry.afterGraph);
-  }, [redoStack, onChangeGraph, persistLocalBackup]);
+  }, [redoStack, undoStack, onChangeGraph, persistLocalBackup]);
 
   // Global Studio keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"]')) return;
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const target = e.target as HTMLElement | null;
@@ -373,12 +483,16 @@ export function StudioWorkspace({
             variant="outline"
             className="h-7 border-amber-500/40 bg-zinc-950 text-xs text-amber-100 hover:bg-zinc-900"
             onClick={() => {
-              const restored = preSandboxGraphRef.current || structuredClone(publishedGraph);
-              restored.isSyntheticSandbox = false;
+              const restored = preSandboxGraphRef.current || structuredClone(savedGraph);
+
               preSandboxGraphRef.current = null;
               setSandboxRecords(null);
-              setUndoStack([]);
-              setRedoStack([]);
+              const previous = preSandboxHistory.current;
+              setUndoStack(previous?.undo ?? []);
+              setRedoStack(previous?.redo ?? []);
+              setSelectedNodeId(previous?.selected ?? null);
+              if (previous) setActiveRouteId(previous.route);
+              preSandboxHistory.current = null;
               onChangeGraph(restored);
               toast.info("Exited synthetic sandbox cleanly.");
             }}
@@ -458,6 +572,7 @@ export function StudioWorkspace({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
+            aria-label="Sandbox and draft recovery"
             onClick={() => setSandboxModalOpen(true)}
           >
             <FlaskConical className="h-3.5 w-3.5" />
@@ -511,7 +626,7 @@ export function StudioWorkspace({
             variant={comparePane ? "secondary" : "outline"}
             className="h-7 px-2 text-xs"
             onClick={() => setComparePane((prev) => !prev)}
-            title="Compare published baseline against working draft"
+            aria-label="Compare" title="Compare against working draft" aria-pressed={comparePane}
           >
             <Columns2 className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Compare</span>
@@ -537,6 +652,7 @@ export function StudioWorkspace({
           <StudioOutlineTree
             graph={workingGraph}
             activeRouteId={activeRouteId}
+            previewState={previewState}
             selectedNodeId={selectedNodeId}
             bookmarkedNodeIds={bookmarkedNodeIds}
             hasClipboard={clipboardNodes.length > 0}
@@ -577,7 +693,7 @@ export function StudioWorkspace({
                 }),
               );
             }}
-            onInsertNode={(kind, targetParentId) => {
+            onInsertNode={(kind, targetParentId, slotName = "default") => {
               if (!activeDocument) return;
               const defaults = defaultPropsForKind(kind);
               const nodeId = `node-${kind}-${Date.now()}`;
@@ -585,12 +701,13 @@ export function StudioWorkspace({
                 executeInsertNode(workingGraph, {
                   documentId: activeDocument.id,
                   targetParentId,
+                  targetSlotName: slotName,
                   node: {
                     id: nodeId,
                     kind,
                     name: defaults.name,
                     parentId: targetParentId,
-                    slotName: targetParentId === null ? "root" : "default",
+                    slotName: targetParentId === null ? "root" : slotName,
                     order: 0,
                     disposition: "authored",
                     props: defaults.props,
@@ -599,6 +716,19 @@ export function StudioWorkspace({
                     originTag: "authored",
                   },
                 }),
+              );
+            }}
+            onInsertDefinition={(definitionId, targetParentId, slotName) => {
+              if (!activeDocument) return;
+              applyCommand(
+                executeInsertLinkedDefinition(workingGraph, {
+                  documentId: activeDocument.id,
+                  definitionId,
+                  instanceId: `linked-${crypto.randomUUID()}`,
+                  targetParentId,
+                  targetSlotName: slotName,
+                }),
+                "Linked component inserted in the working draft.",
               );
             }}
             onDeleteNode={(nodeId, salvageChildren) => {
@@ -733,25 +863,165 @@ export function StudioWorkspace({
               )}
             </div>
 
+            {activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience) && (
+              <p role="status" className="mb-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  This page requires {({
+                    anonymous: "Anonymous Guest",
+                    member: "Signed-In Member",
+                    manager: "Server Manager",
+                    admin: "Master Admin",
+                  } satisfies Record<AudienceRole, string>)[activeRoute.minAudience]}. To preview its protected content, choose that role or higher in Simulator: Role &amp; State.
+                </span>
+              </p>
+            )}
+
+            {isOriginalPage(builtInKey) && onOpenPageFields && !workingGraph.isSyntheticSandbox && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                <Button type="button" size="sm" variant="outline" disabled={dirty || saving}
+                  onClick={() => onOpenPageFields(builtInKey)}>
+                  Open {ORIGINAL_PAGE_NAMES[builtInKey]} page fields
+                </Button>
+                {dirty && <span className="text-muted-foreground">Save your Studio draft before switching editors.</span>}
+              </div>
+            )}
+            {activeDocument && (!comparePane || candidateGraph) && (
+              <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
+                <label className="flex items-center gap-1.5">
+                  Preview scale
+                  <select
+                    className="rounded border border-border bg-background p-1"
+                    value={previewScale}
+                    onChange={event => setPreviewScale(event.target.value === "actual" ? "actual" : "fit")}
+                  >
+                    <option value="fit">Fit</option>
+                    <option value="actual">Actual size</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={reducePreviewMotion} onChange={event => setReducePreviewMotion(event.target.checked)} />
+                  Reduce motion in preview
+                </label>
+              </div>
+            )}
+
+            {activeDocument && (
+              <div className="mb-2">
+                <StudioPreviewScenarios
+                  routeKey={activeRoute?.builtInKey}
+                  currentAudience={previewAudience}
+                  currentState={previewState}
+                  onApply={({ audience, state }) => {
+                    setPreviewAudience(audience);
+                    setPreviewState(state);
+                  }}
+                />
+              </div>
+            )}
+
+            {canSimulateServer && (
+              <label className="mb-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={simulateServerContext} onChange={event => setSimulateServerContext(event.target.checked)} />
+                Use a sample server (simulation only)
+              </label>
+            )}
+
+            {isListingDetail && (vehicleRecords.length > 0 || missingDetailSelection) && (
+              <label className="mb-2 block text-xs">Preview vehicle{" "}
+                <select className="max-w-full rounded border border-border bg-background p-1" value={missingDetailSelection ? detailId : detailRecord?.id ?? ""} onChange={event => setDetailId(event.target.value)}>
+                  {missingDetailSelection && <option value={detailId}>Previously selected vehicle is unavailable</option>}
+                  {vehicleRecords.map(record => <option key={record.id} value={record.id}>{String(record.name ?? record.id)} · #{record.id}</option>)}
+                </select>
+              </label>
+            )}
+            {comparePane && !candidateGraph && (
+              <div className="mb-2 flex items-center gap-2 text-xs">
+                <label>Compare draft with{" "}
+                  <select className="rounded border border-border bg-background p-1" value={useSaved ? "saved" : "active"} onChange={event => setCompareSaved(event.target.value === "saved")}>
+                    {hasPublishedBaseline && <option value="active">Published</option>}
+                    <option value="saved">Saved draft</option>
+                  </select>
+                </label>
+                {hasOriginalReference && <label className="flex items-center gap-1"><input type="checkbox" checked={legacyComparison} onChange={event => { const checked = event.target.checked; setLegacyComparisonByRoute(previous => ({ ...previous, [activeRouteId]: checked })); }} /> {originalPage ? "Original " + originalPageName + " layout" : "Original custom page layout"}</label>}
+                {originalPage === "features" && legacyComparison && (
+                  <label className="flex flex-wrap items-center gap-1">Features reference section
+                    <select className="rounded border border-border bg-background p-1"
+                      value={featuresReferenceSection ?? ""}
+                      onChange={event => {
+                        const section = event.target.value;
+                        setFeaturesReferenceSection(Object.hasOwn(FEATURES_REFERENCE_OPTIONS, section) ? section as FeaturesReferenceSection : undefined);
+                      }}>
+                      <option value="">Full page</option>
+                      {Object.entries(FEATURES_REFERENCE_OPTIONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                  </label>
+                )}
+                {!activePublishedDocument && <span role="status">This route is absent from that version.</span>}
+              </div>
+            )}
             {activeDocument ? (
-              comparePane && activePublishedDocument ? (
+              candidateGraph && activeUpgrade ? (
+                <section aria-label="Component revision comparison" className="grid min-w-0 gap-2 sm:grid-cols-2">
+                  <p role="status" className="text-xs text-muted-foreground sm:col-span-2">
+                    Preview only. The linked instance stays on its current revision until you apply the change.
+                  </p>
+                  {([
+                    ["Current", activeUpgrade.from, workingGraph],
+                    ["Proposed", activeUpgrade.to, candidateGraph],
+                  ] as const).map(([label, version, graph]) => (
+                    <div key={label} className="min-w-0 overflow-hidden rounded-lg border border-border">
+                      <h3 className="border-b border-border bg-card px-2.5 py-1 text-xs font-medium">{label} revision v{version}</h3>
+                      <ResponsivePreview
+                        title={label + " component revision preview"}
+                        width={previewWidth}
+                        scaleMode={previewScale}
+                        motion={reducePreviewMotion ? "reduce" : "system"}
+                        isolated
+                      >
+                        <div className="min-h-[640px] bg-background text-foreground">
+                          <GraphRenderer
+                            document={graph.documents[activeDocument.id]}
+                            graph={graph}
+                            shell={activeRoute ? graph.shells[activeRoute.shellId] : undefined}
+                            renderShellChrome
+                            audience={previewAudience}
+                            runtimeState={previewState}
+                            breakpoint={breakpoint}
+                            records={previewRecords}
+                            activeRecord={previewRecord}
+                            previewMode
+                            selectedNodeId={activeUpgrade.nodeId}
+                            simulatedNowMs={simulatedNowMs}
+                          />
+                        </div>
+                      </ResponsivePreview>
+                    </div>
+                  ))}
+                </section>
+              ) : comparePane && activePublishedDocument ? (
                 <div className="grid gap-2 md:grid-cols-2">
                   <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Current Published
+                      {useSaved ? "Saved draft" : "Published"}
                     </div>
-                    <GraphRenderer
+                    {legacyComparison ? (
+                      <div inert={originalPage !== "features"}>{originalPage
+                        ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth)
+                        : originalCustom}</div>
+                    ) : <GraphRenderer
                       document={activePublishedDocument}
-                      graph={publishedGraph}
-                      shell={activeRoute ? publishedGraph.shells[activeRoute.shellId] : undefined}
+                      graph={baseline}
+                      shell={baseline.shells[baselineRoute.shellId]}
                       renderShellChrome
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
-                      records={liveRecords}
+                      records={previewRecords}
+                      activeRecord={previewRecord}
                       previewMode
                       simulatedNowMs={simulatedNowMs}
-                    />
+                    />}
                   </div>
                   <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
@@ -765,7 +1035,8 @@ export function StudioWorkspace({
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
-                      records={liveRecords}
+                      records={previewRecords}
+                      activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
                       onSelectNode={(id) => setSelectedNodeId(id)}
@@ -774,7 +1045,7 @@ export function StudioWorkspace({
                   </div>
                 </div>
               ) : (
-                <ResponsivePreview width={previewWidth}>
+                <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
                     <GraphRenderer
                       document={activeDocument}
@@ -784,7 +1055,8 @@ export function StudioWorkspace({
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
-                      records={liveRecords}
+                      records={previewRecords}
+                      activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
                       onSelectNode={(id) => setSelectedNodeId(id)}
@@ -803,6 +1075,68 @@ export function StudioWorkspace({
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
         <div className="lg:col-span-3 lg:h-[680px]">
+          {activeRoute && workingGraph.shells[activeRoute.shellId] && (
+            <StudioShellControls
+              shell={workingGraph.shells[activeRoute.shellId]}
+              disabled={Boolean(workingGraph.isSyntheticSandbox)}
+              onChange={(nextShell, description) => {
+                if (workingGraph.isSyntheticSandbox || nextShell.id !== activeRoute.shellId) return;
+                pushDirectMutation(description, "Shared layout", (graph) => {
+                  graph.shells[nextShell.id] = nextShell;
+                });
+              }}
+            />
+          )}
+          {activeDocument && (
+            <StudioStateControls
+              key={activeDocument.id}
+              document={activeDocument}
+              previewState={previewState}
+              disabled={Boolean(workingGraph.isSyntheticSandbox)}
+              onSelectNode={setSelectedNodeId}
+              onPreviewState={setPreviewState}
+              onAddElement={(state, kind) => {
+                if (workingGraph.isSyntheticSandbox) return;
+                const names = { heading: "Heading", text: "Text", divider: "Divider", section: "Section" } as const;
+                if (!Object.hasOwn(names, kind)) return;
+                const result = executeInsertStateOnlyNode(workingGraph, {
+                  documentId: activeDocument.id,
+                  state,
+                  node: {
+                    id: "state-element-" + crypto.randomUUID(), kind, name: names[kind as keyof typeof names],
+                    parentId: null, slotName: "root", order: 0, disposition: "authored",
+                    headingLevel: kind === "heading" ? 2 : undefined,
+                    props: kind === "heading" || kind === "text" ? { text: "" } : {},
+                    originTag: "authored",
+                  },
+                });
+                applyCommand(result);
+                if (result.ok) setPreviewState(state);
+              }}
+              onRemoveElement={(state, nodeId) => {
+                if (workingGraph.isSyntheticSandbox ||
+                  getStateOnlyRootState(activeDocument.nodes[nodeId]) !== state ||
+                  Object.values(activeDocument.stateBranches ?? {}).some(ids => ids?.includes(nodeId))) return;
+                applyCommand(executeDeleteNode(workingGraph, {
+                  documentId: activeDocument.id, nodeId, salvageChildren: true,
+                }));
+              }}
+              onChange={(state, roots, description) => {
+                if (workingGraph.isSyntheticSandbox) return;
+                const change = planPageStateBranch(activeDocument, state, roots);
+                if (!change.ok) {
+                  toast.error(change.error);
+                  return;
+                }
+                if (!change.changed) return;
+                pushDirectMutation(description, activeDocument.id, graph => {
+                  const target = graph.documents[activeDocument.id];
+                  if (change.branches) target.stateBranches = structuredClone(change.branches);
+                  else delete target.stateBranches;
+                });
+              }}
+            />
+          )}
           <StudioInspectors
             graph={workingGraph}
             document={activeDocument}
@@ -822,6 +1156,53 @@ export function StudioWorkspace({
                   ...params,
                 }),
               );
+            }}
+            upgradingPreviewNodeId={candidateGraph ? activeUpgrade?.nodeId : undefined}
+            onPreviewInstanceUpgrade={(nodeId) => {
+              if (!nodeId) {
+                setUpgradeReview(null);
+                return;
+              }
+              if (!activeDocument || nodeId !== selectedNodeId || workingGraph.isSyntheticSandbox) return;
+              const plan = planStudioComponentUpgrade(workingGraph, { documentId: activeDocument.id, nodeId });
+              if (!plan.ok || plan.fromVersion === undefined || plan.toVersion === undefined || !plan.receipt) {
+                toast.error(plan.reason ?? "This linked revision cannot be reviewed.");
+                return;
+              }
+              setUpgradeReview({
+                graph: workingGraph, routeId: activeRouteId, documentId: activeDocument.id, nodeId,
+                from: plan.fromVersion, to: plan.toVersion, receipt: plan.receipt,
+              });
+            }}
+            onUpgradeInstance={(nodeId, expectedFromVersion, expectedToVersion, expectedReceipt) => {
+              if (!activeDocument || !activeUpgrade || !candidateGraph || activeUpgrade.nodeId !== nodeId ||
+                  activeUpgrade.from !== expectedFromVersion || activeUpgrade.to !== expectedToVersion ||
+                  activeUpgrade.receipt !== expectedReceipt) {
+                toast.error("Preview the current proposal before applying it.");
+                return;
+              }
+              const result = executeStudioComponentUpgrade(workingGraph, {
+                documentId: activeDocument.id, nodeId, expectedFromVersion, expectedToVersion, expectedReceipt,
+              });
+              applyCommand(result, "Linked component upgraded in the working draft.");
+              if (result.ok) {
+                setUpgradeReview(null);
+                requestAnimationFrame(() => document.querySelector<HTMLElement>(
+                  '[data-tree-node-id="' + CSS.escape(nodeId) + '"]',
+                )?.focus());
+              }
+            }}
+            onCaptureInstanceVariant={(nodeId, label) => {
+              if (!activeDocument || workingGraph.isSyntheticSandbox) return;
+              applyCommand(executeCaptureInstanceVariant(workingGraph, {
+                documentId: activeDocument.id, nodeId, label,
+              }));
+            }}
+            onSetInstanceVariant={(nodeId, variantId) => {
+              if (!activeDocument || workingGraph.isSyntheticSandbox) return;
+              applyCommand(executeSetInstanceVariant(workingGraph, {
+                documentId: activeDocument.id, nodeId, variantId,
+              }));
             }}
             onSetSlotOverride={(nodeId, slotName, mode) => {
               if (!activeDocument) return;
@@ -945,10 +1326,14 @@ export function StudioWorkspace({
             }
           });
         }}
-        onUpdateErrorVariant={(kind, patch: Partial<ErrorDocVariant>) => {
-          pushDirectMutation(`Edit HTTP ${kind} error shell`, "errorVariants", (next) => {
-            next.errorVariants[kind] = { ...next.errorVariants[kind], ...patch };
-          });
+        onOpenErrorDocument={(routeId) => {
+          const route = workingGraph.routes[routeId];
+          if (!route || !workingGraph.documents[route.documentId]) return;
+          setActiveRouteId(routeId);
+          setSelectedNodeId(null);
+          setPreviewAudience("anonymous");
+          setPreviewState("default");
+          setRoutesModalOpen(false);
         }}
       />
 
@@ -973,6 +1358,21 @@ export function StudioWorkspace({
       <StudioSandboxAndRecoveryModal
         open={sandboxModalOpen}
         onOpenChange={setSandboxModalOpen}
+        backupMatchesSaved={Boolean(localRecovery && JSON.stringify(localRecovery.graph) === JSON.stringify(savedGraph))}
+        recoveryComparison={sandboxModalOpen && localRecovery && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {[savedGraph, localRecovery.graph].map((version, index) => {
+              const route = version.routes[localRecovery.routeId];
+              return <section key={index} className="min-w-0">
+                <h3 className="mb-1 text-sm font-medium">{index ? "Local copy" : "Saved draft"} · {route?.path ?? "Route absent"}</h3>
+                <div className="max-h-60 overflow-auto rounded border border-border" inert>
+                  {route && <GraphRenderer graph={version} document={version.documents[route.documentId]} audience="anonymous" records={[]} previewMode />}
+                </div>
+              </section>;
+            })}
+          </div>
+        )}
+        recoveryConflict={localRecovery?.baseRevision !== serverRevision}
         localBackupRevision={localRecovery?.documentRevision ?? null}
         localBackupSavedAt={localRecovery?.savedAt ?? null}
         onLoadSyntheticFixture={(fixtureId) => {
@@ -981,6 +1381,7 @@ export function StudioWorkspace({
           if (!fx) return;
           if (!workingGraph.isSyntheticSandbox) {
             preSandboxGraphRef.current = structuredClone(workingGraph);
+            preSandboxHistory.current = {undo: undoStack, redo: redoStack, route: activeRouteId, selected: selectedNodeId};
           }
           setSandboxRecords(fx.sampleRecords || null);
           setUndoStack([]);
@@ -992,14 +1393,19 @@ export function StudioWorkspace({
         onRestoreLocalBackup={() => {
           if (!localRecovery?.graph || localRecovery.graph.isSyntheticSandbox) return;
           setSelectedNodeId(null);
+          setActiveRouteId(localRecovery.routeId);
+          setUndoStack(localRecovery.undo);
+          setRedoStack(localRecovery.redo);
+          setSandboxRecords(null);
           onChangeGraph(structuredClone(localRecovery.graph));
           toast.success(`Recovered local draft snapshot r${localRecovery.documentRevision}.`);
         }}
         onDiscardLocalBackup={() => {
           try {
-            window.localStorage.removeItem(getRecoveryStorageKey());
+            if (recoveryKey) window.localStorage.removeItem(recoveryKey);
           } catch {
-            // ignore
+            toast.error("Could not clear the local backup.");
+            return;
           }
           setLocalRecovery(null);
           toast.info("Cleared local crash-recovery backup.");

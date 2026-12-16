@@ -1,3 +1,4 @@
+import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
 import type {
   GraphNode,
   NodeStyleDeclaration,
@@ -8,7 +9,7 @@ import type {
   ValueDisposition,
 } from "./pageGraph";
 import { hasDefinitionCycle, validatePlacement } from "./pageGraphValidation";
-import { materializeDetachedSubtree } from "./graphResolution";
+import { materializeDetachedSubtree, resolveComponentDefinition } from "./graphResolution";
 
 export interface CommandReceipt {
   commandId: string;
@@ -40,6 +41,7 @@ export interface CommandResult {
   receipt?: CommandReceipt;
   selectedNodeId: string | null;
   error?: string;
+  errorCode?: string;
 }
 
 function cloneGraph(graph: SiteGraphDocument): SiteGraphDocument {
@@ -139,6 +141,23 @@ function makeCommandResult(
   selectedAfter: string | null,
   unresolvedRemaps: string[] = [],
 ): CommandResult {
+  for (const docId of new Set(affectedDocumentIds)) {
+    const previous = beforeGraph.documents[docId];
+    const current = nextGraph.documents[docId];
+    if (!previous || !current?.stateBranches) continue;
+    // Only clear roots retired by this transaction. Leave pre-existing
+    // malformed references visible for validation instead of masking them.
+    for (const [state, roots] of Object.entries(current.stateBranches)) {
+      if (!roots) continue;
+      const stillRoot = roots.filter((id) => {
+        const beforeNode = previous.nodes[id];
+        const afterNode = current.nodes[id];
+        const wasRoot = beforeNode?.parentId === null && (beforeNode.slotName === "root" || getStateOnlyRootState(beforeNode) !== null);
+        return !wasRoot || (afterNode?.parentId === null && afterNode.slotName === beforeNode.slotName);
+      });
+      if (stillRoot.length !== roots.length) Object.assign(current.stateBranches, { [state]: stillRoot });
+    }
+  }
   const baseRevision = beforeGraph.documentRevision;
   nextGraph.documentRevision = baseRevision + 1;
   const id = `cmd-${nextGraph.documentRevision}-${affectedNodeIds[0] || "doc"}`;
@@ -170,6 +189,67 @@ function makeCommandResult(
   };
 }
 
+function isStateOnlyRoot(node: GraphNode | undefined): boolean {
+  return getStateOnlyRootState(node) !== null;
+}
+
+function findStateOnlyAncestor(doc: PageGraphDocument, nodeId: string | null): string | null {
+  const seen = new Set<string>();
+  while (nodeId && !seen.has(nodeId)) {
+    seen.add(nodeId);
+    const node = doc.nodes[nodeId];
+    if (!node) return null;
+    if (isStateOnlyRoot(node)) return node.id;
+    nodeId = node.parentId;
+  }
+  return null;
+}
+
+export function executeInsertStateOnlyNode(
+  graph: SiteGraphDocument,
+  params: {
+    documentId: string;
+    state: Exclude<RuntimeViewState, "default">;
+    node: GraphNode;
+    targetIndex?: number;
+  },
+): CommandResult {
+  const doc = graph.documents[params.documentId];
+  if (!doc || !["loading", "empty", "stale", "unavailable", "denied"].includes(params.state)) {
+    return { ok: false, graph, selectedNodeId: null, error: "Select a valid non-default page state." };
+  }
+  if (!params.node.id || params.node.id in doc.nodes) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: "DUPLICATE_ID", error: "Choose a new component ID." };
+  }
+  const placement = validatePlacement({
+    graph,
+    documentId: params.documentId,
+    targetParentId: null,
+    targetSlotName: "root",
+    incomingRootNodes: [params.node],
+  });
+  if (!placement.valid) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: placement.code, error: placement.error };
+  }
+  const next = cloneGraph(graph);
+  const nextDoc = next.documents[params.documentId];
+  const stateBranches = (nextDoc.stateBranches ??= {});
+  const roots = [...(stateBranches[params.state] ?? nextDoc.rootNodeIds)];
+  const index = Number.isFinite(params.targetIndex) && params.targetIndex !== undefined
+    ? Math.max(0, Math.min(roots.length, Math.trunc(params.targetIndex)))
+    : roots.length;
+  const node = {
+    ...structuredClone(params.node),
+    parentId: null,
+    slotName: STATE_ONLY_ROOT_SLOT + ":" + params.state,
+    order: Object.values(nextDoc.nodes).filter(isStateOnlyRoot).length,
+  };
+  nextDoc.nodes[node.id] = node;
+  roots.splice(index, 0, node.id);
+  stateBranches[params.state] = roots;
+  return makeCommandResult(`Insert ${node.name} in ${params.state} state`, params.documentId, graph, next,
+    [node.id], [params.documentId], null, node.id);
+}
 export function executeMoveNode(
   graph: SiteGraphDocument,
   params: {
@@ -224,8 +304,14 @@ export function executeMoveNode(
       ok: false,
       graph,
       selectedNodeId: node.id,
-      error: placement.error || "Move rejected by slot placement policy.",
+      errorCode: placement.code,
+      error: placement.error ?? "Move rejected by slot placement policy.",
     };
+  }
+  const stateScope = findStateOnlyAncestor(doc, node.id);
+  if (stateScope && (stateScope === node.id || stateScope !== findStateOnlyAncestor(doc, targetParentId))) {
+    return { ok: false, graph, selectedNodeId: node.id, errorCode: "STATE_ONLY_SCOPE",
+      error: "State-only components can only move within their state-only section." };
   }
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
@@ -278,6 +364,9 @@ export function executeInsertNode(
 ): CommandResult {
   const doc = graph.documents[params.documentId];
   if (!doc) return { ok: false, graph, selectedNodeId: null, error: "Document not found." };
+  if (!params.node.id || params.node.id in doc.nodes) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: "DUPLICATE_ID", error: "Choose a new component ID." };
+  }
   const targetParentId = params.targetParentId;
   const slotName = targetParentId === null ? "root" : params.targetSlotName || "default";
   const placement = validatePlacement({
@@ -293,7 +382,8 @@ export function executeInsertNode(
       ok: false,
       graph,
       selectedNodeId: null,
-      error: placement.error || "Insert rejected by slot placement policy.",
+      errorCode: placement.code,
+      error: placement.error ?? "Insert rejected by slot placement policy.",
     };
   }
   const next = cloneGraph(graph);
@@ -334,6 +424,55 @@ export function executeInsertNode(
   );
 }
 
+/** Insert one locally selectable instance, while its slots remain owned by the pinned definition. */
+export function executeInsertLinkedDefinition(
+  graph: SiteGraphDocument,
+  params: {
+    documentId: string;
+    definitionId: string;
+    instanceId: string;
+    targetParentId: string | null;
+    targetSlotName?: string;
+    targetIndex?: number;
+  },
+): CommandResult {
+  const reject = (error: string): CommandResult => ({
+    ok: false,
+    graph,
+    selectedNodeId: null,
+    error,
+  });
+  const definition = graph.definitions[params.definitionId];
+  if (!definition || !Number.isSafeInteger(definition.version) || definition.version < 1) {
+    return reject("Choose an available, versioned reusable component.");
+  }
+  if (definition.rootNodeIds.length !== 1) {
+    return reject("This reusable component must have one root before it can be inserted.");
+  }
+  const root = definition.nodes[definition.rootNodeIds[0]];
+  if (!root || root.parentId !== null || root.definitionRef || definitionContainsCycle(graph.definitions, definition.id)) {
+    return reject("Repair this reusable component's root or definition links before inserting it.");
+  }
+
+  const node = structuredClone(root);
+  node.id = params.instanceId;
+  node.name = definition.name;
+  node.originTag = "authored";
+  delete node.legacySourceKey;
+  delete node.localNotes;
+  // Definition props/styles already resolve at runtime. Do not turn them
+  // into local overrides, or copy IDs owned by the definition into the document.
+  node.props = {};
+  delete node.styles;
+  delete node.stateBranches;
+  node.slotOverrides = Object.fromEntries(
+    Object.entries(root.slotOverrides ?? {})
+      .filter(([, policy]) => policy.mode === "blank")
+      .map(([name]) => [name, { mode: "blank" as const }]),
+  );
+  node.definitionRef = { definitionId: definition.id, version: definition.version };
+  return executeInsertNode(graph, { ...params, node });
+}
 export function executeDeleteNode(
   graph: SiteGraphDocument,
   params: { documentId: string; nodeId: string; salvageChildren?: boolean; reason?: string },
@@ -403,9 +542,16 @@ export function executeWrapNodes(
   if (!doc || params.nodeIds.length === 0) {
     return { ok: false, graph, selectedNodeId: null, error: "Select at least one node to wrap." };
   }
+  if (!params.wrapperId || params.wrapperId in doc.nodes || new Set(params.nodeIds).size !== params.nodeIds.length) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: "DUPLICATE_ID", error: "Group IDs must be unique." };
+  }
   const members = params.nodeIds.map((id) => doc.nodes[id]).filter(Boolean);
   if (members.length !== params.nodeIds.length) {
     return { ok: false, graph, selectedNodeId: null, error: "All wrapped nodes must exist." };
+  }
+  if (members.some(isStateOnlyRoot)) {
+    return { ok: false, graph, selectedNodeId: members[0].id, errorCode: "STATE_ONLY_SCOPE",
+      error: "Use the state outline to arrange state-only roots." };
   }
   const firstParent = members[0].parentId;
   const firstSlot = members[0].slotName;
@@ -449,7 +595,12 @@ export function executeWrapNodes(
     targetParentId: firstParent,
     targetSlotName: firstSlot,
     incomingRootNodes: [wrapper],
-    candidateSubtreeNodes: [wrapper, ...members],
+    candidateSubtreeNodes: [
+      wrapper,
+      ...members.flatMap((member) => collectSubtreeIds(doc, member.id).map((id) =>
+        id === member.id ? { ...member, parentId: wrapper.id } : doc.nodes[id],
+      )),
+    ],
     ignoreExistingNodeIds: params.nodeIds,
   });
   if (!wrapperPlacement.valid) {
@@ -457,7 +608,8 @@ export function executeWrapNodes(
       ok: false,
       graph,
       selectedNodeId: members[0].id,
-      error: wrapperPlacement.error || "Cannot wrap elements cleanly in target container.",
+      errorCode: wrapperPlacement.code,
+      error: wrapperPlacement.error ?? "Cannot wrap elements cleanly in target container.",
     };
   }
 
@@ -496,6 +648,10 @@ export function executeUnwrapNode(
   if (!doc || !wrapper) {
     return { ok: false, graph, selectedNodeId: null, error: "Wrapper container not found." };
   }
+  if (isStateOnlyRoot(wrapper)) {
+    return { ok: false, graph, selectedNodeId: wrapper.id, errorCode: "STATE_ONLY_SCOPE",
+      error: "A state-only root cannot be unwrapped into the default page." };
+  }
   if (wrapper.locked) {
     return { ok: false, graph, selectedNodeId: wrapper.id, error: "Wrapper is locked." };
   }
@@ -524,7 +680,8 @@ export function executeUnwrapNode(
         ok: false,
         graph,
         selectedNodeId: wrapper.id,
-        error: unwrapCheck.error || "Cannot unwrap container into parent slot.",
+        errorCode: unwrapCheck.code,
+        error: unwrapCheck.error ?? "Cannot unwrap container into parent slot.",
       };
     }
   }
@@ -576,6 +733,9 @@ export function executeExtractDefinition(
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
   const subtreeIds = collectSubtreeIds(nextDoc, params.nodeId);
+  if (!params.definitionId || params.definitionId in graph.definitions || root.definitionRef || root.locked) {
+    return { ok: false, graph, selectedNodeId: root.id, error: "Choose an unlocked local component and unused definition ID." };
+  }
   const defNodes: Record<string, GraphNode> = {};
   for (const id of subtreeIds) {
     const copy = structuredClone(nextDoc.nodes[id]);
@@ -591,7 +751,10 @@ export function executeExtractDefinition(
     version: 1,
     name: params.name,
     category: "user",
-    slots: [{ name: "default", label: "Content" }],
+    slots: Array.from(new Set(["default", ...Object.values(defNodes)
+      .filter((node) => node.parentId === root.id).map((node) => node.slotName)]),
+      (name) => ({ name, label: name === "default" ? "Content" : name })),
+
     rootNodeIds: [params.nodeId],
     nodes: defNodes,
   };
@@ -603,6 +766,9 @@ export function executeExtractDefinition(
       error: "Cannot create a reusable definition that references itself.",
     };
   }
+  // Descendants are now owned by the definition. Keeping copies in the
+  // document would mask subsequent definition edits as local overrides.
+  for (const id of subtreeIds) if (id !== root.id) delete nextDoc.nodes[id];
   nextDoc.nodes[params.nodeId].definitionRef = {
     definitionId: params.definitionId,
     version: 1,
@@ -628,6 +794,7 @@ export function executeDetachInstance(
   if (!doc || !instance || !instance.definitionRef) {
     return { ok: false, graph, selectedNodeId: params.nodeId, error: "Node is not a component instance." };
   }
+  if (instance.locked) return { ok: false, graph, selectedNodeId: instance.id, error: "Instance is locked." };
   const def = graph.definitions[instance.definitionRef.definitionId];
   const mat = materializeDetachedSubtree({
     graph,
@@ -644,6 +811,19 @@ export function executeDetachInstance(
   }
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
+  // An explicit inherit can mask a previous local replacement. Preserve
+  // it for recovery without showing both copies once the pin is gone.
+  for (const child of Object.values(doc.nodes)) {
+    if (child.parentId !== instance.id || instance.slotOverrides?.[child.slotName]?.mode !== "inherit") continue;
+    for (const id of collectSubtreeIds(doc, child.id)) {
+      const saved = nextDoc.nodes[id];
+      nextDoc.salvagedNodes[id] = {
+        node: saved, removedFromParentId: saved.parentId, removedFromSlot: saved.slotName,
+        removedAt: Date.now(), reason: "Inactive local replacement retained after detach",
+      };
+      delete nextDoc.nodes[id];
+    }
+  }
   nextDoc.nodes[params.nodeId] = mat.updatedInstance;
   for (const child of mat.createdNodes) {
     nextDoc.nodes[child.id] = child;
@@ -678,12 +858,19 @@ export function executeCrossDocumentMove(
   if (!srcDoc || !dstDoc || !srcNode) {
     return { ok: false, graph, selectedNodeId: null, error: "Source or destination document missing." };
   }
+  if (findStateOnlyAncestor(srcDoc, srcNode.id)) {
+    return { ok: false, graph, selectedNodeId: srcNode.id, errorCode: "STATE_ONLY_SCOPE",
+      error: "State-only components cannot move into another document." };
+  }
   if (srcNode.locked) {
     return { ok: false, graph, selectedNodeId: srcNode.id, error: "Source node is locked." };
   }
   const dstSlot = params.targetParentId === null ? "root" : params.targetSlotName || "default";
   const subtree = collectSubtreeIds(srcDoc, params.nodeId);
   const subtreeNodes = subtree.map((id) => srcDoc.nodes[id]).filter(Boolean);
+  if (srcDoc === dstDoc || subtree.some((id) => id in dstDoc.nodes)) {
+    return { ok: false, graph, selectedNodeId: srcNode.id, errorCode: "DUPLICATE_ID", error: "Destination already contains a moved ID." };
+  }
   const crossCheck = validatePlacement({
     graph,
     documentId: params.targetDocumentId,
@@ -698,7 +885,8 @@ export function executeCrossDocumentMove(
       ok: false,
       graph,
       selectedNodeId: srcNode.id,
-      error: crossCheck.error || "Cross-document move rejected by destination slot policy.",
+      errorCode: crossCheck.code,
+      error: crossCheck.error ?? "Cross-document move rejected by destination slot policy.",
     };
   }
   const fallbackFocus = computeFallbackFocusNodeId(srcDoc, srcNode);
@@ -724,7 +912,7 @@ export function executeCrossDocumentMove(
   );
   if (params.targetParentId === null) {
     nextDst.rootNodeIds = Object.values(nextDst.nodes)
-      .filter((n) => n.parentId === null)
+      .filter((n) => n.parentId === null && n.slotName === "root")
       .sort((a, b) => a.order - b.order)
       .map((n) => n.id);
   }
@@ -762,12 +950,35 @@ export function pasteFragmentWithRemap(
       unresolvedLinks: [],
     };
   }
-  const remappedIds: Record<string, string> = {};
-  const unresolvedLinks: string[] = [];
-  for (const n of params.fragmentNodes) {
-    remappedIds[n.id] = `${params.idPrefix}-${n.id}`;
+  if (params.fragmentNodes.some(isStateOnlyRoot)) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: "STATE_ONLY_SCOPE",
+      error: "Create a new state-only component in the state outline instead.", remappedIds: {}, unresolvedLinks: [] };
   }
+  const remappedIds: Record<string, string> = Object.create(null);
+  const unresolvedLinks: string[] = [];
   const fragmentIdSet = new Set(params.fragmentNodes.map((n) => n.id));
+  const parents = new Map(params.fragmentNodes.map((n) => [n.id, n.parentId]));
+  const reserved = new Set(Object.keys(dstDoc.nodes));
+  for (const n of params.fragmentNodes) {
+    const seen = new Set([n.id]);
+    let parent = n.parentId;
+    while (parent && parents.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = parents.get(parent) ?? null;
+    }
+    if (!n.id || fragmentIdSet.size !== params.fragmentNodes.length || (parent && seen.has(parent))) {
+      return {
+        ok: false, graph, selectedNodeId: null, error: "Copied fragment has duplicate IDs or a parent cycle.",
+        errorCode: "INVALID_FRAGMENT", remappedIds: {}, unresolvedLinks: [],
+      };
+    }
+    const base = params.idPrefix + "-" + n.id;
+    let candidate = base;
+    let suffix = 2;
+    while (reserved.has(candidate)) candidate = base + "-" + suffix++;
+    reserved.add(candidate);
+    remappedIds[n.id] = candidate;
+  }
   const incomingRoots = params.fragmentNodes.filter(
     (n) => !n.parentId || !fragmentIdSet.has(n.parentId),
   );
@@ -786,7 +997,8 @@ export function pasteFragmentWithRemap(
       ok: false,
       graph,
       selectedNodeId: null,
-      error: pasteCheck.error || "Paste rejected by destination slot policy.",
+      errorCode: pasteCheck.code,
+      error: pasteCheck.error ?? "Paste rejected by destination slot policy.",
       remappedIds: {},
       unresolvedLinks: [],
     };
@@ -873,6 +1085,11 @@ export function executeUpdateNode(
     return { ok: false, graph, selectedNodeId: null, error: "Node not found." };
   }
   const next = cloneGraph(graph);
+  const unlocking = params.patchFields?.locked === false && !params.patchProps && !params.patchStyles &&
+    Object.keys(params.patchFields).every((key) => key === "locked" || key === "lockReason");
+  if (node.locked && !unlocking) {
+    return { ok: false, graph, selectedNodeId: node.id, error: node.lockReason || "Component is locked." };
+  }
   const nextNode = next.documents[params.documentId].nodes[params.nodeId];
   if (params.patchProps) {
     nextNode.props = { ...nextNode.props, ...params.patchProps };
@@ -895,6 +1112,83 @@ export function executeUpdateNode(
   );
 }
 
+/** Changes only the local preset selection; the linked definition stays pinned. */
+export function executeSetInstanceVariant(
+  graph: SiteGraphDocument,
+  { documentId, nodeId, variantId }: { documentId: string; nodeId: string; variantId: string | null },
+): CommandResult {
+  const node = graph.documents[documentId]?.nodes[nodeId];
+  const reject = (error: string): CommandResult => ({
+    ok: false, graph, selectedNodeId: node?.id ?? null, error,
+  });
+  if (!node?.definitionRef) return reject("Select a linked component instance.");
+  if (node.locked) return reject(node.lockReason || "Component is locked.");
+  const { definition } = resolveComponentDefinition(graph, node.definitionRef);
+  if (!definition) return reject("The pinned component revision is unavailable.");
+  const preset = variantId === null
+    ? undefined
+    : definition.variantPresets?.find(({ id }) => id === variantId);
+  if (variantId !== null && (!variantId || !preset)) {
+    return reject("The preset is unavailable in this component revision.");
+  }
+  if (node.variantId === (variantId ?? undefined)) {
+    return { ok: true, graph, selectedNodeId: nodeId };
+  }
+  const next = cloneGraph(graph);
+  const instance = next.documents[documentId].nodes[nodeId];
+  if (variantId === null) delete instance.variantId;
+  else instance.variantId = variantId;
+  return makeCommandResult(
+    preset ? `Select ${preset.label} preset` : "Clear component preset",
+    documentId, graph, next, [nodeId], [documentId], nodeId, nodeId,
+  );
+}
+/** Save only the linked instance's base style overrides into a new library revision. */
+export function executeCaptureInstanceVariant(
+  graph: SiteGraphDocument,
+  { documentId, nodeId, label }: { documentId: string; nodeId: string; label: string },
+): CommandResult {
+  const node = graph.documents[documentId]?.nodes[nodeId];
+  const reject = (error: string): CommandResult => ({
+    ok: false, graph, selectedNodeId: node?.id ?? null, error,
+  });
+  const name = label.trim();
+  if (graph.isSyntheticSandbox) return reject("Library revisions can only be saved in a real draft.");
+  if (!name || name.length > 80) return reject("Use a variant name between 1 and 80 characters.");
+  if (!node?.definitionRef || node.locked) return reject("Select an editable linked component.");
+  const latest = graph.definitions[node.definitionRef.definitionId];
+  const { definition } = resolveComponentDefinition(graph, node.definitionRef);
+  if (!definition || latest?.category !== "user" || latest.lockedByPolicy || definition.lockedByPolicy) {
+    return reject("The component revision is unavailable or not editable.");
+  }
+  if (!node.styles || !Object.values(node.styles).some(value => value !== undefined)) {
+    return reject("Set at least one base style on this instance first.");
+  }
+  if (latest.variantPresets?.some(preset => preset.label.trim().toLowerCase() === name.toLowerCase())) {
+    return reject("A variant already has that name in the library.");
+  }
+  const nextVersion = latest.version + 1;
+  if (!Number.isSafeInteger(nextVersion) || latest.versions?.[nextVersion]) {
+    return reject("The next library revision is unavailable.");
+  }
+  const presets = latest.variantPresets ?? [];
+  let index = 1;
+  while (presets.some(preset => preset.id === "preset-" + index)) index++;
+  const next = cloneGraph(graph);
+  const { versions, ...archive } = next.definitions[latest.id];
+  next.definitions[latest.id] = {
+    ...archive,
+    version: nextVersion,
+    versions: { ...versions, [archive.version]: structuredClone(archive) },
+    variantPresets: [...(archive.variantPresets ?? []), {
+      id: "preset-" + index, label: name, styles: structuredClone(node.styles),
+    }],
+  };
+  return makeCommandResult(
+    "Save library style variant", documentId, graph, next, [nodeId], [documentId], nodeId, nodeId,
+  );
+}
+
 export function executeSetSlotOverride(
   graph: SiteGraphDocument,
   params: {
@@ -911,6 +1205,7 @@ export function executeSetSlotOverride(
     return { ok: false, graph, selectedNodeId: null, error: "Component instance not found." };
   }
   const next = cloneGraph(graph);
+  if (node.locked) return { ok: false, graph, selectedNodeId: node.id, error: node.lockReason || "Component is locked." };
   const nextNode = next.documents[params.documentId].nodes[params.nodeId];
   nextNode.slotOverrides = {
     ...(nextNode.slotOverrides || {}),

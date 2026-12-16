@@ -29,22 +29,28 @@ import {
   evaluateConditionPredicate,
   evaluateServerSettingsContext,
   formatBoundValue,
+  formatHistoryDataTimestamp,
+  normalizeHistoryAvailability,
   mergeReleaseTimeline,
   projectRecordForAudience,
   resolveCollectionView,
 } from "../../../shared/dataBindings";
+import { resolveListingPresentation } from "../../../shared/features";
 import { safeExternalUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export interface SlotRenderContext {
   graph: SiteGraphDocument;
+  slotNames?: string[];
   audience: AudienceRole;
   runtimeState: RuntimeViewState;
   records: Array<{ id: string } & Record<string, unknown>>;
   activeRecord?: ({ id: string } & Record<string, unknown>) | null;
   previewMode?: boolean;
+  shellPreview?: { mobile: boolean; mobileNavMode: "drawer" | "inline" | "none"; navigationStyle: "links" | "pills" };
   simulatedNowMs?: number;
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
@@ -65,10 +71,37 @@ function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+// Resolve editorial copy before the provider projection drops the presentation
+// object. Only copy the fields used by the legacy vehicle views.
+function releaseCopy(record: SlotRenderContext["records"][number], detail: boolean) {
+  const supplied = (record.presentation as { effective?: Record<string, unknown> } | undefined)?.effective;
+  const effective = supplied ?? resolveListingPresentation({
+    id: record.id,
+    name: asString(record.name),
+    description: asString(record.description),
+  }).effective;
+  return {
+    ...record,
+    name: asString(effective.name, asString(record.name)),
+    description: asString(detail ? effective.fullDescription : effective.shortDescription, asString(record.description)),
+  };
+}
+
+function shellLinks(value: unknown, audience: AudienceRole) {
+  type Link = { id?: string; label?: string; url?: string; audience?: string; enabled?: boolean };
+  const links: Link[] = Array.isArray(value) ? value : [];
+  return links.filter((link) => {
+    if (!link?.label || !link.url || link.enabled === false) return false;
+    if (link.audience === "admin") return audience === "admin";
+    if (link.audience === "members" || link.audience === "signed_in") return hasAudienceAccess(audience, "member");
+    return link.audience === undefined || link.audience === "everyone";
+  });
+}
+
 function isSafeHref(href: string): string | null {
   const trimmed = href.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
+  if (/^\/(?![\/\\])/.test(trimmed) || trimmed.startsWith("#")) return trimmed;
   return safeExternalUrl(trimmed);
 }
 
@@ -76,10 +109,11 @@ function formatAvailabilityStatus(isAvailable: unknown): {
   label: "In Stock" | "Sold Out" | "Status Unknown";
   variant: "default" | "secondary" | "outline";
 } {
-  if (isAvailable === true) {
+  const availability = normalizeHistoryAvailability(isAvailable);
+  if (availability === "in-stock") {
     return { label: "In Stock", variant: "default" };
   }
-  if (isAvailable === false) {
+  if (availability === "sold-out") {
     return { label: "Sold Out", variant: "secondary" };
   }
   return { label: "Status Unknown", variant: "outline" };
@@ -148,6 +182,7 @@ export function PrimitiveSlotView({
 }) {
   const uniqueId = useId();
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const dialogTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [openDisclosure, setOpenDisclosure] = useState(Boolean(node.props.defaultOpen));
   const [openDialog, setOpenDialog] = useState(false);
@@ -174,6 +209,31 @@ export function PrimitiveSlotView({
     ...selectableProps,
   };
 
+  // State copy is a graph child when authored; explicit blank is not a
+  // placeholder request. Keep state children isolated from record payloads.
+  const renderHistoryState = (
+    state: "loading" | "empty" | "stale" | "unavailable" | "denied",
+    fallbackText?: string,
+    fallbackTitle?: string,
+  ): React.ReactNode => {
+    const mode = ctx.getSlotMode?.(node.id, state) ?? "empty";
+    if (mode === "blank" || mode === "cycle_blocked" || mode === "revision_mismatch") {
+      return null;
+    }
+    if (mode !== "empty") return ctx.renderChildren(node.id, state, null);
+    const title = asString(node.props[`${state}Title`], fallbackTitle);
+    const body = asString(node.props[`${state}Text`], fallbackText);
+    const showRetry = state === "unavailable" && !ctx.previewMode && ctx.onRetry;
+    if (!title && !body && !showRetry) return null;
+    return (
+      <Card role={state === "unavailable" ? "alert" : "status"} className="space-y-2 border-border bg-card p-5 text-xs text-muted-foreground">
+        {title && <p className="text-sm font-semibold text-card-foreground">{title}</p>}
+        {body && <p>{body}</p>}
+        {showRetry && <Button type="button" size="sm" variant="outline" onClick={ctx.onRetry}>Retry</Button>}
+      </Card>
+    );
+  };
+
   const triggerActionOrNotice = (fallbackNotice: string) => {
     const label = node.action?.simulationOnlyNotice || fallbackNotice;
     if (ctx.previewMode) {
@@ -198,6 +258,19 @@ export function PrimitiveSlotView({
     if (!node.visibleAudiences.includes(ctx.audience)) {
       return null;
     }
+  }
+
+  // A guarded preview may explain denial without rendering fields, records or actions.
+  if (ctx.previewMode && node.kind === "setup_panel" && node.binding?.providerId === "server_settings"
+      && node.binding.requiredAudience && !hasAudienceAccess(ctx.audience, node.binding.requiredAudience)) {
+    return (
+      <Card role="status" className="p-5 bg-card border-border">
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <Lock className="size-4" aria-hidden="true" />
+          Access Restricted
+        </span>
+      </Card>
+    );
   }
 
   // Binding audience guard
@@ -227,8 +300,14 @@ export function PrimitiveSlotView({
         | { title?: string; body?: string; buttonLabel?: string; buttonUrl?: string }
         | undefined;
       const children = ctx.renderChildren(node.id, "default");
-      const heading = asString(node.props.sectionTitle) || asString(node.props.heading) || legacySec?.title || "";
-      const subtitle = asString(node.props.sectionSubtitle) || legacySec?.body || "";
+      const editorial = ctx.previewMode && node.id.startsWith("custom-") && Boolean(legacySec);
+      const heading = editorial && typeof node.props.heading === "string" ? node.props.heading
+        : asString(node.props.sectionTitle) || asString(node.props.heading) || legacySec?.title || "";
+      const subtitle = editorial && typeof node.props.body === "string" ? node.props.body
+        : asString(node.props.sectionSubtitle) || legacySec?.body || "";
+      const buttonLabel = editorial && typeof node.props.buttonLabel === "string" ? node.props.buttonLabel : legacySec?.buttonLabel;
+      const buttonUrl = editorial && typeof node.props.buttonUrl === "string" ? node.props.buttonUrl : legacySec?.buttonUrl;
+      const eligibleButton = editorial ? Boolean(buttonLabel && isSafeHref(buttonUrl ?? "")) : Boolean(buttonLabel);
       return (
         <section
           {...frameAttrs}
@@ -245,19 +324,19 @@ export function PrimitiveSlotView({
           {subtitle ? (
             <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
           ) : null}
-          {legacySec?.buttonLabel && (
+          {eligibleButton && (
             <div className="mt-4">
               {ctx.previewMode ? (
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => triggerActionOrNotice(`Simulated navigation to ${legacySec.buttonUrl || "/"}`)}
+                  onClick={() => triggerActionOrNotice("Simulated navigation to " + (buttonUrl || "/"))}
                 >
-                  {legacySec.buttonLabel}
+                  {buttonLabel}
                 </Button>
               ) : (
                 <Button asChild size="sm">
-                  <a href={isSafeHref(legacySec.buttonUrl || "") || "/"}>{legacySec.buttonLabel}</a>
+                  <a href={isSafeHref(buttonUrl || "") || "/"}>{buttonLabel}</a>
                 </Button>
               )}
             </div>
@@ -294,6 +373,7 @@ export function PrimitiveSlotView({
       const cols = Number(node.props.columns) || 3;
       return (
         <div {...frameAttrs} className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+          {asString(node.props.sectionBadge) && <p className="text-xs font-medium text-muted-foreground">{asString(node.props.sectionBadge)}</p>}
           {heading && <h2 className="text-xl font-bold text-white">{heading}</h2>}
           {subheading && <p className="mt-1 text-sm text-muted-foreground">{subheading}</p>}
           <div
@@ -361,6 +441,7 @@ export function PrimitiveSlotView({
           )}
           {renderHeadingElement(level, cls, text || node.name, node.id)}
           {sub && <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{sub}</p>}
+          {ctx.renderChildren(node.id, "default")}
         </div>
       );
     }
@@ -462,7 +543,7 @@ export function PrimitiveSlotView({
       if (ctx.activeRecord && node.binding?.fieldPath === "isAvailable") {
         const status = formatAvailabilityStatus(ctx.activeRecord.isAvailable);
         return (
-          <Badge {...frameAttrs} variant={status.variant} className="text-[10px]">
+          <Badge {...frameAttrs} data-ef-stock-badge="true" variant={status.variant} className="text-[10px]">
             {status.label}
           </Badge>
         );
@@ -507,14 +588,9 @@ export function PrimitiveSlotView({
         <img
           {...frameAttrs}
           src={safeSrc}
-          alt={
-            isDec
-              ? ""
-              : (ctx.activeRecord?.name ? `${String(ctx.activeRecord.name)} preview` : "") ||
-                node.altText ||
-                asString(node.props.alt) ||
-                node.name
-          }
+          alt={isDec ? "" : node.altText ?? asString(
+            node.props.alt, asString(ctx.activeRecord?.name, node.name),
+          )}
           aria-hidden={isDec ? "true" : undefined}
           referrerPolicy="no-referrer"
           onError={() => setImgBroken(true)}
@@ -539,14 +615,17 @@ export function PrimitiveSlotView({
       );
 
     case "gallery": {
-      const images = Array.isArray(node.props.images) ? (node.props.images as string[]) : [];
+      const source = node.binding?.fieldPath === "images" ? ctx.activeRecord?.images : node.props.images;
+      const images = Array.isArray(source)
+        ? source.filter((src): src is string => typeof src === "string" && Boolean(isSafeHref(src)))
+        : [];
       if (images.length === 0) {
         return (
           <div
             {...frameAttrs}
             className="rounded-lg border border-dashed border-border bg-zinc-950 p-6 text-center text-xs text-muted-foreground"
           >
-            No archived images attached to this gallery slot.
+            {asString(node.props.emptyText, "No archived images attached to this gallery slot.")}
           </div>
         );
       }
@@ -555,7 +634,7 @@ export function PrimitiveSlotView({
         <div {...frameAttrs} className="relative overflow-hidden rounded-xl border border-border bg-zinc-950">
           <img
             src={images[idx]}
-            alt={node.altText || `Gallery angle ${idx + 1}`}
+            alt={node.decorative ? "" : node.altText ?? asString(ctx.activeRecord?.name, `Gallery angle ${idx + 1}`)}
             referrerPolicy="no-referrer"
             className="aspect-video w-full object-cover"
           />
@@ -748,11 +827,13 @@ export function PrimitiveSlotView({
                     if (e.key === "ArrowRight") {
                       e.preventDefault();
                       e.stopPropagation();
-                      moveTabFocus((idx + 1) % rawTabs.length);
+                      const rtl = e.currentTarget.matches(":dir(rtl)");
+                      moveTabFocus((idx + (rtl ? -1 : 1) + rawTabs.length) % rawTabs.length);
                     } else if (e.key === "ArrowLeft") {
                       e.preventDefault();
                       e.stopPropagation();
-                      moveTabFocus((idx - 1 + rawTabs.length) % rawTabs.length);
+                      const rtl = e.currentTarget.matches(":dir(rtl)");
+                      moveTabFocus((idx + (rtl ? 1 : -1) + rawTabs.length) % rawTabs.length);
                     } else if (e.key === "Home") {
                       e.preventDefault();
                       e.stopPropagation();
@@ -777,17 +858,18 @@ export function PrimitiveSlotView({
             })}
           </div>
           {rawTabs.map((tab, idx) => {
-            if (idx !== safeIdx) return null;
+            const active = idx === safeIdx;
             return (
               <div
                 key={`${uniqueId}-tabpanel-${idx}`}
                 id={`${uniqueId}-tabpanel-${idx}`}
                 role="tabpanel"
                 aria-labelledby={`${uniqueId}-tab-${idx}`}
-                tabIndex={0}
+                hidden={!active}
+                tabIndex={active ? 0 : -1}
                 className="text-sm text-zinc-300"
               >
-                {tab.body ?? tab.content ?? ""}
+                {active ? (tab.body ?? tab.content ?? "") : null}
               </div>
             );
           })}
@@ -799,14 +881,8 @@ export function PrimitiveSlotView({
     case "lightbox": {
       const title = asString(node.props.title, node.name);
       const triggerLabel = asString(node.props.triggerLabel, "Open dialog");
-      const closeDialog = () => {
-        setOpenDialog(false);
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => dialogTriggerRef.current?.focus());
-        } else {
-          dialogTriggerRef.current?.focus();
-        }
-      };
+      // Native modality uses this element's owner document, preserving the
+      // graph scope in the preview iframe without a portal into editor chrome.
       return (
         <div {...frameAttrs} className="inline-block">
           <Button
@@ -814,41 +890,37 @@ export function PrimitiveSlotView({
             type="button"
             variant="outline"
             size="sm"
-            aria-expanded={openDialog}
+            aria-haspopup="dialog"
+            aria-controls={`${uniqueId}-dialog`}
             onClick={(e) => {
               e.stopPropagation();
+              const dialog = dialogRef.current;
+              if (!dialog || dialog.open) return;
+              dialog.showModal();
               setOpenDialog(true);
             }}
           >
             {triggerLabel}
           </Button>
-          {openDialog && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby={`${uniqueId}-dlg-title`}
-              tabIndex={-1}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeDialog();
-                }
-              }}
-              className="mt-2 rounded-xl border border-border bg-popover p-4 shadow-lg"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 id={`${uniqueId}-dlg-title`} className="text-sm font-semibold text-white">
-                  {title}
-                </h3>
-                <Button type="button" variant="ghost" size="sm" onClick={closeDialog}>
-                  Close
-                </Button>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">{asString(node.props.body)}</p>
-              {ctx.renderChildren(node.id, "default")}
+          <dialog
+            ref={dialogRef}
+            id={`${uniqueId}-dialog`}
+            aria-labelledby={`${uniqueId}-dlg-title`}
+            onClose={() => setOpenDialog(false)}
+            onClick={(e) => e.stopPropagation()}
+            className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg backdrop:bg-black/70"
+          >
+            <div className="flex items-center justify-between gap-2">
+                  <h3 id={`${uniqueId}-dlg-title`} className="text-sm font-semibold text-white">
+                    {title}
+              </h3>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => dialogRef.current?.close()}>
+                    Close
+              </Button>
             </div>
-          )}
+            <p className="mt-2 text-xs text-muted-foreground">{asString(node.props.body)}</p>
+            {openDialog ? ctx.renderChildren(node.id, "default") : null}
+          </dialog>
         </div>
       );
     }
@@ -988,59 +1060,40 @@ export function PrimitiveSlotView({
     // Collections & Records C01-C11
     case "collection": {
       const binding = node.binding || { providerId: "releases", limit: 3, requiredAudience: "anonymous" as const };
+      const renderStateOnly = (body: React.ReactNode) => <div {...frameAttrs} data-ef-collection-state={ctx.runtimeState}>{body}</div>;
+      if (ctx.runtimeState === "denied" || !hasAudienceAccess(ctx.audience, binding.requiredAudience ?? "anonymous")) {
+        return renderStateOnly(renderHistoryState("denied", "Sign in with authorized permissions to view this protected feed."));
+      }
       if (ctx.runtimeState === "loading") {
-        return (
-          <div {...frameAttrs} className="rounded-xl border border-border bg-card p-6 text-xs text-muted-foreground">
-            Loading collection items…
-          </div>
-        );
+        return renderStateOnly(renderHistoryState("loading", "Loading collection items."));
       }
       if (ctx.runtimeState === "unavailable") {
-        return (
-          <div {...frameAttrs} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-950/20 p-5 text-xs text-amber-200">
-            <span>Source temporarily unavailable. Saved archive remains preserved.</span>
-            {ctx.onRetry && (
-              <Button type="button" size="sm" variant="outline" onClick={ctx.onRetry}>
-                Retry
-              </Button>
-            )}
-          </div>
-        );
+        return renderStateOnly(renderHistoryState("unavailable", "Source temporarily unavailable. Saved archive remains preserved."));
       }
-      if (ctx.runtimeState === "denied") {
-        return (
-          <div {...frameAttrs} className="rounded-xl border border-border bg-card p-5 text-xs text-muted-foreground">
-            Sign in with authorized permissions to view this protected feed.
-          </div>
-        );
-      }
+      const stale = ctx.runtimeState === "stale" ? renderHistoryState("stale") : null;
       const view =
         ctx.runtimeState === "empty"
           ? { items: [], denied: false, deniedReason: undefined }
-          : resolveCollectionView(ctx.records, binding, ctx.audience);
+          : resolveCollectionView(
+              binding.providerId === "releases" ? ctx.records.map((record) => releaseCopy(record, false)) : ctx.records,
+              binding, ctx.audience,
+            );
 
       if (view.denied) {
-        return (
-          <div {...frameAttrs} className="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
-            {view.deniedReason || "Collection query restricted for this role."}
-          </div>
-        );
+        return renderStateOnly(renderHistoryState("denied", view.deniedReason || "Collection query restricted for this role."));
       }
       if (view.items.length === 0) {
-        return (
-          <div {...frameAttrs} className="rounded-xl border border-border bg-card p-6 text-center text-xs text-muted-foreground">
-            {asString(node.props.emptyText, "No items matched this collection view.")}
-          </div>
-        );
+        return renderStateOnly(<>{stale}{renderHistoryState("empty", "No items matched this collection view.")}</>);
       }
 
       const templateSlotMode = ctx.getSlotMode?.(node.id, "itemTemplate") ?? "empty";
       if (templateSlotMode === "blank") {
-        return <div {...frameAttrs} data-ef-collection-template="blank" />;
+        return <div {...frameAttrs} data-ef-collection-template="blank">{stale}</div>;
       }
       if (templateSlotMode !== "empty") {
         return (
           <div {...frameAttrs} data-ef-collection-template="authored" className="grid gap-4 md:grid-cols-3">
+            {stale && <div className="col-span-full">{stale}</div>}
             {view.items.map((item, idx) => {
               const rec = item as { id: string } & Record<string, unknown>;
               const id = String(rec.id || idx);
@@ -1056,6 +1109,7 @@ export function PrimitiveSlotView({
 
       return (
         <div {...frameAttrs} className="grid gap-4 md:grid-cols-3">
+          {stale && <div className="col-span-full">{stale}</div>}
           {view.items.map((item, idx) => {
             const id = String((item as Record<string, unknown>).id || idx);
             const name = String((item as Record<string, unknown>).name || `Item ${id}`);
@@ -1068,7 +1122,7 @@ export function PrimitiveSlotView({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[11px] text-muted-foreground">#{id}</span>
-                    <Badge variant={stock.variant} className="text-[10px]">
+                    <Badge data-ef-stock-badge="true" variant={stock.variant} className="text-[10px]">
                       {stock.label}
                     </Badge>
                   </div>
@@ -1114,14 +1168,17 @@ export function PrimitiveSlotView({
           <div className="text-xs font-mono text-muted-foreground">
             Record #{String(projected.id || "—")}
           </div>
-          {ctx.renderChildren(node.id, "default", record as { id: string } & Record<string, unknown>)}
+          {ctx.renderChildren(node.id, "default", { ...projected, id: String(projected.id ?? "") })}
         </div>
       );
     }
 
     case "field_binding": {
-      const record = ctx.activeRecord || ctx.records[0] || {};
+      const input = ctx.activeRecord || ctx.records[0] || {};
       const binding = node.binding;
+      const record: Record<string, unknown> = binding
+        ? projectRecordForAudience(binding.providerId, input, ctx.audience)
+        : {};
       let val: unknown = binding?.fieldPath ? record[binding.fieldPath] : undefined;
       if (binding?.calculation) {
         const calc = evaluateCalculation(binding.calculation, record, ctx.audience);
@@ -1142,23 +1199,23 @@ export function PrimitiveSlotView({
 
     case "timeline": {
       const record = ctx.activeRecord || ctx.records[0] || {};
-      const listingId = String(record.id || "7815813");
+      const listingId = typeof record.id === "string" ? record.id : undefined;
       const verified = [
         {
           id: "ev-detected",
-          label: "First Detected",
+          label: asString(node.props.detectedLabel, "First Detected"),
           timestamp: typeof record.detectedAt === "number" ? record.detectedAt : null,
         },
         {
           id: "ev-verified",
-          label: "Last Verified",
+          label: asString(node.props.verifiedLabel, "Last Verified"),
           timestamp: typeof record.lastVerifiedAt === "number" ? record.lastVerifiedAt : null,
         },
         ...(typeof record.soldOutAt === "number"
-          ? [{ id: "ev-sold", label: "Confirmed Sold Out", timestamp: record.soldOutAt }]
+          ? [{ id: "ev-sold", label: asString(node.props.soldOutLabel, "Confirmed Sold Out"), timestamp: record.soldOutAt }]
           : []),
       ];
-      const annotation: CuratedReleaseAnnotation | undefined = ctx.graph.curatedAnnotations[listingId];
+      const annotation: CuratedReleaseAnnotation | undefined = listingId ? ctx.graph.curatedAnnotations[listingId] : undefined;
       const merged = mergeReleaseTimeline(verified, annotation);
       return (
         <ol {...frameAttrs} className="space-y-2 rounded-xl border border-border bg-card p-4 text-xs">
@@ -1171,7 +1228,7 @@ export function PrimitiveSlotView({
                 </span>
               </div>
               <span className="font-mono text-zinc-400 tabular-nums">
-                {formatBoundValue(ev.timestamp, { kind: "date", emptyText: "Pending" }).text}
+                {formatHistoryDataTimestamp(ev.timestamp, { kind: "date", emptyText: "Pending" }).text}
               </span>
             </li>
           ))}
@@ -1259,8 +1316,34 @@ export function PrimitiveSlotView({
       );
     }
 
+    case "vehicle_detail": {
+      // The route supplies its exact selection. Preview may supply a single
+      // synthetic row, but must never substitute a different live vehicle.
+      const selected = ctx.activeRecord ?? (ctx.previewMode && ctx.records.length === 1 ? ctx.records[0] : null);
+      const renderDetailState = (body: React.ReactNode) => <div {...frameAttrs} data-ef-history-detail-state={ctx.runtimeState}>{body}</div>;
+      if (ctx.runtimeState === "denied" || !hasAudienceAccess(ctx.audience, node.binding?.requiredAudience ?? "anonymous")) {
+        return renderDetailState(renderHistoryState("denied", "Sign in with authorized permissions to view this record."));
+      }
+      if (ctx.runtimeState === "loading") {
+        return renderDetailState(renderHistoryState("loading", "Loading vehicle history."));
+      }
+      if (ctx.runtimeState === "unavailable") {
+        return renderDetailState(renderHistoryState("unavailable", undefined, "Couldn't load vehicle history"));
+      }
+      if (!selected || ctx.runtimeState === "empty") {
+        return renderDetailState(<>{ctx.runtimeState === "stale" && renderHistoryState("stale")}{renderHistoryState("empty", undefined, "Historical Listing Not Found")}</>);
+      }
+      const projected = projectRecordForAudience("release_detail", releaseCopy(selected, true), ctx.audience);
+      const record = { ...projected, id: selected.id };
+      return (
+        <Card {...frameAttrs} className="space-y-4 border-border bg-card p-4">
+          {ctx.runtimeState === "stale" && renderHistoryState("stale")}
+          {ctx.renderChildren(node.id, "default", record)}
+          {ctx.renderChildren(node.id, "metadata", record)}
+        </Card>
+      );
+    }
     case "data_table":
-    case "vehicle_detail":
       return (
         <Card {...frameAttrs} className="p-4 bg-card border-border space-y-2">
           <div className="text-sm font-semibold text-white">{node.name}</div>
@@ -1322,7 +1405,7 @@ export function PrimitiveSlotView({
           Object.values(d.nodes).some((c) => c.parentId === node.id && c.slotName === "actions"),
       );
       const showInlinePrimary =
-        !docHasActionChild &&
+        !node.props.hasActionSlots && !docHasActionChild &&
         node.props.primaryCtaDisposition !== "explicit_blank" &&
         primaryLabel !== "";
       return (
@@ -1333,9 +1416,11 @@ export function PrimitiveSlotView({
                 {badgeText}
               </span>
             )}
-            <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
-              Everfall Limited Watcher
-            </h1>
+            {node.props.hasMessageSlots ? ctx.renderChildren(node.id, "default") : (
+              <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
+                Everfall Limited Watcher
+              </h1>
+            )}
             <div className="flex flex-wrap justify-center gap-3">
               {showInlinePrimary && (
                 <Button
@@ -1346,7 +1431,7 @@ export function PrimitiveSlotView({
                 </Button>
               )}
               {ctx.renderChildren(node.id, "actions")}
-              {featuresLabel && (
+              {!node.props.hasActionSlots && featuresLabel && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1362,6 +1447,7 @@ export function PrimitiveSlotView({
     }
 
     case "creator_contact": {
+      if (node.props.visible === false) return null;
       const heading = asString(node.props.heading, "Creator & Support Contact");
       const email = asString(node.props.email);
       const contactText = asString(node.props.contactText);
@@ -1381,9 +1467,14 @@ export function PrimitiveSlotView({
       );
     }
 
-    case "widget_preview":
+    case "widget_preview": {
+      const isFeaturesPreview = node.binding?.providerId === "features_examples";
+      const anchorId = isFeaturesPreview && !ctx.previewMode && node.props.anchorId === "discord-showcase" ? "discord-showcase" : undefined;
+      const hasListing = Boolean(ctx.activeRecord || ctx.records.length);
+      const showEmptyCopy = isFeaturesPreview && !hasListing && (ctx.runtimeState === "default" || ctx.runtimeState === "empty");
       return (
-        <Card {...frameAttrs} className="p-5 bg-card border-border space-y-2">
+        <Card {...frameAttrs} id={anchorId} className="p-5 bg-card border-border space-y-2">
+          {asString(node.props.sectionBadge) && <p className="text-xs text-muted-foreground">{asString(node.props.sectionBadge)}</p>}
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-semibold text-white">
               {asString(node.props.heading, "Discord Preview")}
@@ -1395,8 +1486,25 @@ export function PrimitiveSlotView({
           {node.props.subheading ? (
             <p className="text-xs text-muted-foreground">{asString(node.props.subheading)}</p>
           ) : null}
+          {showEmptyCopy && (
+            <Tabs defaultValue="in_stock" className="mt-3">
+              <TabsList aria-label={asString(node.props.heading, node.name)}>
+                <TabsTrigger value="in_stock">In Stock</TabsTrigger>
+                <TabsTrigger value="sold_out">Sold Out</TabsTrigger>
+              </TabsList>
+              <TabsContent value="in_stock">
+                {asString(node.props.inStockEmptyHeading) && <p className="text-sm font-semibold text-white">{asString(node.props.inStockEmptyHeading)}</p>}
+                {asString(node.props.inStockEmptyBody) && <p className="text-xs text-muted-foreground">{asString(node.props.inStockEmptyBody)}</p>}
+              </TabsContent>
+              <TabsContent value="sold_out">
+                {asString(node.props.soldOutEmptyHeading) && <p className="text-sm font-semibold text-white">{asString(node.props.soldOutEmptyHeading)}</p>}
+                {asString(node.props.soldOutEmptyBody) && <p className="text-xs text-muted-foreground">{asString(node.props.soldOutEmptyBody)}</p>}
+              </TabsContent>
+            </Tabs>
+          )}
         </Card>
       );
+    }
 
     case "setup_panel": {
       const targetRecord = ctx.activeRecord || ctx.records[0] || null;
@@ -1404,6 +1512,7 @@ export function PrimitiveSlotView({
         node.binding?.providerId === "server_settings" ||
         node.action?.requiredContext === "guildId";
       if (isGuardedSettings) {
+        if (!ctx.previewMode) return null;
         const evalCtx = evaluateServerSettingsContext(targetRecord, ctx.audience);
         if (!evalCtx.authorized) {
           return (
@@ -1466,46 +1575,53 @@ export function PrimitiveSlotView({
 
     case "navbar": {
       const brandTitle = asString(node.props.brandTitle, "Everfall Limited Watcher");
-      const rawLinks = Array.isArray(node.props.links)
-        ? (node.props.links as Array<{ id?: string; label?: string; url?: string; audience?: string }>)
-        : [];
-      const visibleLinks = rawLinks.filter((link) => {
-        if (!link.label || !link.url) return false;
-        if (link.audience === "admin") return ctx.audience === "admin";
-        if (link.audience === "signed_in") return hasAudienceAccess(ctx.audience, "member");
-        return true;
-      });
+      const visibleLinks = shellLinks(node.props.links, ctx.audience);
+      const isMobile = ctx.shellPreview?.mobile === true;
+      const mobileMode = ctx.shellPreview?.mobileNavMode;
+      const pillLinks = ctx.shellPreview?.navigationStyle === "pills";
+      const linkClass = pillLinks
+        ? "rounded-full border border-border px-2.5 py-1 text-zinc-300 hover:text-white"
+        : "text-zinc-300 hover:text-white";
+      const navigation = (
+        <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-3">
+          {visibleLinks.map((link, idx) =>
+            ctx.previewMode ? (
+              <button
+                key={link.id || idx}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerActionOrNotice("Simulated nav to " + (link.url || "/"));
+                }}
+                className={linkClass + " cursor-pointer"}
+              >
+                {link.label}
+              </button>
+            ) : (
+              <a
+                key={link.id || idx}
+                href={isSafeHref(link.url || "/") || "/"}
+                className={linkClass}
+              >
+                {link.label}
+              </a>
+            ),
+          )}
+        </nav>
+      );
       return (
         <header
           {...frameAttrs}
           className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/95 px-4 py-3 text-xs"
         >
           <span className="font-semibold text-white">{brandTitle}</span>
-          <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-3">
-            {visibleLinks.map((link, idx) =>
-              ctx.previewMode ? (
-                <button
-                  key={link.id || idx}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    triggerActionOrNotice(`Simulated nav to ${link.url || "/"}`);
-                  }}
-                  className="text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  {link.label}
-                </button>
-              ) : (
-                <a
-                  key={link.id || idx}
-                  href={isSafeHref(link.url || "/") || "/"}
-                  className="text-zinc-300 hover:text-white"
-                >
-                  {link.label}
-                </a>
-              ),
-            )}
-          </nav>
+          {!isMobile || mobileMode === "inline" ? navigation :
+            mobileMode === "drawer" ? (
+              <details data-ef-shell-mobile-menu="" className="relative rounded border border-border px-2.5 py-1.5">
+                <summary className="cursor-pointer text-zinc-200">Menu</summary>
+                <div className="mt-2">{navigation}</div>
+              </details>
+            ) : null}
         </header>
       );
     }
@@ -1513,9 +1629,7 @@ export function PrimitiveSlotView({
     case "footer": {
       const brandTitle = asString(node.props.brandTitle, "Everfall Limited Watcher");
       const footerText = asString(node.props.footerText);
-      const rawLinks = Array.isArray(node.props.links)
-        ? (node.props.links as Array<{ id?: string; label?: string; url?: string }>)
-        : [];
+      const rawLinks = shellLinks(node.props.links, ctx.audience);
       return (
         <footer
           {...frameAttrs}
@@ -1576,6 +1690,11 @@ export function PrimitiveSlotView({
       );
 
     case "component_instance":
+      return (
+        <div {...frameAttrs} className="min-w-0">
+          {(ctx.slotNames ?? ["default"]).map((slot) => ctx.renderChildren(node.id, slot))}
+        </div>
+      );
     default:
       return (
         <div {...frameAttrs} className="min-w-0">

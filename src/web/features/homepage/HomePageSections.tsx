@@ -410,6 +410,7 @@ export function HomePageSections({
                     {recentListings.map((car) => (
                       <div key={car.id} className="w-[82vw] max-w-[340px] min-w-0 shrink-0 snap-start md:w-auto md:max-w-none">
                         <VehicleCard
+                          previewMode={previewMode}
                           listing={car}
                           isRefreshing={false}
                           onInspect={previewMode ? undefined : onInspectListing}

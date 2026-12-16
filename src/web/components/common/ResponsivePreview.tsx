@@ -1,62 +1,128 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-// An iframe gives viewport media queries the selected preview width while the
-// portal preserves React context and uses the actual public rendering components.
+const ISOLATED_MARKER = "ef-local-preview";
+const LOCAL_PREVIEW = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"></head><body id="${ISOLATED_MARKER}"></body></html>`;
+
+function viewportDimension(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? Math.max(1, Math.round(value)) : fallback;
+}
+
+// Render into a real viewport. CSS transforms only affect the visible scale;
+// they do not resize the stylesheet viewport inside the frame.
 export function ResponsivePreview({
   width,
+  height = 640,
+  scaleMode = "fit",
+  motion = "system",
+  isolated = false,
+  title,
   children,
 }: {
   width: number;
+  height?: number;
+  scaleMode?: "fit" | "actual";
+  motion?: "system" | "reduce";
+  /** For editor fixtures; does not replace parent React fetch/action guards. */
+  isolated?: boolean;
+  title?: string;
   children: ReactNode;
 }) {
+  const viewportWidth = viewportDimension(width, 768);
+  const viewportHeight = viewportDimension(height, 640);
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
-  const [mount, setMount] = useState<HTMLElement | null>(null);
-  const [available, setAvailable] = useState(width);
+  const [previewDocument, setPreviewDocument] = useState<Document | null>(null);
+  const [available, setAvailable] = useState<number | null>(null);
+
+  const connectDocument = useCallback((element: HTMLIFrameElement | null) => {
+    const doc = element?.contentDocument;
+    setPreviewDocument(doc?.body && (!isolated || doc.body.id === ISOLATED_MARKER) ? doc : null);
+  }, [isolated]);
+
   useEffect(() => {
-    if (!host.current) return;
+    const el = host.current;
+    if (!el) return;
+    const measure = () => setAvailable(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
     const observer = new ResizeObserver((entries) =>
-      setAvailable(entries[0].contentRect.width),
+      setAvailable(entries[0]?.contentRect.width ?? el.clientWidth),
     );
-    observer.observe(host.current);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
   useEffect(() => {
-    if (!frame?.contentDocument) return;
-    const doc = frame.contentDocument;
+    connectDocument(frame);
+  }, [frame, connectDocument]);
+
+  useEffect(() => {
+    const doc = previewDocument;
+    if (!doc) return;
+    const source = document;
+    const styleMount = doc.createElement("ef-preview-styles");
+    // A dedicated owned segment prevents HMR from deleting the iframe's CSP,
+    // the motion override, or direct style elements inserted by the portal.
+    doc.head.append(styleMount);
+
     const syncStyles = () => {
-      doc.head.replaceChildren(
-        ...Array.from(
-          document.head.querySelectorAll('style, link[rel="stylesheet"]'),
-        ).map((node) => node.cloneNode(true)),
-      );
-      doc.documentElement.className = document.documentElement.className;
+      const styles = Array.from(source.head.querySelectorAll("style, link[rel=stylesheet]"))
+        .filter((node) => {
+          if (!isolated || node.tagName !== "LINK") return true;
+          return (node as HTMLLinkElement).href.startsWith(`${source.location.origin}/`);
+        })
+        .map((node) => node.cloneNode(true));
+      styleMount.replaceChildren(...styles);
+    };
+    const syncScope = () => {
+      const scope = source.documentElement;
+      doc.documentElement.className = scope.className;
+      doc.documentElement.lang = scope.lang;
+      doc.documentElement.dir = scope.dir;
     };
     syncStyles();
-    const observer = new MutationObserver(syncStyles);
-    observer.observe(document.head, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-    setMount(doc.body);
-    return () => observer.disconnect();
-  }, [frame]);
-  const scale = Math.min(1, available / width);
+    syncScope();
+    const stylesObserver = new MutationObserver(syncStyles);
+    stylesObserver.observe(source.head, { childList: true, subtree: true, characterData: true, attributes: true });
+    const scopeObserver = new MutationObserver(syncScope);
+    scopeObserver.observe(source.documentElement, { attributes: true, attributeFilter: ["class", "lang", "dir"] });
+    return () => {
+      stylesObserver.disconnect();
+      scopeObserver.disconnect();
+      styleMount.remove();
+    };
+  }, [previewDocument, isolated]);
+
+  useEffect(() => {
+    if (!previewDocument || motion !== "reduce") return;
+    // CSS override only: this deliberately does not spoof matchMedia or the OS.
+    const rule = previewDocument.createElement("style");
+    rule.textContent = "*,:before,:after{animation-duration:0.001ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:0ms!important;transition-delay:0ms!important;scroll-behavior:auto!important}";
+    previewDocument.head.append(rule);
+    return () => rule.remove();
+  }, [previewDocument, motion]);
+
+  const scale = scaleMode === "fit"
+    ? Math.min(1, (available && available > 0 ? available : viewportWidth) / viewportWidth)
+    : 1;
   return (
-    <div
-      ref={host}
-      className="w-full overflow-hidden"
-      style={{ height: 640 * scale }}
-    >
-      <iframe
-        ref={setFrame}
-        title={`Public page preview at ${width}px`}
-        className="origin-top-left border-0"
-        style={{ width, height: 640, transform: `scale(${scale})` }}
-      />
-      {mount && createPortal(children, mount)}
+    <div ref={host} className={scaleMode === "fit" ? "w-full overflow-hidden" : "w-full overflow-auto"}>
+      <div className="relative" style={{ width: viewportWidth * scale, height: viewportHeight * scale }}>
+        <iframe
+          ref={setFrame}
+          onLoad={(event) => connectDocument(event.currentTarget)}
+          srcDoc={isolated ? LOCAL_PREVIEW : undefined}
+          sandbox={isolated ? "allow-same-origin" : undefined}
+          title={title ?? (height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
+          className="absolute left-0 top-0 origin-top-left border-0"
+          style={{ width: viewportWidth, height: viewportHeight, transform: `scale(${scale})` }}
+        />
+      </div>
+      {previewDocument && createPortal(children, previewDocument.body)}
     </div>
   );
 }

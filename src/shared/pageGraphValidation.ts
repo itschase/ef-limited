@@ -71,16 +71,17 @@ export function hasDefinitionCycle(
   definitions: SiteGraphDocument["definitions"],
   definitionId: string,
   stack = new Set<string>(),
+  version = definitions[definitionId]?.version,
 ): boolean {
-  if (stack.has(definitionId)) return true;
-  const def = definitions[definitionId];
+  const key = definitionId + "@" + version;
+  if (stack.has(definitionId) || stack.has(key)) return true;
+  const active = definitions[definitionId];
+  const def = active?.version === version ? active : active?.versions?.[version];
   if (!def) return false;
   const next = new Set(stack);
-  next.add(definitionId);
-  for (const node of Object.values(def.nodes)) {
-    if (node.definitionRef && hasDefinitionCycle(definitions, node.definitionRef.definitionId, next)) {
-      return true;
-    }
+  next.add(key);
+  for (const { definitionRef: ref } of Object.values(def.nodes)) {
+    if (ref && hasDefinitionCycle(definitions, ref.definitionId, next, ref.version)) return true;
   }
   return false;
 }
@@ -108,7 +109,7 @@ export function validatePlacement(
   if (targetParentId && !targetParent) {
     return { valid: false, code: "PARENT_MISSING", error: "Destination container does not exist." };
   }
-  if (input.checkTargetLocked && targetParent?.locked) {
+  if (input.checkTargetLocked !== false && targetParent?.locked) {
     return {
       valid: false,
       code: "LOCKED_TARGET",
@@ -128,9 +129,18 @@ export function validatePlacement(
         error: "Cannot move a component inside itself or one of its descendants.",
       };
     }
+  }
+  for (const incoming of input.candidateSubtreeNodes || input.incomingRootNodes) {
+    const ref = incoming.definitionRef;
+    if (ref && !resolveComponentDefinition(input.graph, ref).definition) {
+      return {
+        valid: false,
+        code: "DEFINITION_REVISION_MISMATCH",
+        error: "Restore the referenced component revision before placing this instance.",
+      };
+    }
     if (
-      incoming.definitionRef &&
-      hasDefinitionCycle(input.graph.definitions, incoming.definitionRef.definitionId)
+      ref && hasDefinitionCycle(input.graph.definitions, ref.definitionId, new Set(), ref.version)
     ) {
       return {
         valid: false,
@@ -407,6 +417,7 @@ export function validateSiteGraph(graph: SiteGraphDocument): GraphValidationIssu
       if (
         node.kind === "image" &&
         !node.decorative &&
+        !(node.props.useVehicleNameAsAlt && node.binding?.providerId === "releases") &&
         (!node.altText || !node.altText.trim())
       ) {
         issues.push({
