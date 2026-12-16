@@ -8,6 +8,7 @@ const { createDefaultPresentationConfig } = require('../../src/shared/presentati
 const { migratePresentationToGraph } = require('../../src/shared/graphMigration.ts');
 const { projectPublicSite, publicSiteView } = require('../../src/publicSitePublication.ts');
 const seal = process.argv.includes('--seal');
+const legacyCase = process.env.EF_HOME_CASE === 'omitted-hero';
 const path = process.env.EF_HOME_BASELINE || 'design-plans/r01-home-fixture.json';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const origin = 'http://127.0.0.1:53986';
@@ -18,6 +19,7 @@ active.hero.autoRotate = false;
 active.pages.home.listingsLimit = 3;
 active.pages.home.showCommunity = true;
 active.pages.home.communityCtaUrl = '';
+if (legacyCase) active.pages.home.sectionOrder = ['telemetry','listings','community'];
 const saved = structuredClone(active);
 saved.pages.home.sectionTitle = 'Private fixture releases';
 const heartbeat = {lastCheckedAt:1796000000000,lastSuccessAt:1796000000000,scheduledIntervalMs:600000,
@@ -36,23 +38,25 @@ async function open(browser, width, role='guest', route='/') {
   await page.clock.setFixedTime(new Date('2026-12-16T03:00:00Z'));
   page.on('pageerror',e=>errors.push(e.message));
   const reads=[];
+  let viewer=role;
   await page.context().route('**/*',async r=>{
     const q=r.request(),u=new URL(q.url()),p=u.pathname;
     if(!['GET','HEAD'].includes(q.method())){forbidden.push(q.method()+' '+p);return r.abort();}
     if(u.origin!==origin)return r.abort();
     if(!p.startsWith('/api/'))return r.continue();
     reads.push(p);
-    const json=p==='/api/session'?role==='guest'?{authenticated:false,user:null}:
-      {authenticated:true,user:{id:'123456789012345678',username:'Fixture',isAdmin:role==='owner'}}:
-      p==='/api/admin/pages-editor'&&role==='owner'?{bundle:saved,activeBundle:active,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}:
+    if (p==='/api/listing-prices' && viewer!=='member') return r.fulfill({status:401,json:{error:'fixture guest denied'}});
+    const json=p==='/api/session'?viewer==='guest'?{authenticated:false,user:null}:
+      {authenticated:true,user:{id:'123456789012345678',username:'Fixture',isAdmin:viewer==='owner'}}:
+      p==='/api/admin/pages-editor'&&viewer==='owner'?{bundle:saved,activeBundle:active,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}:
       p==='/api/public/presentation'?{...projection(),source:'published',publicOrigin:origin}:
       p==='/api/public/heartbeat'?heartbeat:
-      p==='/api/listing-prices'&&role==='member'?{prices:{8100001:{currency:'USD',amount:45.5}}}:
+      p==='/api/listing-prices'&&viewer==='member'?{prices:{8100001:{currency:'USD',amount:45.5}}}:
       p==='/api/public/home-listings'||p==='/api/public/listings'?{...heartbeat,listings}:{};
     return r.fulfill({json});
   });
   await page.goto(origin+route,{waitUntil:'domcontentloaded',timeout:60000});
-  return {page,reads};
+  return {page,reads,setViewer(value){viewer=value;}};
 }
 async function snapshot(page) {
   await page.waitForFunction(() => document.querySelectorAll('[data-preview-region="vehicle-images"]').length === 3);
@@ -84,6 +88,7 @@ async function run(browser) {
     assert.ok(info.faces>0);
     assert.equal(info.invite,false);
     assert.equal(info.cards,3);
+    assert.equal(await page.locator('[data-preview-region="vehicle-price"]').count(),0);
     assert.ok(!reads.includes('/api/listing-prices'));
     assert.ok(!info.words.includes(saved.pages.home.sectionTitle));
     result.guest.push(info);
@@ -95,7 +100,37 @@ async function run(browser) {
   else {
     const comparison = process.env.EF_HOME_CANDIDATE;
     if (comparison) fs.writeFileSync(comparison, JSON.stringify(result,null,2)+'\n');
-    assert.deepEqual(JSON.parse(JSON.stringify(result)),JSON.parse(fs.readFileSync(path)));
+    const expected=JSON.parse(fs.readFileSync(path));
+    const actual=JSON.parse(JSON.stringify(result));
+    assert.deepEqual(actual,expected);
+    const withDrift=change=>{
+      const variant=structuredClone(actual);
+      change(variant.guest[0]);
+      assert.throws(()=>assert.deepEqual(variant,expected),{code:'ERR_ASSERTION'});
+    };
+    withDrift(view=>{view.cards--;view.atoms.splice(view.atoms.findIndex(atom=>atom[1]==='vehicle-images'),1);});
+    withDrift(view=>{view.words+='’';});
+    withDrift(view=>{view.invite=true;});
+    console.log('PASS seal rejects a missing card, punctuation drift and a restored hidden section.');
+    if (legacyCase) {
+      console.log('PASS untouched Home parity when legacy section order omits the hero.');
+      return;
+    }
+    const member=await open(browser,1280,'member');
+    const price=member.page.locator('[data-preview-region="vehicle-price"]');
+    await price.first().waitFor();
+    assert.equal(await price.count(),1);
+    assert.match(await price.innerText(), /45\.50/);
+    assert.ok(member.reads.includes('/api/listing-prices'));
+    assert.equal(await member.page.locator('[href^="/admin/images"]').count(),0);
+    const previousReads=member.reads.filter(path=>path==='/api/listing-prices').length;
+    member.setViewer('guest');
+    await member.page.reload({waitUntil:'domcontentloaded'});
+    await member.page.locator('[data-preview-region="vehicle-images"]').first().waitFor();
+    assert.equal(await price.count(),0);
+    assert.equal(member.reads.filter(path=>path==='/api/listing-prices').length,previousReads);
+    await member.page.context().close();
+    console.log('PASS isolated member price and same-context guest reload without price reads.');
     const {executeSetNativeHomePresentation,executeSetNativeHomeSections,executeSetNativeHomeMonitoringInstances} =
       require('../../src/shared/graphCommands.ts');
     const {defaultMonitoringInstances} = require('../../src/shared/nativeMonitoring.ts');

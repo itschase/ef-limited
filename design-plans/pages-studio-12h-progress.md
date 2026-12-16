@@ -22,3 +22,11 @@
 - These passes verify this Home slice only. Scope still partial for R01 and the overall plan. Next: preserve odd legacy Home ordering and missing states with additional fixtures; prove draft save/reopen/rollback together with browser acceptance, then continue the next route. Never count the local published projection as production deployment.
 
 Final verification on checkpoint 3b7602e1137d453e3854788e75c245b6c711dda9: lint, 372 application tests, 4 lockfile tests, and production build all passed locally. Keep the candidate on its isolated branch while the remaining parity and recovery cases are unverified. Preview remains 45ef001 and production has not been touched.
+
+## 2026-12-16, 01:28 EST scheduled continuation
+
+- Verified saved Home order/visibility after an actual local state reopen, isolated publish, and rollback with a second draft still intact. State uses the real publication handlers and local in-memory storage.
+- Preserved pre-migration telemetry arrangement for untouched graphs with omitted hero or disabled card wrappers. Browser receipts matched exactly for normal and omitted-hero Home at 375, 768, and 1280 CSS px. Three intentionally altered receipts fail (missing card, added curly punctuation, restored hidden invite). Member fixture showed one price; on same-context guest reload it disappeared with no fresh price fetch. Intentional six-card/badge/monitoring projection still passes.
+- Added actual Worker HTML/HEAD and API authority tests: redirect canonical/alias, 401 vs 403 separation, private visibility, shell-only History and settings, exact History lookup/404, same local member price, and protected public projection. 14 focused tests and lint passed. Cold archive bootstrap attempted network in one empty fixture; network guard blocked every attempt, and final fixture seeds known existing records separately.
+- Added route authority register and runnable source inventory: 27 routes, 305 document nodes, 7 shell nodes. Minimal shell has a missing footer root and a key/identity mismatch. This is a migration gap; do not assume a broken live footer or restore it inadvertently. No production or preview changes.
+- R01 still partial. Next: candidate History card slot and missing gallery browser witness with guest/member, audited minimal error shell and complete semantic-instance ledger across remaining families.

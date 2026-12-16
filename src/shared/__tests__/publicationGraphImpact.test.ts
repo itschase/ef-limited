@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
-import { ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView } from "../../publicSitePublication";
+import { readSiteState, ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView } from "../../publicSitePublication";
 import { handleApiRequest } from "../../api";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
@@ -115,9 +115,21 @@ test("Home section changes remain private until publish and review counts only v
   assert.equal(route?.unverifiedChanges, 0);
   assert.equal((await readPublishedSite(env))?.graph?.documents["doc-home"]?.nativeHomeSections, undefined);
   assert.deepEqual(saved.draft?.graph?.documents["doc-home"]?.nativeHomeSections?.hidden, ["telemetry", "extra:stale"]);
+  const reopened = (await readSiteState(env))?.state;
+  assert.equal(reopened?.revision, saved.revision);
+  assert.deepEqual(reopened?.draft?.graph?.documents["doc-home"]?.nativeHomeSections?.hidden, ["telemetry", "extra:stale"]);
   const published = await publishSite(env, saved.revision);
   const active = publicSiteView(published.published);
   assert.deepEqual(active.graph?.documents["doc-home"]?.nativeHomeSections, {
     order: ["listings", "hero"], hidden: ["telemetry"],
   });
+  const pendingEdit = executeSetNativeHomeSections(published.published.graph!, {
+    sections: { hidden: ["community"] },
+  });
+  assert.ok(pendingEdit.ok);
+  const pending = await saveSiteDraft(env, published.revision, { graph: pendingEdit.graph });
+  const rolledBack = await publishSite(env, pending.revision, state.active.id);
+  assert.equal(publicSiteView(rolledBack.published).graph?.documents["doc-home"]?.nativeHomeSections, undefined);
+  const afterRollback = (await readSiteState(env))?.state;
+  assert.deepEqual(afterRollback?.draft?.graph?.documents["doc-home"]?.nativeHomeSections, { hidden: ["community"] });
 });

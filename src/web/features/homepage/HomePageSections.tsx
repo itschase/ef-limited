@@ -205,7 +205,11 @@ export function HomePageSections({
   // Pair hero + telemetry seamlessly when telemetry immediately follows hero in sectionOrder
   const heroIdx = order.indexOf("hero");
   const telemetryIdx = order.indexOf("telemetry");
-  const combineHeroAndTelemetry = showHero && heroIdx >= 0 && visibleAt("telemetry") && telemetryIdx === heroIdx + 1;
+  // An untouched migration keeps old layout and empty wrappers, even when a
+  // legacy section order omitted the hero. Authored layouts may relocate cards.
+  const legacyTelemetryTopology = !layout && instances === undefined;
+  const combineHeroAndTelemetry = showHero && telemetryIdx === heroIdx + 1 &&
+    (legacyTelemetryTopology ? showTelemetry : heroIdx >= 0 && visibleAt("telemetry"));
   const placedCards = (placement: MonitoringPlacement) => visibleAt(placement) ? (
     <section key={placement} data-home-monitoring={placement}
       className="w-full overflow-x-clip border-b border-border bg-zinc-950/70">
@@ -302,7 +306,7 @@ export function HomePageSections({
         }
 
         if (sectionKey === "telemetry") {
-          if (!visibleAt("telemetry") || combineHeroAndTelemetry) return null;
+          if (!(legacyTelemetryTopology ? showTelemetry : visibleAt("telemetry")) || combineHeroAndTelemetry) return null;
           return (
             <section
               key="telemetry"
