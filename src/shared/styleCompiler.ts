@@ -198,7 +198,7 @@ export function evaluateContainerRules(
   const warnings: string[] = [];
   if (!rules || rules.length === 0) return { matched, warnings };
   for (const rule of rules) {
-    const width = containerWidths?.[rule.containerName];
+    const width = containerWidths && Object.hasOwn(containerWidths, rule.containerName) ? containerWidths[rule.containerName] : undefined;
     if (width === undefined) {
       warnings.push(
         nearestUnnamedWidth !== undefined
@@ -333,6 +333,23 @@ function mergeStyleLayer(
   }
 }
 
+function collectNodeContainerRules(node: GraphNode, context: StyleCompileContext): ContainerConditionRule[] {
+  const definition = context.definitions
+    ? resolveComponentDefinition({ definitions: context.definitions }, node.definitionRef).definition
+    : undefined;
+  const root = definition?.rootNodeIds[0] ? definition.nodes[definition.rootNodeIds[0]] : undefined;
+  return [
+    ...(root?.containerRules ?? []),
+    ...(node.sharedClassIds ?? []).flatMap(id => context.sharedClasses?.[id]?.containerRules ?? []),
+    ...(node.containerRules ?? []),
+  ].filter(rule => typeof rule.containerName === "string" && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(rule.containerName) &&
+    !/^(none|initial|inherit|unset|revert|revert-layer|default)$/i.test(rule.containerName));
+}
+
+export function nodeContainerQueryNames(node: GraphNode, context: StyleCompileContext): string[] {
+  return [...new Set(collectNodeContainerRules(node, context).map(rule => rule.containerName))].sort();
+}
+
 export function compileNodeStyles(
   node: GraphNode,
   context: StyleCompileContext,
@@ -422,7 +439,7 @@ export function compileNodeStyles(
 
   // 5. Named @container query rules
   const containerEval = evaluateContainerRules(
-    node.containerRules,
+    collectNodeContainerRules(node, context),
     context.containerWidths,
     context.nearestUnnamedContainerWidth,
   );

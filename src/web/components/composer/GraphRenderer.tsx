@@ -18,6 +18,7 @@ import {
 import {
   buildPortalBridgeVars,
   compileNodeStyles,
+  nodeContainerQueryNames,
   type CompiledNodeStyleResult,
 } from "../../../shared/styleCompiler";
 import { PUBLIC_SHELL_ID, PUBLIC_SHELL_NAVBAR, resolveNativePublicShell } from "../../../shared/nativePublicShell";
@@ -129,7 +130,7 @@ export function GraphRenderer({
       sharedClasses: graph.sharedClasses,
       definitions: graph.definitions,
     }),
-    [viewport, breakpoint, containerWidths, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
+    [viewport, breakpoint, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
   );
 
   const previewMobileLinks = useMemo(() => {
@@ -174,6 +175,7 @@ export function GraphRenderer({
     visitedDefs: Set<string> = new Set(),
   ): ReactNode => {
     const effectiveNode = getEffectiveInstanceNode(graph, node);
+    const containerNamesKey = nodeContainerQueryNames(node, compileContext).join(" ");
     const compiled =
       (scopeNodesById === document.nodes ? compiledMap.get(node.id) : undefined) ?? compileNodeStyles(node, compileContext);
 
@@ -260,6 +262,11 @@ export function GraphRenderer({
         <PrimitiveSlotView
           node={effectiveNode}
           ctx={ctx}
+          containerNamesKey={containerNamesKey}
+          compileContainerCss={containerNamesKey ? widths => ({
+            ...(node.tokenContextId ? compiled.inlineVars : {}),
+            ...compileNodeStyles(node, { ...compileContext, containerWidths: widths }).cssDeclarations,
+          }) as React.CSSProperties : undefined}
           compiledCss={{
             ...(node.tokenContextId ? compiled.inlineVars : {}),
             ...compiled.cssDeclarations,

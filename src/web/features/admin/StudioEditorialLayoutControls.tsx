@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useId } from "react";
 import type { NativeEditorialLayout, NativeEditorialLayoutPage } from "../../../shared/nativeEditorialLayout";
 
@@ -25,7 +26,7 @@ export function StudioNativeLayoutControls({ title, layout, onEdit, fallback = f
 }) {
   const uid = useId();
   return (
-    <details className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+    <StudioInspectorDisclosure disclosureId="editorial-layout" className="min-w-0 rounded-lg border border-border bg-card p-2.5">
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">
         {title} {fallback ? "fallback layout" : "page layout"}
       </summary>
@@ -45,6 +46,6 @@ export function StudioNativeLayoutControls({ title, layout, onEdit, fallback = f
           </div>
         ))}
       </fieldset>
-    </details>
+    </StudioInspectorDisclosure>
   );
 }

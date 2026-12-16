@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,7 @@ export function StudioNativeHomeSections({
   };
 
   return (
-    <details className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+    <StudioInspectorDisclosure disclosureId="home-sections" className="min-w-0 rounded-lg border border-border bg-card p-2.5">
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">
         Home section layout
       </summary>
@@ -154,6 +155,6 @@ export function StudioNativeHomeSections({
         Restore page layout
       </Button>
       <p role="status" className="sr-only">{announcement}</p>
-    </details>
+    </StudioInspectorDisclosure>
   );
 }

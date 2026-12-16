@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -140,7 +141,7 @@ export function StudioMonitoringInstances({ instances, onChange, onAdopt, adopte
     move(card, placement, before);
   }
 
-  return <details ref={root} className="min-w-0 rounded-lg border border-border bg-card p-2.5 text-xs">
+  return <StudioInspectorDisclosure disclosureId="monitoring-instances" ref={root} className="min-w-0 rounded-lg border border-border bg-card p-2.5 text-xs">
     <summary className="cursor-pointer font-semibold">Monitoring cards</summary>
     <div className="mt-2 grid gap-2">
       <p className="text-muted-foreground">Drag to an area or select a card and choose its placement. Alt + Up or Down changes order within the area. Page visibility still applies.</p>
@@ -230,5 +231,5 @@ export function StudioMonitoringInstances({ instances, onChange, onAdopt, adopte
         Restore original pair
       </Button>
     </div>
-  </details>;
+  </StudioInspectorDisclosure>;
 }

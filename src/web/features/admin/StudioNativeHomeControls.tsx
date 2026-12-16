@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 
@@ -78,7 +79,7 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
   const uid = useId();
   const { title, fields, help } = panels[group];
   return (
-    <details className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+    <StudioInspectorDisclosure disclosureId={`home-${group}`} className="min-w-0 rounded-lg border border-border bg-card p-2.5">
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{title}</summary>
       <fieldset className="mt-2 space-y-2">
         <legend className="sr-only">{title} settings</legend>
@@ -89,6 +90,6 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
             field={field} current={values[field.key]} onCommit={value => onEdit(field.key, value)} />
         ))}
       </fieldset>
-    </details>
+    </StudioInspectorDisclosure>
   );
 }

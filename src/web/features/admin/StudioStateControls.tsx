@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useState } from "react";
 import { getStateOnlyRootState, type PageGraphDocument, type RuntimeViewState } from "../../../shared/pageGraph";
 
@@ -67,7 +68,7 @@ export function StudioStateControls({
   };
 
   return (
-    <details className="mb-2 rounded border border-border bg-card p-2 text-xs">
+    <StudioInspectorDisclosure disclosureId="state-controls" className="mb-2 rounded border border-border bg-card p-2 text-xs">
       <summary className="cursor-pointer font-medium">Page preview states</summary>
       <fieldset disabled={disabled} className="mt-2 grid gap-2">
         <legend className="sr-only">Edit this page's alternate layouts</legend>
@@ -170,6 +171,6 @@ export function StudioStateControls({
           </fieldset>
         )}
       </fieldset>
-    </details>
+    </StudioInspectorDisclosure>
   );
 }

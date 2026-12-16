@@ -1,6 +1,7 @@
+import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
-  updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
+  updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
 import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
@@ -377,6 +378,23 @@ export function StudioWorkspace({
     catch { return emptyWorkspacePreferences(); }
   });
   const preferencesRef = useRef(preferences);
+  const [disclosures, setDisclosures] = useState(preferences.disclosures);
+  const [sandboxDisclosures, setSandboxDisclosures] = useState(preferences.disclosures);
+  useEffect(() => {
+    if (workingGraph.isSyntheticSandbox) setSandboxDisclosures(preferencesRef.current.disclosures);
+  }, [workingGraph.isSyntheticSandbox]);
+  function onDisclosure(id: StudioDisclosureId, open: boolean) {
+    if (workingGraph.isSyntheticSandbox) {
+      setSandboxDisclosures(previous => ({ ...previous, [id]: open }));
+      return;
+    }
+    const updated = updateWorkspaceDisclosure(preferencesRef.current, id, open);
+    preferencesRef.current = updated;
+    setDisclosures(updated.disclosures);
+    if (!preferencesKey) return;
+    try { window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(updated)); }
+    catch { /* Browser storage is optional. */ }
+  }
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
     if (standalonePreviewId !== null) return Object.hasOwn(workingGraph.routes, standalonePreviewId) ? standalonePreviewId : "";
     if (!initialFocusHero && typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname)) {
@@ -1750,6 +1768,7 @@ export function StudioWorkspace({
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
         <WorkspaceSidePanel label="Editor inspector">
+          <StudioDisclosureContext.Provider value={{ values: workingGraph.isSyntheticSandbox ? sandboxDisclosures : disclosures, onDisclosure }}>
           {activeRoute && (
             <nav aria-label="Selected element path" className="rounded-lg border border-border bg-card px-2.5 py-2">
               <ol className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs">
@@ -1978,7 +1997,7 @@ export function StudioWorkspace({
             </div>
           )}
           {activeRoute && workingGraph.shells[activeRoute.shellId] && (
-            <details className="min-w-0 rounded-lg border border-border bg-card">
+            <StudioInspectorDisclosure disclosureId="shared-shell" className="min-w-0 rounded-lg border border-border bg-card">
               <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
                 Shared navigation and footer
               </summary>
@@ -1992,8 +2011,9 @@ export function StudioWorkspace({
                 });
               }}
               />
-            </details>
+            </StudioInspectorDisclosure>
           )}
+        </StudioDisclosureContext.Provider>
         </WorkspaceSidePanel>
       </div>
       </div>

@@ -1,3 +1,4 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useEffect, useState } from "react";
 import type { ShellTemplate } from "../../../shared/pageGraph";
 
@@ -233,7 +234,7 @@ export function StudioShellControls({
         </label>
       </div>
       {(["headerNodeIds", "footerNodeIds"] as const).map((region) => (
-        <details key={region} className="space-y-2 rounded-md border border-border p-2">
+        <StudioInspectorDisclosure disclosureId={`shell-${region}`} key={region} className="space-y-2 rounded-md border border-border p-2">
           <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{region === "headerNodeIds" ? "Header" : "Footer"}</summary>
           {shell[region].length ? (
             <ol className="space-y-2">
@@ -305,7 +306,7 @@ export function StudioShellControls({
               })}
             </ol>
           ) : <p className="text-xs text-muted-foreground">No components in this region.</p>}
-        </details>
+        </StudioInspectorDisclosure>
       ))}
     </fieldset>
   );

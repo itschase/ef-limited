@@ -28,6 +28,27 @@ for(const id of nodeIds){
  else n.parentId='fixture-bound-'+n.parentId;
  publicDoc.nodes[n.id]=n;
 }
+const containersOnly=process.env.EF_CUSTOM_CONTAINERS==='1';
+if(containersOnly){
+ const add=(id,parentId,style={},extra={})=>{
+   publicDoc.nodes[id]={id,name:id,kind:'stack',parentId,slotName:parentId?'default':'root',
+     order:Object.keys(publicDoc.nodes).length,disposition:'authored',props:{},originTag:'authored',styles:style,...extra};
+   if(!parentId)publicDoc.rootNodeIds.push(id);
+ };
+ const container=maxInlineSize=>({maxInlineSize,containerType:'inline-size',containerName:'fixture-density'});
+ const text=(id,parentId)=>add(id,parentId,{color:'#101010'},{
+   kind:'text',props:{text:id},
+   responsiveStyles:{desktop:{color:'#112233'}},
+   containerRules:[{id:'fixture-min',containerName:'fixture-density',minWidthPx:480,styles:{color:'#118844'}}],
+   interactionStyles:{reducedMotion:{color:'#553399'}},
+ });
+ add('query-outer',null,container('720px'));
+ add('query-inner','query-outer',container('479px'));
+ add('query-intermediate','query-inner',{containerType:'inline-size',containerName:'other-density'});
+ text('query-target','query-intermediate');
+ text('query-wide','query-outer');
+ text('query-missing',null);
+}
 const draft=structuredClone(live);
 const draftText=Object.values(draft.graph.documents['doc-custom-fixture-public'].nodes).find(n=>Object.values(n.props).some(v=>typeof v==='string'&&v.includes(liveCopy)));
 assert.ok(draftText,'migrated text field found to form private draft');
@@ -59,7 +80,7 @@ const faults=[],writes=[],offOrigin=[];
  try{
   await server.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
-  for(const width of (process.env.EF_CUSTOM_LEGACY_ONLY?[]:process.env.EF_CUSTOM_WIDTH?[Number(process.env.EF_CUSTOM_WIDTH)]:[375,1280])){
+  for(const width of ((containersOnly||process.env.EF_CUSTOM_LEGACY_ONLY)?[]:process.env.EF_CUSTOM_WIDTH?[Number(process.env.EF_CUSTOM_WIDTH)]:[375,1280])){
    const guest=await fixture(browser,false,width),operator=await fixture(browser,true,1440);
    try{
     await go(guest.page,'/pages/fixture-public');
@@ -120,7 +141,7 @@ const faults=[],writes=[],offOrigin=[];
     console.log(width,'Custom parity: true public and native canvas, shared & minimal chrome, real bound release, private copy, Compare, saved/Back, disabled and member guards.');
    }finally{await guest.ctx.close();await operator.ctx.close();}
   }
-  await legacyRuntime(browser);
+  if(containersOnly)await containerRuntime(browser); else await legacyRuntime(browser);
   assert.deepEqual(writes,[]);
   assert.deepEqual(offOrigin,[]);
   assert.deepEqual(faults,[]);
@@ -137,6 +158,63 @@ async function signature(scope){
   return {copy:m.innerText,heading:[...m.querySelectorAll('h1,h2,h3,h4')].map(n=>[n.tagName,n.innerText,getComputedStyle(n).fontSize,rect(n)]),
    footer:document.querySelector('footer')?.innerText,header:document.querySelector('header')?.innerText,overflow:document.documentElement.scrollWidth>innerWidth};
  });
+}
+async function containerRuntime(browser){
+  const guest=await fixture(browser,false,1280),operator=await fixture(browser,true,1440);
+  const green='rgb(17, 136, 68)',desktop='rgb(17, 34, 51)',mobile='rgb(16, 16, 16)',motion='rgb(85, 51, 153)';
+  const q=(scope,id)=>scope.locator('[data-ef-node="'+id+'"]').first();
+  async function expectColor(scope,id,color){
+    const el=q(scope,id);
+    await el.waitFor();
+    for(let i=0;i<35;i++){
+      if(await el.evaluate(e=>e.ownerDocument.defaultView.getComputedStyle(e).color)===color)return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(await el.evaluate(e=>e.ownerDocument.defaultView.getComputedStyle(e).color),color,id);
+  }
+  async function thresholds(scope){
+    const inner=q(scope,'query-inner');
+    await expectColor(scope,'query-target',desktop);
+    await expectColor(scope,'query-wide',green);
+    await expectColor(scope,'query-missing',desktop);
+    try{
+      // Change only the nearest named ancestor, not the viewport or Fit scale.
+      for(const [width,color] of [[480,green],[481,green],[479.5,desktop],[480,green],[479,desktop]]){
+        await inner.evaluate((n,v)=>n.style.maxInlineSize=v+'px',width);
+        await expectColor(scope,'query-target',color);
+        assert.equal(await inner.evaluate(n=>parseFloat(n.ownerDocument.defaultView.getComputedStyle(n).width)),width);
+        await expectColor(scope,'query-wide',green);
+      }
+    }finally{await inner.evaluate(n=>n.style.maxInlineSize='479px');}
+    await expectColor(scope,'query-target',desktop);
+  }
+  try {
+    await go(guest.page,'/pages/fixture-public');
+    await thresholds(guest.page);
+    await guest.page.emulateMedia({reducedMotion:'reduce'});
+    await expectColor(guest.page,'query-wide',motion);
+    await guest.page.emulateMedia({reducedMotion:'no-preference'});
+    await expectColor(guest.page,'query-wide',green);
+    await go(operator.page,'/admin/pages?mode=studio&studioRoute=route-custom-fixture-public');
+    await viewport(operator.page,1280);
+    const locator=operator.page.locator(cssRoot),preview=operator.page.frameLocator(cssRoot);
+    await operator.page.getByLabel('Preview scale',{exact:true}).selectOption('fit');
+    await operator.page.waitForFunction(sel=>{
+      const f=document.querySelector(sel);return f?.contentWindow?.innerWidth===1280&&f.getBoundingClientRect().width<1200;
+    },cssRoot);
+    await thresholds(preview);
+    await operator.page.getByLabel('Preview scale',{exact:true}).selectOption('actual');
+    await operator.page.waitForFunction(sel=>{
+      const f=document.querySelector(sel);return f?.contentWindow?.innerWidth===1280&&f.getBoundingClientRect().width===1280;
+    },cssRoot);
+    assert.equal(await locator.count(),1);
+    await thresholds(preview);
+    await viewport(operator.page,375);
+    await expectColor(preview,'query-target',mobile);
+    await expectColor(preview,'query-wide',mobile);
+    await expectColor(preview,'query-missing',mobile);
+    console.log('PASS real nearest named width at 479/479.5/480/481, sibling and no-match handling, reduced motion, real CSS viewport, and unchanged Fit/Actual query thresholds.');
+  }finally{await guest.ctx.close();await operator.ctx.close();}
 }
 async function legacyRuntime(browser){
  const width=375;

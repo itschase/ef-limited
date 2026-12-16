@@ -6,7 +6,7 @@ type WorkspaceView = {
   scale: "fit" | "actual";
 };
 export type StudioWorkspaceRoutePreference = WorkspaceView & { documentId: string; selection: string[] };
-export type StudioWorkspacePreferences = { lastRoute: string | null; routes: Record<string, StudioWorkspaceRoutePreference> };
+export type StudioWorkspacePreferences = { disclosures?: StudioDisclosures; lastRoute: string | null; routes: Record<string, StudioWorkspaceRoutePreference> };
 export const defaultWorkspaceView: WorkspaceView = { breakpoint: "desktop", desktopWidth: "fluid", scale: "fit" };
 export const emptyWorkspacePreferences = (): StudioWorkspacePreferences => ({ lastRoute: null, routes: {} });
 
@@ -17,6 +17,26 @@ const validId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9][a-z0-9_.:-]{0,199}$/i.test(value) &&
   !Object.hasOwn(Object.prototype, value);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
+
+export const studioDisclosureIds = [
+  "home-hero", "home-monitoring", "home-cards", "home-sections", "monitoring-instances",
+  "features", "features-header", "features-previews", "features-workflow", "features-metadata_demo",
+  "features-galleries", "features-widget_showcase", "features-archive_showcase", "features-server_controls",
+  "features-capabilities", "features-slash_commands", "features-cta",
+  "editorial-layout", "state-controls", "shared-shell", "shell-headerNodeIds", "shell-footerNodeIds",
+] as const;
+export type StudioDisclosureId = typeof studioDisclosureIds[number];
+export type StudioDisclosures = Partial<Record<StudioDisclosureId, boolean>>;
+function sanitizeDisclosures(value: unknown): StudioDisclosures | undefined {
+  if (!record(value)) return;
+  const entries = studioDisclosureIds.flatMap(id =>
+    Object.hasOwn(value, id) && typeof value[id] === "boolean" ? [[id, value[id]]] : []);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+export function updateWorkspaceDisclosure(prefs: StudioWorkspacePreferences, id: StudioDisclosureId, open: boolean): StudioWorkspacePreferences {
+  const disclosures = sanitizeDisclosures({ ...prefs.disclosures, [id]: open });
+  return { ...prefs, disclosures };
+}
 
 export function parseWorkspacePreferences(raw: string | null): StudioWorkspacePreferences {
   if (!raw || raw.length > MAX_STORED_LENGTH) return emptyWorkspacePreferences();
@@ -36,7 +56,8 @@ export function parseWorkspacePreferences(raw: string | null): StudioWorkspacePr
       };
       return [[key, view]];
     }));
-    return { lastRoute: validId(data.lastRoute) ? data.lastRoute : null, routes };
+    const disclosures = sanitizeDisclosures(data.disclosures);
+    return { lastRoute: validId(data.lastRoute) ? data.lastRoute : null, routes, ...(disclosures && { disclosures }) };
   } catch {
     return emptyWorkspacePreferences();
   }
@@ -45,11 +66,11 @@ export function parseWorkspacePreferences(raw: string | null): StudioWorkspacePr
 export function serializeWorkspacePreferences(prefs: StudioWorkspacePreferences): string {
   const entries = Object.entries(prefs.routes).slice(-MAX_ROUTES);
   do {
-    const encoded = JSON.stringify({ version: 1, lastRoute: prefs.lastRoute, routes: Object.fromEntries(entries) });
+    const encoded = JSON.stringify({ version: 1, lastRoute: prefs.lastRoute, disclosures: sanitizeDisclosures(prefs.disclosures), routes: Object.fromEntries(entries) });
     if (encoded.length <= MAX_STORED_LENGTH) return encoded;
     entries.shift();
   } while (entries.length);
-  return JSON.stringify({ version: 1, lastRoute: prefs.lastRoute, routes: {} });
+  return JSON.stringify({ version: 1, lastRoute: prefs.lastRoute, disclosures: sanitizeDisclosures(prefs.disclosures), routes: {} });
 }
 
 export function workspaceRoutePreference(prefs: StudioWorkspacePreferences, routeId: string, documentId?: string) {
@@ -61,7 +82,7 @@ export function updateWorkspacePreferences(prefs: StudioWorkspacePreferences, ro
   preference: StudioWorkspaceRoutePreference): StudioWorkspacePreferences {
   if (!validId(routeId) || !validId(preference.documentId)) return prefs;
   const rest = Object.entries(prefs.routes).filter(([key]) => key !== routeId).slice(1 - MAX_ROUTES);
-  return { lastRoute: routeId, routes: Object.fromEntries([...rest, [routeId, preference]]) };
+  return { ...prefs, lastRoute: routeId, routes: Object.fromEntries([...rest, [routeId, preference]]) };
 }
 
 // Save IDs only, ordered most specific to least specific. Do not capture copy,

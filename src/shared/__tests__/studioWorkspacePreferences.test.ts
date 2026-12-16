@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { migratePresentationToGraph } from "../graphMigration";
 import { createDefaultPresentationConfig } from "../presentation";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
-  updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference } from "../studioWorkspacePreferences";
+  updateWorkspaceDisclosure, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference } from "../studioWorkspacePreferences";
 
 test("Workspace preferences hold only bounded viewport and editor IDs, without document or simulation data", () => {
   const prefs = parseWorkspacePreferences(JSON.stringify({
@@ -54,4 +54,21 @@ test("Workspace selection restores nearest existing visible ancestor and cannot 
   assert.equal(restoreWorkspaceSelection(home, bookmark), "home-listings-section");
   delete home.nodes["home-listings-section"];
   assert.equal(restoreWorkspaceSelection(home, bookmark), null);
+});
+
+test("Inspector disclosures round-trip alongside existing route, selection and width preferences", () => {
+  const v1 = parseWorkspacePreferences(JSON.stringify({ version: 1, lastRoute: "route-home", routes: {
+    "route-home": { ...defaultWorkspaceView, desktopWidth: 1280, documentId: "doc-home", selection: ["home-hero"] },
+  }, disclosures: JSON.parse('{"home-hero":true,"features":false,"bad":"new copy","features-header":7,"__proto__":true}') }));
+  assert.deepEqual(v1.disclosures, { "home-hero": true, features: false });
+  const collapsed = updateWorkspaceDisclosure(v1, "home-hero", false);
+  const route = workspaceRoutePreference(collapsed, "route-home", "doc-home")!;
+  const saved = updateWorkspacePreferences(collapsed, "route-home", { ...route, breakpoint: "tablet" });
+  const restored = parseWorkspacePreferences(serializeWorkspacePreferences(saved));
+  assert.deepEqual(restored, saved);
+  assert.equal(restored.disclosures?.["home-hero"], false);
+  assert.deepEqual(restored.routes["route-home"].selection, ["home-hero"]);
+  assert.equal(restored.routes["route-home"].desktopWidth, 1280);
+  assert.equal(v1.disclosures?.["home-hero"], true);
+  assert.equal(emptyWorkspacePreferences().disclosures, undefined);
 });

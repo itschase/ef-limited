@@ -1,4 +1,4 @@
-import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -173,15 +173,74 @@ function renderHeadingElement(
   }
 }
 
+/** Match real nearest eligible width containers, not the canvas's visual transform.
+ * ResizeObserver contentRect is in the element's owner-document CSS pixels. */
+function useAuthoredContainerWidths(element: Element | null, namesKey: string) {
+  const [widths, setWidths] = useState<Record<string, number>>();
+  useLayoutEffect(() => {
+    const win = element?.ownerDocument.defaultView;
+    setWidths(undefined);
+    if (!element || !namesKey || !win || !win.ResizeObserver) return;
+    const names = namesKey.split(" ");
+    let current = new Map<Element, string[]>();
+    const observer = new win.ResizeObserver(entries => {
+      setWidths(previous => {
+        const next = Object.assign(Object.create(null) as Record<string, number>, previous);
+        for (const { target, contentRect } of entries) {
+          for (const name of current.get(target) ?? []) next[name] = contentRect.width;
+        }
+        return previous && Object.keys(next).length === Object.keys(previous).length &&
+          Object.keys(next).every(key => next[key] === previous[key]) ? previous : next;
+      });
+    });
+    function bind() {
+      if (!element || !win) return;
+      const wanted = new Set(names);
+      const found = new Map<Element, string[]>();
+      for (let ancestor = element.parentElement; ancestor && wanted.size; ancestor = ancestor.parentElement) {
+        const style = win.getComputedStyle(ancestor);
+        // Inline-size provides a width query only when its inline axis is horizontal.
+        if (style.containerType !== "size" &&
+            (style.containerType !== "inline-size" || !style.writingMode.startsWith("horizontal"))) continue;
+        const matched = style.containerName.split(/\s+/).filter(name => wanted.delete(name));
+        if (matched.length) found.set(ancestor, matched);
+      }
+      if (found.size === current.size && [...found].every(([node, keys]) =>
+        current.get(node)?.join(" ") === keys.join(" "))) return;
+      observer.disconnect();
+      current = found;
+      setWidths(undefined);
+      for (const ancestor of current.keys()) observer.observe(ancestor);
+    }
+    bind();
+    const mutations = new win.MutationObserver(bind);
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement)
+      mutations.observe(ancestor, { attributes: true, attributeFilter: ["style", "class", "hidden", "dir"] });
+    win.addEventListener("resize", bind);
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+      win.removeEventListener("resize", bind);
+    };
+  }, [element, namesKey]);
+  return widths;
+}
+
 export function PrimitiveSlotView({
   node,
   ctx,
   compiledCss,
+  containerNamesKey = "",
+  compileContainerCss,
 }: {
   node: GraphNode;
   ctx: SlotRenderContext;
   compiledCss?: React.CSSProperties;
+  containerNamesKey?: string;
+  compileContainerCss?: (widths: Record<string, number>) => React.CSSProperties;
 }) {
+  const [containerElement, setContainerElement] = useState<Element | null>(null);
+  const containerWidths = useAuthoredContainerWidths(containerElement, containerNamesKey);
   const uniqueId = useId();
   const studioFeatureExamples = useContext(StudioFeatureExamples);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -208,7 +267,8 @@ export function PrimitiveSlotView({
     "data-ef-node": node.id,
     "data-ef-kind": node.kind,
     "data-ef-selected": isSelected ? "true" : undefined,
-    style: compiledCss,
+    ...(containerNamesKey ? { ref: setContainerElement } : {}),
+    style: containerWidths && compileContainerCss ? compileContainerCss(containerWidths) : compiledCss,
     ...selectableProps,
   };
 
