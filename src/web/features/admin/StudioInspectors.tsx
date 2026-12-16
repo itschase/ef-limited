@@ -19,6 +19,7 @@ import type {
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
 import { historyNativeFields, historyNativeMarker } from "../../../shared/historyNativePresentation";
+import { classifyStudioInspector } from "../../../shared/studioInspectorApplicability";
 import { projectFeaturesWidgetProps } from "../../../shared/featuresWidgetPresentation";
 import { collectChildSlotNames, resolveComponentDefinition } from "../../../shared/graphResolution";
 import { planStudioComponentUpgrade } from "../../../shared/studioComponentUpgrade";
@@ -32,6 +33,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+function NativePublicationLabel() {
+  return <span className="ml-2 text-[10px] font-normal text-emerald-300">Applies on publish</span>;
+}
 function ComposedInput({
   value,
   onCommit,
@@ -148,6 +152,7 @@ export function StudioInspectors({
   onUpdateCuratedAnnotation: (listingId: string, patch: { editorialBadge?: string; ownerNote?: string; attribution?: string }) => void;
 }) {
   const uid = useId();
+  const applicability = classifyStudioInspector(graph, document, node);
   const historyFields = document && node ? historyNativeFields(document.id, node.id) : [];
   const historyFieldNames = new Set(historyFields.map(field => field.prop));
   const isHomeReleaseSection = document?.routeId === "route-home" && node?.id === "home-listings-section";
@@ -289,6 +294,12 @@ export function StudioInspectors({
 
           {/* TAB 1: CONTENT INSPECTOR */}
           <TabsContent value="content" className="mt-3 space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              {applicability.general === "custom-published"
+                ? "Custom page: layout and content apply on publish, subject to route access and visibility."
+                : "Unmarked controls edit the Studio composition only. Marked controls apply to the native page on publish."}
+              {applicability.manageChangelog && " Release notes are managed in Manage Release Notes."}
+            </p>
             <div className="space-y-1">
               <Label htmlFor={`${uid}-label`} className="text-[11px]">Element Label (Outline)</Label>
               <ComposedInput
@@ -411,7 +422,7 @@ export function StudioInspectors({
               const inputId = uid + "-" + field;
               return (
                 <div key={field} className="space-y-1">
-                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>
+                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>{applicability.homeReleaseHeading && <NativePublicationLabel />}
                   <ComposedTextarea id={inputId} rows={field === "sectionSubtitle" ? 3 : 1}
                     value={value}
                     onCommit={(copy) => onUpdateNode({ nodeId: node.id, patchProps: isHomeReleaseSection ? { [field]: copy, [homeIntent]: true } : { [field]: copy } })}
@@ -423,7 +434,7 @@ export function StudioInspectors({
 
             {historyFields.length > 0 && (
               <fieldset className="space-y-2 rounded-md border border-border p-2">
-                <legend className="px-1 text-xs font-medium">History page presentation</legend>
+                <legend className="px-1 text-xs font-medium">History page presentation{applicability.history && <NativePublicationLabel />}</legend>
                 {historyFields.map(({ prop, label, type }) => {
                   const id = uid + "-history-" + prop;
                   const commit = (value: string | boolean) => onUpdateNode({
@@ -459,7 +470,7 @@ export function StudioInspectors({
               const invalid = Boolean(value.trim() && projected[field] === undefined);
               return (
                 <div key={field} className="space-y-1">
-                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>
+                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>{applicability.featuresExample && <NativePublicationLabel />}
                   <ComposedInput id={inputId} className="h-8 text-xs"
                     value={value}
                     maxLength={maxLength}
@@ -475,7 +486,7 @@ export function StudioInspectors({
             })}
             {typeof node.props.exampleAccentColor === "string" && (
               <div className="space-y-1">
-                <Label htmlFor={uid + "-example-accent"} className="text-[11px]">Example accent (#RRGGBB)</Label>
+                <Label htmlFor={uid + "-example-accent"} className="text-[11px]">Example accent (#RRGGBB)</Label>{applicability.featuresExample && <NativePublicationLabel />}
                 <ComposedInput id={uid + "-example-accent"} className="h-8 text-xs"
                   value={node.props.exampleAccentColor}
                   placeholder="Use Discord template color"
@@ -643,6 +654,7 @@ export function StudioInspectors({
 
           {/* TAB 2: STYLES & CASCADE TRACE */}
           <TabsContent value="styles" className="mt-3 space-y-3 text-xs">
+            <p className="text-muted-foreground">{applicability.general === "custom-published" ? "Custom page: these settings apply on publish where supported by the selected component." : "Unmarked controls apply to the Studio composition only."}</p>
             {canReviewUpgrade && node.definitionRef && (
               <section className="space-y-2 rounded-lg border border-border p-2.5" aria-labelledby={uid + "-component-upgrade-title"}>
                 <h3 id={uid + "-component-upgrade-title"} className="font-semibold">Component library revision</h3>
@@ -949,6 +961,7 @@ export function StudioInspectors({
 
           {/* TAB 3: DATA BINDINGS, ANNOTATIONS & PROJECTION GUARD */}
           <TabsContent value="data" className="mt-3 space-y-3 text-xs">
+            <p className="text-muted-foreground">{applicability.general === "custom-published" ? "Custom page: these settings apply on publish where supported by the selected component." : "Unmarked controls apply to the Studio composition only."}</p>
             <div className="space-y-1">
               <Label htmlFor={`${uid}-audience`} className="text-[11px]">Audience Visibility</Label>
               <Select

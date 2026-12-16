@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryR2 } from "../../localR2";
+import { ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft } from "../../publicSitePublication";
+import { handleApiRequest } from "../../api";
+import { createDefaultPresentationConfig } from "../presentation";
+import { migratePresentationToGraph } from "../graphMigration";
+import { executeSetNativeFeaturesAppearance, executeSetNativeHomePresentation } from "../graphCommands";
+
+function storage() {
+  const state = new Map<string, { value: ArrayBuffer; metadata: unknown }>();
+  return createMemoryR2({
+    async getWithMetadata(key: string) {
+      const entry = state.get(key);
+      return { value: entry?.value.slice(0) ?? null, metadata: entry?.metadata ?? null };
+    },
+    async put(key: string, value: ArrayBuffer, options?: { metadata?: unknown }) {
+      state.set(key, { value: value.slice(0), metadata: options?.metadata });
+    },
+    async delete(key: string) { state.delete(key); },
+  } as unknown as KVNamespace);
+}
+
+test("a newly migrated graph scaffold does not register as a set of non-publishing edits", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const migrated = migratePresentationToGraph(state.published);
+  migrated.documentRevision++;
+  const saved = await saveSiteDraft(env, state.revision, { graph: migrated });
+  assert.deepEqual(reviewPublicationGraphImpact(saved), { routes: [], truncated: false });
+  assert.equal(publicationSummary(saved, false).graphImpact, undefined);
+  assert.equal((await readPublishedSite(env))?.graph, undefined);
+});
+
+test("publish review distinguishes native accepted and editor-only fields on the same route", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const home = executeSetNativeHomePresentation(initial, { group: "hero", field: "fontSizePreset", value: "display" });
+  assert.ok(home.ok);
+  const features = executeSetNativeFeaturesAppearance(home.graph, { section: "galleries", field: "spacing", value: "spacious" });
+  assert.ok(features.ok);
+  const mixed = structuredClone(features.graph);
+  mixed.documentRevision++;
+  const hero = mixed.documents["doc-home"].nodes["home-hero"];
+  hero.styles = { ...hero.styles, color: "#123456" };
+  hero.props.unusedPrivateCopy = "Fixture sensitive ignored value";
+  const saved = await saveSiteDraft(env, state.revision, { graph: mixed });
+  const review = publicationSummary(saved).graphImpact;
+  assert.ok(review);
+  const homeImpact = review.routes.find(route => route.routeId === "route-home");
+  assert.equal(homeImpact?.projectedChanges, 1);
+  assert.equal(homeImpact?.nonPublishedChanges, 2);
+  assert.equal(homeImpact?.unverifiedChanges, 0);
+  assert.deepEqual(homeImpact.examples, ["nodes.home-hero.props.unusedPrivateCopy", "nodes.home-hero.styles"]);
+  assert.equal(review.routes.find(route => route.routeId === "route-features")?.projectedChanges, 1);
+  assert.ok(!JSON.stringify(review).includes("Fixture sensitive ignored value"));
+  assert.ok(!JSON.stringify(review).includes("#123456"));
+  assert.equal(publicationSummary(saved, false).graphImpact, undefined);
+  assert.deepEqual(await readPublishedSite(env), state.published);
+
+  const url = new URL("https://example.test/api/public/presentation");
+  const publicResponse = await handleApiRequest(new Request(url), env, url);
+  assert.equal(publicResponse?.status, 200);
+  assert.equal(Object.hasOwn(await publicResponse!.json() as object, "graphImpact"),false);
+
+  const activated = await publishSite(env, saved.revision);
+  assert.equal(publicationSummary(activated).graphImpact, undefined);
+  assert.equal(activated.published.graph?.documents["doc-home"].nodes["home-hero"].props.unusedPrivateCopy, "Fixture sensitive ignored value");
+});
+
+test("review fails conservative on shared and route structure, while rejecting disallowed leaves inside native appearance", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph }));
+  const authored = structuredClone(graph);
+  authored.documentRevision++;
+  authored.documents["doc-features"].nodes["features-galleries"].props.nativeFeaturesAppearance = {
+    width: "narrow",
+    redirect: "Fixture blocked destination",
+  };
+  authored.routes["route-history"].description = "Fixture route metadata";
+  const shared = Object.values(authored.sharedClasses)[0];
+  if (shared) shared.name = "Fixture private editor class";
+  const saved = await saveSiteDraft(env,state.revision,{ graph: authored });
+  const report = reviewPublicationGraphImpact(saved);
+  const feature = report?.routes.find(item => item.routeId === "route-features");
+  assert.equal(feature?.projectedChanges,1);
+  assert.equal(feature?.nonPublishedChanges,1);
+  const history = report?.routes.find(item => item.routeId === "route-history");
+  assert.equal(history?.projectedChanges,0);
+  assert.equal(history?.unverifiedChanges,1);
+  if (shared) assert.equal(report?.routes.find(item => item.routeId === "shared")?.unverifiedChanges,1);
+  assert.ok(!JSON.stringify(report).includes("Fixture "));
+});

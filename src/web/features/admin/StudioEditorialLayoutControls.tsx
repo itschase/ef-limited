@@ -31,6 +31,7 @@ export function StudioNativeLayoutControls({ title, layout, onEdit, fallback = f
       </summary>
       <fieldset className="mt-2 space-y-2">
         <legend className="sr-only">{title} page layout settings</legend>
+        <p className="text-xs font-medium text-foreground">Publishes here</p>
         <p className="text-xs text-muted-foreground">{fallback ? "Changes affect appearance only. Access, status codes, wording, and actions stay the same." : "Changes affect presentation only. Existing wording, links, and contacts stay the same."}</p>
         {panels.map(({ field, label, options }) => (
           <div key={field} className="grid gap-1 text-xs">
