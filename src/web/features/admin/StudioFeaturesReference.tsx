@@ -1,6 +1,6 @@
 import { useState, type ComponentProps, type MouseEvent } from "react";
 import { IsRestoringProvider, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ResponsivePreview } from "@/components/common/ResponsivePreview";
+import { ResponsivePreview, type ResponsivePreviewWidth } from "@/components/common/ResponsivePreview";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
 import { DEFAULT_FEATURES_SECTION_ORDER } from "../../../shared/presentation";
 import { projectStudioGalleryArtwork, projectStudioFeatureListings } from "../../../shared/studioFeaturePreviewData";
@@ -10,7 +10,7 @@ export type StudioFeaturesFocus = "metadata_demo" | "galleries" | "widget_showca
 
 type StudioFeaturesReferenceProps = Omit<NativeFeaturesProps, "previewMode" | "inviteUrl"> & {
   focusSection?: StudioFeaturesFocus;
-  viewportWidth?: number;
+  viewportWidth?: ResponsivePreviewWidth;
   viewportHeight?: number;
 };
 

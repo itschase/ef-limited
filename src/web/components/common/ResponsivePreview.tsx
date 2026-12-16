@@ -8,6 +8,8 @@ function viewportDimension(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.round(value)) : fallback;
 }
 
+export type ResponsivePreviewWidth = number | "fluid";
+
 // Render into a real viewport. CSS transforms only affect the visible scale;
 // they do not resize the stylesheet viewport inside the frame.
 export function ResponsivePreview({
@@ -19,7 +21,7 @@ export function ResponsivePreview({
   title,
   children,
 }: {
-  width: number;
+  width: ResponsivePreviewWidth;
   height?: number;
   scaleMode?: "fit" | "actual";
   motion?: "system" | "reduce";
@@ -28,7 +30,8 @@ export function ResponsivePreview({
   title?: string;
   children: ReactNode;
 }) {
-  const viewportWidth = viewportDimension(width, 768);
+  const fluid = width === "fluid";
+  const viewportWidth = typeof width === "number" ? viewportDimension(width, 768) : 768;
   const viewportHeight = viewportDimension(height, 640);
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
@@ -42,7 +45,7 @@ export function ResponsivePreview({
 
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || fluid) return;
     const measure = () => setAvailable(el.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") {
@@ -54,7 +57,7 @@ export function ResponsivePreview({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [fluid]);
 
   useEffect(() => {
     connectDocument(frame);
@@ -106,20 +109,21 @@ export function ResponsivePreview({
     return () => rule.remove();
   }, [previewDocument, motion]);
 
-  const scale = scaleMode === "fit"
+  const scale = !fluid && scaleMode === "fit"
     ? Math.min(1, (available && available > 0 ? available : viewportWidth) / viewportWidth)
     : 1;
   return (
-    <div ref={host} className={scaleMode === "fit" ? "w-full overflow-hidden" : "w-full overflow-auto"}>
-      <div className="relative" style={{ width: viewportWidth * scale, height: viewportHeight * scale }}>
+    <div ref={host} data-preview-width={fluid ? "fluid" : viewportWidth}
+      className={fluid || scaleMode === "fit" ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-auto"}>
+      <div className="relative mx-auto" style={{ width: fluid ? "100%" : viewportWidth * scale, height: viewportHeight * scale }}>
         <iframe
           ref={setFrame}
           onLoad={(event) => connectDocument(event.currentTarget)}
           srcDoc={isolated ? LOCAL_PREVIEW : undefined}
           sandbox={isolated ? "allow-same-origin" : undefined}
-          title={title ?? (height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
+          title={title ?? (fluid ? "Public page preview at available width" : height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
           className="absolute left-0 top-0 origin-top-left border-0"
-          style={{ width: viewportWidth, height: viewportHeight, transform: `scale(${scale})` }}
+          style={{ width: fluid ? "100%" : viewportWidth, height: viewportHeight, transform: fluid ? undefined : `scale(${scale})` }}
         />
       </div>
       {previewDocument && createPortal(children, previewDocument.body)}
