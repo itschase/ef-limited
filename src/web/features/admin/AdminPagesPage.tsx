@@ -1601,11 +1601,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
                 const detail = route === "history_detail";
+                const visitorGraph = !graph.isSyntheticSandbox ? projectVisitorGraph(graph, bundle.pages.home) : undefined;
                 return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
                   <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId}
                     publicOrigin={livePresentation?.publicOrigin}
-                    historyPresentation={resolveHistoryNativePresentation("published", graph)}
-                    readOnlyShell={{ graph, creator: legalPreviewSession?.creatorProfile,
+                    historyPresentation={resolveHistoryNativePresentation("published", visitorGraph)}
+                    readOnlyShell={{ graph: visitorGraph, creator: legalPreviewSession?.creatorProfile,
                       currentPath: detail && packageId ? "/history/" + packageId : "/history" }} />
                 </StudioHistoryFrame>;
               }}
@@ -1641,24 +1642,22 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     <ChangelogStudioReference audience={audience} site={bundle.pages.site} />
                   </StudioHistoryFrame>;
                 }
+                const home = page === "home"
+                  ? normalizeSitePagesConfig(bundle.pages, DEFAULT_SITE_PAGES_CONFIG).home
+                  : bundle.pages.home;
+                const rawGraph = liveShapeGraph ?? bundle.graph;
+                const visitorGraph = rawGraph && !rawGraph.isSyntheticSandbox
+                  ? projectVisitorGraph(rawGraph, home) : undefined;
                 if (page === "about" || page === "terms" || page === "privacy") {
-                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
+                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={visitorGraph}
                     creator={publicPreviewVisitor?.creatorProfile}
                     publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
                     frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
                 }
-                // Native Home represents public output, not the raw editor graph.
-                // Keep the selected revision's own copy and never lend it another revision's graph.
-                const home = page === "home"
-                  ? normalizeSitePagesConfig(bundle.pages, DEFAULT_SITE_PAGES_CONFIG).home
-                  : bundle.pages.home;
-                const rawHomeGraph = page === "home" ? liveShapeGraph ?? bundle.graph : undefined;
-                const homeVisitorGraph = rawHomeGraph && !rawHomeGraph.isSyntheticSandbox
-                  ? projectVisitorGraph(rawHomeGraph, home) : undefined;
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
                 const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
                 const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
-                const featuresGraph = liveShapeGraph ?? bundle.graph;
+                const featuresGraph = visitorGraph;
                 const featuresArtwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
                 return <WebsitePreviewContext.Provider value={bundle.pages.site}>
                   <WebsiteBoundary>
@@ -1669,8 +1668,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
                         soldOutTemplate={soldOut}
                         widgetTemplate={widget}
-                        widgetShowcase={resolveFeaturesWidgetPresentation("published", liveShapeGraph ?? bundle.graph, widget)}
-                        previewTabs={resolveFeaturesTabsPresentation("published", liveShapeGraph ?? bundle.graph, inStock, soldOut, widget)}
+                        widgetShowcase={resolveFeaturesWidgetPresentation("published", featuresGraph, widget)}
+                        previewTabs={resolveFeaturesTabsPresentation("published", featuresGraph, inStock, soldOut, widget)}
                         nativePresentation={resolveNativeFeaturesPresentation("published", featuresGraph)}
                         shell={{ graph: featuresGraph, creator: legalPreviewSession?.creatorProfile }}
                         publicOrigin={livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin)}
@@ -1681,10 +1680,10 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
                       />
-                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: homeVisitorGraph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
+                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: visitorGraph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
                       <HomePageSections homePageCopy={home} siteContent={bundle.pages.site}
-                        releasePresentation={resolveHomeReleasePresentation("published", homeVisitorGraph)}
-                        nativePresentation={resolveNativeHomePresentation("published", homeVisitorGraph)}
+                        releasePresentation={resolveHomeReleasePresentation("published", visitorGraph)}
+                        nativePresentation={resolveNativeHomePresentation("published", visitorGraph)}
                         communityJoinUrl={livePresentation?.joinUrl}
                         heroConfig={bundle.hero}
                         {...nativeHomeReadState}

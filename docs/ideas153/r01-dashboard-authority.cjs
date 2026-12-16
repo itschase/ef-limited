@@ -24,7 +24,7 @@ const path=id=>'/dashboard/servers/'+id+'/settings';
    const page=await browser.newPage({viewport:{width,height:950},timezoneId:'UTC',serviceWorkers:'block'});
    page.setDefaultTimeout(15000);
    page.on('pageerror',e=>faults.push(e.message));
-   let signed=true, servers=[a,b];
+   let signed=true, unavailable=false, servers=[a,b];
    await page.context().route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(url.origin!==origin)return route.abort();
@@ -33,6 +33,7 @@ const path=id=>'/dashboard/servers/'+id+'/settings';
     reads.push(p);
     if(p==='/api/session')return route.fulfill({json:signed?{authenticated:true,user:{id:actor,username:'Fixture manager',isAdmin:false}}
       :{authenticated:false,user:null}});
+    if(p==='/api/dashboard/servers'&&unavailable)return route.fulfill({status:503,json:{error:'Fixture server list unavailable'}});
     if(p==='/api/dashboard/servers')return route.fulfill({status:signed?200:401,json:{servers:signed?servers:[],
       appId:'990000000000000002',publicOrigin:origin,refreshedAt:1796000000000,previewListings:[],widgetTemplates:[],monitorStatus:null}});
     const role=/^\/api\/dashboard\/servers\/(\d+)\/notification-role$/.exec(p);
@@ -61,7 +62,16 @@ const path=id=>'/dashboard/servers/'+id+'/settings';
    await gate.waitFor();
    assert.equal(await page.getByText('Managing Fixture Beta',{exact:true}).count(),0);
    assert.equal(await page.getByText(/beta-private/).count(),0);
-   await open(path(idA));
+   servers=[a,{...b,isInstalled:false,status:'not_installed',statusReason:'Bot has not joined this server yet.'}];
+   await page.reload({waitUntil:'domcontentloaded'});
+   await page.getByText('Everfall Limited Watcher is not installed on this server.',{exact:true}).waitFor();
+   assert.equal(await page.getByText('Managing Fixture Beta',{exact:true}).count(),0);
+   assert.equal(await page.getByRole('link',{name:'Invite Bot',exact:true}).count(),1);
+   unavailable=true;await open(path(idA));
+   await page.getByText('Fixture server list unavailable',{exact:true}).waitFor();
+   assert.equal(await page.getByText('Managing Fixture Alpha',{exact:true}).count(),0);
+   unavailable=false;
+   await page.getByRole('button',{name:'Retry',exact:true}).click();
    await page.getByText('Managing Fixture Alpha',{exact:true}).waitFor();
    const before=reads.filter(endpoint=>endpoint==='/api/dashboard/servers').length;
    signed=false;await page.reload({waitUntil:'domcontentloaded'});
@@ -69,7 +79,7 @@ const path=id=>'/dashboard/servers/'+id+'/settings';
    assert.equal(await page.getByText('Managing Fixture Alpha',{exact:true}).count(),0);
    assert.equal(reads.filter(endpoint=>endpoint==='/api/dashboard/servers').length,before);
    assert.deepEqual(writes,[]);assert.deepEqual(faults,[]);
-   console.log('PASS dashboard target switch, same-account revocation and signed-out privacy at',width);
+   console.log('PASS dashboard target switch, revocation, not-installed, outage/retry and signed-out privacy at',width);
    await page.context().close();
   }
  }finally{await browser?.close();vite.httpServer?.closeAllConnections();await vite.close();}
