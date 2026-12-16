@@ -43,6 +43,7 @@ export function StudioNativeFeaturesControls({ graph, onEdit }: {
         <summary className="cursor-pointer text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring">{sections[section]}</summary>
         <fieldset className="mt-2 space-y-2">
           <legend className="sr-only">{sections[section]} appearance</legend>
+          <p className="text-xs font-medium text-foreground">Publishes here</p>
           {(Object.keys(fields) as (keyof NativeFeaturesSectionAppearance)[]).map(field => {
             const id = uid + "-" + section + "-" + field;
             return <div key={field} className="grid gap-1 text-xs">

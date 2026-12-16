@@ -2,15 +2,17 @@ import { PublicContentSection } from "../../../shared/pageSections";
 import { SiteIcon } from "./SiteIcon";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { FeatureModule } from "./FeatureModule";
+import { FeatureModule, type FeatureModuleReadState } from "./FeatureModule";
 import { WebsiteText } from "./WebsiteText";
 
 export function PublicExtraSections({
   sections = [],
   previewMode,
+  readState,
 }: {
   sections?: PublicContentSection[];
   previewMode?: boolean;
+  readState?: FeatureModuleReadState;
 }) {
   return (
     <>
@@ -29,7 +31,7 @@ export function PublicExtraSections({
                   : "py-8",
             )}
           >
-            {section.kind && section.kind !== "text" ? <FeatureModule section={section} previewMode={previewMode} /> : <div
+            {section.kind && section.kind !== "text" ? <FeatureModule section={section} previewMode={previewMode} readState={readState} /> : <div
               className={cn(
                 "rounded-xl p-4 sm:p-5",
                 section.alignment === "center" && "text-center",

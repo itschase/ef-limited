@@ -1,3 +1,4 @@
+import type { PublicationGraphImpact } from "../../shared/publicationGraphImpact";
 import type {
   EmojiReference,
   ExtractedVehicleMetadata,
@@ -704,6 +705,7 @@ export interface PresentationBundleResponse {
     revision: number; hasDraft: boolean; draftUpdatedAt: number; pageCount: number; moduleCount: number;
     operationalSyncPending: boolean; changedPages: string[];
     changes?: { field: string; before: string; after: string }[];
+    graphImpact?: PublicationGraphImpact;
     active: { id: string; version: number; publishedAt: number; hash: string };
     history: { id: string; version: number; publishedAt: number; hash: string }[];
   };

@@ -82,6 +82,7 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{title}</summary>
       <fieldset className="mt-2 space-y-2">
         <legend className="sr-only">{title} settings</legend>
+        <p className="text-xs font-medium text-foreground">Publishes here</p>
         <p className="text-xs text-muted-foreground">{help}</p>
         {fields.map(field => (
           <OverrideField key={field.key + ":" + String(values[field.key] ?? "")} id={uid + "-" + field.key}

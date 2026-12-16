@@ -197,6 +197,7 @@ export function StudioWorkspace({
   featureExampleData,
   legacyPage,
   legacyCustomPage,
+  nativeCustomPreview,
   nativeHistoryPreview,
   onOpenPageFields,
   hasPublishedBaseline,
@@ -216,6 +217,8 @@ export function StudioWorkspace({
   featureExampleData?: (source: "saved" | "active") => StudioFeatureExampleData;
   legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: ResponsivePreviewWidth, nativeLayout?: NativeEditorialLayout, liveShapeGraph?: SiteGraphDocument, frame?: { scale?: "fit" | "actual"; motion?: "system" | "reduce"; height?: number }) => React.ReactNode;
   legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved") => React.ReactNode;
+  nativeCustomPreview?: (params: { route: RouteManifestEntry; source: "active" | "saved"; graph: SiteGraphDocument;
+    frame: StudioHistoryFrame; working?: boolean; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
   nativeHistoryPreview?: (params: { route: StudioHistoryRoute; source: "active" | "saved"; audience: AudienceRole;
     packageId?: string; graph: SiteGraphDocument; frame: StudioHistoryFrame }) => React.ReactNode;
   onOpenPageFields?: (page: OriginalPage) => void;
@@ -231,7 +234,11 @@ export function StudioWorkspace({
 }) {
   const recoveryKey = accountId ? "ef-studio-recovery-v3:" + accountId : null;
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
-    if (standalonePreviewId !== null) return standalonePreviewId;
+    if (standalonePreviewId !== null) return Object.hasOwn(workingGraph.routes, standalonePreviewId) ? standalonePreviewId : "";
+    if (!initialFocusHero && typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname)) {
+      const requested = new URLSearchParams(window.location.search).get("studioRoute");
+      if (requested && Object.hasOwn(workingGraph.routes, requested)) return requested;
+    }
     if (workingGraph.routes["route-home"]) return "route-home";
     return Object.keys(workingGraph.routes)[0] || "route-home";
   });
@@ -326,7 +333,8 @@ export function StudioWorkspace({
     ? getNativeErrorLayoutAnchor(workingGraph, errorKind) : undefined;
   const [showErrorDocumentByRoute, setShowErrorDocumentByRoute] = useState<Record<string, boolean>>({});
   const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId]);
-  const [detailId, setDetailId] = useState("");
+  const [detailId, setDetailId] = useState(() => typeof window === "undefined" ? ""
+    : historyPackageId(new URLSearchParams(window.location.search).get("vehicle")) ?? "");
   const [enteredHistoryId, setEnteredHistoryId] = useState("");
   const [previewScale, setPreviewScale] = useState<"fit" | "actual">("fit");
   const [desktopWidth, setDesktopWidth] = useState<"fluid" | 1280>("fluid");
@@ -380,6 +388,8 @@ export function StudioWorkspace({
       sandboxRecords: workingGraph.isSyntheticSandbox ? sandboxRecords ?? undefined : undefined,
     });
   const builtInKey = activeRoute?.builtInKey;
+  const nativeCustom = Boolean(activeRoute && !builtInKey && !workingGraph.isSyntheticSandbox && nativeCustomPreview);
+  const showNativeCustom = nativeCustom && previewAudience === "anonymous" && previewState === "default";
   const showNativeHome = builtInKey === "home" && !showHomeComposition &&
     !workingGraph.isSyntheticSandbox && previewState === "default";
   const showNativeFeatures = builtInKey === "features" && !showFeaturesComposition && !workingGraph.isSyntheticSandbox &&
@@ -387,8 +397,21 @@ export function StudioWorkspace({
   const nativeHistoryRoute = builtInKey === "history" || builtInKey === "history_detail" ? builtInKey : undefined;
   const showNativeHistory = Boolean(nativeHistoryRoute && nativeHistoryPreview && activeRoute && !workingGraph.isSyntheticSandbox &&
     !showHistoryComposition && previewState === "default" && hasAudienceAccess(previewAudience, activeRoute.minAudience));
-  const historyId = historyPackageId(standalonePreviewId !== null && typeof window !== "undefined"
-    ? new URLSearchParams(window.location.search).get("vehicle") : undefined) ?? historyPackageId(detailId) ?? historyPackageId(detailRecord?.id);
+  const savedPreviewPackage = standalonePreviewId !== null && typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("vehicle") : null;
+  const historyId = savedPreviewPackage === null
+    ? historyPackageId(detailId) ?? historyPackageId(detailRecord?.id)
+    : historyPackageId(savedPreviewPackage);
+  useEffect(() => {
+    if (standalonePreviewId !== null || initialFocusHero || !activeRoute || workingGraph.isSyntheticSandbox ||
+        typeof window === "undefined" || !/^\/admin\/pages\/?$/.test(window.location.pathname)) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("studioRoute", activeRouteId);
+    const explicitVehicle = isListingDetail && historyPackageId(detailId);
+    if (explicitVehicle) url.searchParams.set("vehicle", explicitVehicle);
+    else url.searchParams.delete("vehicle");
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+  }, [activeRoute, activeRouteId, standalonePreviewId, initialFocusHero, workingGraph.isSyntheticSandbox, isListingDetail, detailId]);
   const nativeChangelog = builtInKey === "changelog" && !workingGraph.isSyntheticSandbox &&
     activeRoute.id === "route-changelog" && activeRoute.documentId === "doc-changelog" &&
     activeRoute.path === "/changelog" && activeRoute.enabled === true;
@@ -406,7 +429,8 @@ export function StudioWorkspace({
     if (builtInKey === "error_unavailable") return "/_errors/503";
     if (builtInKey && ["/", "/features", "/history", "/about", "/terms-of-service", "/privacy-policy", "/changelog"].includes(activeRoute.path))
       return activeRoute.path;
-    if (!builtInKey && publicRoute?.enabled && publicRoute.minAudience === "anonymous" &&
+    if (!builtInKey && hasPublishedBaseline && activeRoute.enabled && activeRoute.minAudience === "anonymous" &&
+        publicRoute?.enabled && publicRoute.minAudience === "anonymous" &&
         publicRoute.path === activeRoute.path && /^\/(?:pages\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(publicRoute.path))
       return publicRoute.path;
     return undefined;
@@ -421,7 +445,7 @@ export function StudioWorkspace({
       : null;
   const comparisonSource = useSaved ? "saved" : "active";
   const originalCustom = comparePane && legacyCustomPage && !workingGraph.isSyntheticSandbox && !baseline.isSyntheticSandbox &&
-    activeRoute && baselineRoute && activePublishedDocument && !activeRoute.builtInKey && !baselineRoute.builtInKey &&
+    activeRoute?.enabled && baselineRoute?.enabled && activePublishedDocument && !activeRoute.builtInKey && !baselineRoute.builtInKey &&
     hasAudienceAccess(previewAudience, activeRoute.minAudience) && hasAudienceAccess(previewAudience, baselineRoute.minAudience)
       ? legacyCustomPage(baselineRoute, comparisonSource)
       : null;
@@ -431,7 +455,7 @@ export function StudioWorkspace({
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
     ((nativeChangelog && activeRoute.minAudience === "member") ||
       (hasAudienceAccess("anonymous", activeRoute.minAudience) &&
-       (!builtInKey || builtInKey === "home" || builtInKey === "features" || Boolean(nativeHistoryRoute && nativeHistoryPreview) || Boolean(editorialPage) || Boolean(errorKind)))));
+       ((!builtInKey && activeRoute.enabled) || builtInKey === "home" || builtInKey === "features" || Boolean(nativeHistoryRoute && nativeHistoryPreview) || Boolean(editorialPage) || Boolean(errorKind)))));
   const savedPreviewHref = supportsSavedPreview && activeRoute
     ? "/admin/pages?savedPreview=" + encodeURIComponent(activeRoute.id) +
       (isListingDetail && historyId ? "&vehicle=" + encodeURIComponent(historyId) : "") : undefined;
@@ -555,12 +579,34 @@ export function StudioWorkspace({
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
+  const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
+    showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
+  const experimentalCanvas = Boolean((builtInKey || nativeCustom) && !nativeCanvas && !candidateGraph && !workingGraph.isSyntheticSandbox);
+  const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
+    nativeChangelog || editorialPage || errorAnchor || nativeCustom);
+  const returnToNative = () => {
+    setShowHomeComposition(false);
+    setShowFeaturesComposition(false);
+    setShowHistoryComposition(false);
+    setShowChangelogComposition(false);
+    setEditorialCompositionByRoute(current => ({ ...current, [activeRouteId]: false }));
+    setShowErrorDocumentByRoute(current => ({ ...current, [activeRouteId]: false }));
+    setPreviewState("default");
+    if (editorialPage || builtInKey === "features" || nativeCustom || (activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience)))
+      setPreviewAudience("anonymous");
+  };
 
   const renderHistory = (source: "active" | "saved", graph: SiteGraphDocument, audience: AudienceRole, dimensions: StudioHistoryFrame) =>
     nativeHistoryRoute && nativeHistoryPreview?.({
       route: nativeHistoryRoute, source, graph, audience,
       packageId: nativeHistoryRoute === "history_detail" ? historyId : undefined,
       frame: dimensions,
+    });
+
+  const renderCustom = (route: RouteManifestEntry, source: "active" | "saved", graph: SiteGraphDocument,
+    dimensions: StudioHistoryFrame, working = false) => nativeCustomPreview?.({
+      route, source, graph, frame: dimensions, working,
+      ...(working ? { selectedNodeId, onSelectNode: setSelectedNodeId } : {}),
     });
 
   if (standalonePreviewId !== null) {
@@ -570,7 +616,10 @@ export function StudioWorkspace({
           <div><strong>Saved draft preview</strong> <span className="text-muted-foreground">· Private, read only</span></div>
           <div className="flex gap-3">
             {livePath && <a className="underline" href={livePath} target="_blank" rel="noopener noreferrer">Open live page</a>}
-            <a href="/admin/pages?mode=studio" className="underline">Back to Studio</a>
+            <a href={supportsSavedPreview && activeRoute
+              ? "/admin/pages?mode=studio&studioRoute=" + encodeURIComponent(activeRoute.id) +
+                (isListingDetail && historyId ? "&vehicle=" + encodeURIComponent(historyId) : "")
+              : "/admin/pages?mode=studio"} className="underline">Back to Studio</a>
           </div>
         </header>
         {!supportsSavedPreview || !activeRoute || !activeDocument ? <main className="p-6" role="status">
@@ -581,12 +630,15 @@ export function StudioWorkspace({
         ) : nativeChangelog ? (
           legacyPage("changelog", "saved", "member", undefined, "fluid", undefined, workingGraph,
             { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+        ) : nativeCustom ? (
+          renderCustom(activeRoute, "saved", workingGraph, { width: "fluid",
+            height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : builtInKey === "features" || editorialPage ? (
           legacyPage(editorialPage ?? "features", "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph,
             { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : (
           <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
-            <div className="min-w-0" inert>
+            <div className="min-w-0" inert={builtInKey !== "home"}>
               {builtInKey === "home" ? legacyPage("home", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
                 : errorKind ? <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
                 : <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
@@ -993,6 +1045,10 @@ export function StudioWorkspace({
                 Previewing <strong className="font-mono text-zinc-100">{activeRoute?.path || "/"}</strong> ·{" "}
                 {previewAudience} · {previewState} ({previewWidth === "fluid" ? "fits canvas" : `${previewWidth}px`})
               </span>
+              {activeRoute && <Badge variant="outline" className={experimentalCanvas ? "border-amber-500/50 text-amber-200" : "text-zinc-200"}>
+                {candidateGraph ? "Component comparison" : workingGraph.isSyntheticSandbox ? "Sandbox"
+                  : nativeCanvas ? "Native preview" : experimentalCanvas ? "Experimental composition" : "Custom layout"}
+              </Badge>}
               {savedPreviewHref && <a href={savedPreviewHref} target="_blank" rel="noopener noreferrer"
                 className="rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Open saved draft preview in a new tab">Open saved preview ↗</a>}
@@ -1006,7 +1062,14 @@ export function StudioWorkspace({
               )}
             </div>
 
-            {activeRoute && !workingGraph.isSyntheticSandbox && (
+            {experimentalCanvas && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                <p role="status"><strong>Preview only.</strong> This model can look different from the live page.
+                  On built-in pages, only supported native fields affect what publishes.</p>
+                {canReturnToNative && <Button type="button" size="sm" variant="outline" onClick={returnToNative}>Return to native preview</Button>}
+              </div>
+            )}
+            {activeRoute && !workingGraph.isSyntheticSandbox && !experimentalCanvas && (
               <p className="mb-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                 {!activeRoute.builtInKey
                   ? "Custom page: the public page reads this page's published layout."
@@ -1132,20 +1195,12 @@ export function StudioWorkspace({
                 Show experimental Home composition
               </label>
             )}
-            {builtInKey === "home" && showHomeComposition && !workingGraph.isSyntheticSandbox && (
-              <p role="status" className="mb-2 text-xs text-amber-300">Composition is for testing structure. It does not match or replace the native Home layout.</p>
-            )}
             {builtInKey === "features" && !workingGraph.isSyntheticSandbox && !candidateGraph && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showFeaturesComposition}
                   onChange={event => setShowFeaturesComposition(event.currentTarget.checked)} />
                 Show experimental Features composition
               </label>
-            )}
-            {builtInKey === "features" && !showNativeFeatures && !workingGraph.isSyntheticSandbox && (
-              <p role="status" className="mb-2 text-xs text-amber-300">
-                Composition and simulated states are for testing. They do not match or replace the native Features page.
-              </p>
             )}
             {nativeHistoryRoute && !workingGraph.isSyntheticSandbox && !candidateGraph && (
               <label className="mb-2 flex items-center gap-2 text-xs">
@@ -1154,22 +1209,12 @@ export function StudioWorkspace({
                 Show experimental History composition
               </label>
             )}
-            {nativeHistoryRoute && !showNativeHistory && !workingGraph.isSyntheticSandbox && (
-              <p role="status" className="mb-2 text-xs text-amber-300">
-                Composition and simulated states are for testing. They do not replace the native archive.
-              </p>
-            )}
             {nativeChangelog && !candidateGraph && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showChangelogComposition}
                   onChange={event => setShowChangelogComposition(event.currentTarget.checked)} />
                 Show experimental Changelog composition
               </label>
-            )}
-            {nativeChangelog && !showNativeChangelog && (
-              <p role="status" className="mb-2 text-xs text-amber-300">
-                Composition is for testing and does not replace the member feed.
-              </p>
             )}
             {!candidateGraph && errorAnchor && (
               <label className="mb-2 flex items-center gap-2 text-xs">
@@ -1188,11 +1233,6 @@ export function StudioWorkspace({
                 }} />
                 Show experimental page composition
               </label>
-            )}
-            {editorialPage && !showNativeEditorial && !workingGraph.isSyntheticSandbox && (
-              <p role="status" className="mb-2 text-xs text-amber-300">
-                Composition and simulated states are for testing. They do not replace the native page.
-              </p>
             )}
             {comparePane && !candidateGraph && (
               <div className="mb-2 flex items-center gap-2 text-xs">
@@ -1269,7 +1309,7 @@ export function StudioWorkspace({
                         <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
                       </div>
                     ) : showNativeHome ? (
-                      <div inert aria-label="Baseline native Home page">
+                      <div aria-label="Baseline native Home page">
                         {legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
                       </div>
                     ) : showNativeFeatures ? (
@@ -1295,6 +1335,10 @@ export function StudioWorkspace({
                         ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth,
                             editorialPage ? resolveNativeEditorialLayout("published", baseline, editorialPage) || undefined : undefined)
                         : originalCustom}</div>
+                    ) : showNativeCustom ? (
+                      <div aria-label="Baseline native custom page">
+                        {renderCustom(baselineRoute, comparisonSource, baseline, { width: previewWidth, ...frame })}
+                      </div>
                     ) : <StudioFeatureExamples.Provider value={featureExampleData?.(useSaved ? "saved" : "active") ?? null}><GraphRenderer
                       document={activePublishedDocument}
                       graph={baseline}
@@ -1313,8 +1357,12 @@ export function StudioWorkspace({
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
                       Working Draft
                     </div>
-                    {showNativeHome ? (
-                      <div inert aria-label="Draft native Home page">
+                    {showNativeCustom ? (
+                      <div aria-label="Draft native custom page">
+                        {activeRoute && renderCustom(activeRoute, "saved", workingGraph, { width: previewWidth, ...frame }, true)}
+                      </div>
+                    ) : showNativeHome ? (
+                      <div aria-label="Draft native Home page">
                         {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                       </div>
                     ) : showNativeFeatures ? (
@@ -1354,6 +1402,10 @@ export function StudioWorkspace({
                     />}
                   </div>
                 </div>
+              ) : showNativeCustom && activeRoute ? (
+                <div aria-label="Studio native custom page">
+                  {renderCustom(activeRoute, "saved", workingGraph, { width: previewWidth, ...frame }, true)}
+                </div>
               ) : showNativeChangelog ? (
                 <div aria-label="Native Changelog page preview">
                   {legacyPage("changelog", "saved", changelogAudience, undefined, previewWidth, undefined, workingGraph, frame)}
@@ -1373,7 +1425,7 @@ export function StudioWorkspace({
               ) : (
                 <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
-                    {showNativeHome ? <div inert aria-label="Native Home page preview">
+                    {showNativeHome ? <div aria-label="Native Home page preview">
                       {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                     </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
                       <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />

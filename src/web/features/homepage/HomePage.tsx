@@ -13,15 +13,12 @@ import {
 } from "lucide-react";
 import {
   apiFetch,
-  BotStatus,
   ListingItem,
-  MonitorHealth,
   PublicPresentationResponse,
-  fetchPublicHeartbeat,
 } from "@/lib/api";
 import { homeListingsQuery } from "@/lib/homeListings";
 import { VehicleTechnicalDetails } from "@/components/listings/VehicleTechnicalDetails";
-import { SCHEDULED_CRON_INTERVAL_MS } from "../../../shared/appConfig";
+import { publicStatusQuery, resolvePublicHomeReadState, shouldRefreshPublicHomeListings, shouldRefreshPublicPresentation } from "@/lib/publicPageReadState";
 import { resolveListingPresentation, sortAndFilterFeatures } from "../../../shared/features";
 import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
 import { formatLocalDateTime, safeExternalUrl } from "@/lib/utils";
@@ -51,56 +48,30 @@ export function HomePage() {
     if (dest) void navigate({ to: dest as any });
   });
 
-  const { data: listingsData, isPending, isFetching, isError, refetch } = useQuery(homeListingsQuery);
+  const listingsQuery = useQuery(homeListingsQuery);
+  const { data: listingsData } = listingsQuery;
   const { data: presentationData } = useQuery({
     queryKey: ["public-presentation"],
     queryFn: () => apiFetch<PublicPresentationResponse>("/api/public/presentation", { credentials: "omit", cache: "default" }),
     staleTime: 60_000,
   });
 
-  const { data: statusHeartbeat, dataUpdatedAt: statusUpdatedAt, isFetching: isStatusFetching, isError: isStatusError } = useQuery({
-    queryKey: ["public-status"],
-    queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
-    staleTime: 30_000,
-    refetchInterval: 45_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
-  });
+  const heartbeatQuery = useQuery(publicStatusQuery);
+  const { data: statusHeartbeat, dataUpdatedAt: statusUpdatedAt } = heartbeatQuery;
 
   useEffect(() => {
-    if (!statusHeartbeat || !listingsData) return;
-    const nextVersion = statusHeartbeat.catalogVersion || 0;
-    const prevVersion = listingsData.catalogVersion || 0;
-    if (nextVersion > prevVersion ||
-      (statusHeartbeat.historyPending && !nextVersion && !listingsData.archiveFallback && !listingsData.liveFallback)) {
+    if (shouldRefreshPublicHomeListings(statusHeartbeat, listingsData)) {
       void queryClient.invalidateQueries({ queryKey: homeListingsQuery.queryKey, exact: true });
     }
   }, [statusUpdatedAt, statusHeartbeat?.catalogVersion, statusHeartbeat?.historyPending, listingsData?.catalogVersion, listingsData?.archiveFallback, listingsData?.liveFallback, queryClient]);
 
   useEffect(() => {
-    if (presentationData && (statusHeartbeat?.presentationVersion ?? 0) > presentationData.version) {
+    if (shouldRefreshPublicPresentation(statusHeartbeat, presentationData, "home")) {
       void queryClient.invalidateQueries({ queryKey: ["public-presentation"] });
     }
   }, [statusUpdatedAt, statusHeartbeat?.presentationVersion, presentationData?.version, queryClient]);
 
-  const allListings = listingsData?.listings || [];
-  const botStatus: BotStatus =
-    statusHeartbeat?.botStatus || session?.botStatus || "offline";
-  const monitorHealth: MonitorHealth = isStatusError || (!statusHeartbeat && session?.archiveFallback)
-    ? { state: "data_stale", label: "Temporarily unavailable" }
-    : statusHeartbeat?.monitorHealth || { state: "monitoring_pending", label: "Loading status…" };
-  const scheduledIntervalMs =
-    statusHeartbeat?.scheduledIntervalMs ||
-    session?.scheduledIntervalMs ||
-    SCHEDULED_CRON_INTERVAL_MS;
-  const lastCheckedAt =
-    statusHeartbeat?.lastCheckedAt ||
-    session?.monitorStatus?.checkedAt ||
-    null;
-  const lastVerifiedSuccessAt =
-    statusHeartbeat?.lastSuccessAt ||
-    session?.monitorStatus?.lastSuccessAt ||
-    null;
+  const readState = resolvePublicHomeReadState({ listingsQuery, heartbeatQuery, session });
   const heroConfig = presentationData?.hero;
   const homePageCopy =
     presentationData?.pages?.home || DEFAULT_SITE_PAGES_CONFIG.home;
@@ -142,21 +113,7 @@ export function HomePage() {
 
         siteContent={presentationData?.pages?.site}
         heroConfig={heroConfig}
-        listings={allListings}
-        isLoading={isPending}
-        isFetching={isFetching}
-        listingsFailed={isError}
-        onRetryListings={() => void refetch()}
-        archiveFallback={listingsData?.archiveFallback}
-        archiveSavedAt={listingsData?.archiveSavedAt}
-        isStatusFetching={isStatusFetching}
-        hasListingsData={Boolean(listingsData)}
-        botStatus={botStatus}
-        monitorHealth={monitorHealth}
-        historyPending={statusHeartbeat?.historyPending}
-        scheduledIntervalMs={scheduledIntervalMs}
-        lastCheckedAt={lastCheckedAt}
-        lastVerifiedSuccessAt={lastVerifiedSuccessAt}
+        {...readState}
         botInstallUrl={botInstallUrl}
         isAuthenticated={Boolean(session?.authenticated)}
         isAdmin={Boolean(session?.user?.isAdmin)}

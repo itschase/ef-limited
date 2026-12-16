@@ -2,9 +2,14 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 
 const ISOLATED_MARKER = "ef-local-preview";
-function localPreview(allowDiscordPublicImages: boolean) {
-  const discord = allowDiscordPublicImages ? " https://cdn.discordapp.com" : "";
-  const referrer = allowDiscordPublicImages ? '<meta name="referrer" content="no-referrer">' : "";
+function localPreview(allowDiscordPublicImages: boolean, discordPublicImagePaths: readonly string[]) {
+  // Arbitrary graph pages may show the same public creator chrome but must
+  // not gain permission to load unrelated Discord attachments or other paths.
+  const scoped = Array.from(new Set(discordPublicImagePaths)).slice(0, 4).filter(path =>
+    /^\/(?:avatars|embed\/avatars|banners|avatar-decoration-presets|guild-tag-badges)\/(?:[A-Za-z0-9_]+\/)?[A-Za-z0-9_]+\.(?:png|webp|gif)$/.test(path));
+  const discord = allowDiscordPublicImages ? " https://cdn.discordapp.com"
+    : scoped.map(path => " https://cdn.discordapp.com" + path).join("");
+  const referrer = discord ? '<meta name="referrer" content="no-referrer">' : "";
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${discord}; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'">${referrer}</head><body id="${ISOLATED_MARKER}"></body></html>`;
 }
 
@@ -23,6 +28,7 @@ export function ResponsivePreview({
   motion = "system",
   isolated = false,
   allowDiscordPublicImages = false,
+  discordPublicImagePaths = [],
   title,
   children,
 }: {
@@ -34,6 +40,8 @@ export function ResponsivePreview({
   isolated?: boolean;
   /** Only the editorial preview passes validated, public Discord profile media. */
   allowDiscordPublicImages?: boolean;
+  /** Optional exact creator image paths for previewing arbitrary graph pages. */
+  discordPublicImagePaths?: readonly string[];
   title?: string;
   children: ReactNode;
 }) {
@@ -126,7 +134,7 @@ export function ResponsivePreview({
         <iframe
           ref={setFrame}
           onLoad={(event) => connectDocument(event.currentTarget)}
-          srcDoc={isolated ? localPreview(allowDiscordPublicImages) : undefined}
+          srcDoc={isolated ? localPreview(allowDiscordPublicImages, discordPublicImagePaths) : undefined}
           sandbox={isolated ? "allow-same-origin" : undefined}
           title={title ?? (fluid ? "Public page preview at available width" : height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
           className="absolute left-0 top-0 origin-top-left border-0"

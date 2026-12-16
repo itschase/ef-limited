@@ -14,14 +14,22 @@ const origin = 'http://127.0.0.1:' + port;
     browser = await chromium.launch({ headless:true, executablePath:process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
     const page = await browser.newPage({ viewport:{width:1850,height:1000},serviceWorkers:'block' });
     page.setDefaultTimeout(25000);
-    const blocked=[];
+    const blocked=[], errors=[], publicDetailReads=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.context().addCookies([{name:'ef-studio-fixture',value:'owner',url:origin}]);
     await page.context().route('**/*',async route => {
       const request=route.request(), url = new URL(request.url());
       if (url.origin!==origin) return route.abort();
       if (!['GET','HEAD'].includes(request.method())) { blocked.push(url.pathname); return route.abort(); }
-      if (url.pathname==='/api/session') return route.fulfill({json:{authenticated:true,user:{id:'123456789012345678',isAdmin:true,username:'Fixture'}}});
+      if (url.pathname==='/api/session') {
+        const headers=await request.allHeaders();
+        return route.fulfill({json:headers.cookie?.includes('ef-studio-fixture=owner')
+          ? {authenticated:true,user:{id:'123456789012345678',isAdmin:true,username:'Fixture'}}
+          : {authenticated:false,user:null}});
+      }
       if (url.pathname==='/api/admin/pages-editor') return route.fulfill({json:{bundle,activeBundle:bundle,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}});
       if (url.pathname==='/api/public/presentation') return route.fulfill({json:bundle});
+      if (url.pathname.startsWith('/api/public/history/')) publicDetailReads.push(url.pathname);
       if (url.pathname.startsWith('/api/')) return route.fulfill({json:{listings:[]}});
       return route.continue();
     });
@@ -33,6 +41,8 @@ const origin = 'http://127.0.0.1:' + port;
     const frame=page.frameLocator('iframe[title^="Public page preview at"]');
     const home=frame.locator('[aria-label="Native Home page preview"]');
     await home.locator('main').waitFor();
+    await home.getByText('Sign in with Discord',{exact:true}).waitFor();
+    assert.equal(await home.getByText('Fixture',{exact:true}).count(),0,'a public visitor canvas does not show the editor identity');
     assert.equal(await home.getByText('Evaluation Clock',{exact:true}).count(),0);
     assert.equal(await home.getByText('Archive Snapshot',{exact:true}).count(),0);
     const link = page.getByRole('link',{name:'Open live page in a new tab'});
@@ -51,19 +61,43 @@ const origin = 'http://127.0.0.1:' + port;
     await go();
     await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
 
+    assert.equal(await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).count(),0);
     await page.getByLabel('Show experimental Home composition').check();
+    await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).waitFor();
     await frame.getByText('Evaluation Clock',{exact:true}).waitFor();
-    await page.getByLabel('Show experimental Home composition').uncheck();
+    await page.getByRole('button',{name:'Return to native preview',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).waitFor({state:'detached'});
     await page.getByRole('button',{name:'Compare',exact:true}).click();
     await page.locator('[aria-label="Baseline native Home page"] main').waitFor();
     await page.locator('[aria-label="Draft native Home page"] main').waitFor();
+    await page.getByRole('button',{name:'Compare',exact:true}).click();
+    await page.getByLabel('Route and document').click();
+    await page.getByRole('option',{name:/^\/features/}).click();
+    const featureFrame=page.frameLocator('iframe[title="Native Features page preview"]');
+    await featureFrame.locator('main').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('studioRoute'),'route-features');
+    await page.reload({waitUntil:'domcontentloaded'});
+    await featureFrame.locator('main').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('studioRoute'),'route-features','route survives a reload');
+    await go(await page.getByRole('link',{name:'Open saved draft preview in a new tab'}).getAttribute('href'));
+    await featureFrame.locator('main').waitFor();
+    const back=page.getByRole('link',{name:'Back to Studio',exact:true});
+    assert.equal(new URL(await back.getAttribute('href'),origin).searchParams.get('studioRoute'),'route-features');
+    await back.click();
+    await featureFrame.locator('main').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('studioRoute'),'route-features','saved Preview returns to the same route');
     await go(); await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
     await go('/admin/hero'); await sections.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
     await go(); await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
     await sections.click(); await go(); await sections.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
     await go('/admin/pages?mode=studio'); await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
     await go(); await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
+    const beforeMalformed=publicDetailReads.length;
+    await go('/admin/pages?savedPreview=route-history-detail&vehicle=not-an-id');
+    await page.frameLocator('iframe[title="Native vehicle detail preview"]').getByRole('heading',{name:'Invalid Package ID',exact:true}).waitFor();
+    assert.equal(publicDetailReads.length,beforeMalformed,'malformed saved package never fetches fallback vehicle data');
     assert.deepEqual(blocked,[]);
-    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home and Compare, live link and private saved-draft tab, no mutations.');
+    assert.deepEqual(errors,[]);
+    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home guest identity and Compare, route-preserving reload/Back to Studio, live link and private saved-draft tab, no mutations.');
   } finally { await browser?.close(); server.httpServer?.closeAllConnections(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });
