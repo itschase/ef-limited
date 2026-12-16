@@ -38,7 +38,7 @@ if(containersOnly){
  const container=maxInlineSize=>({maxInlineSize,containerType:'inline-size',containerName:'fixture-density'});
  const text=(id,parentId)=>add(id,parentId,{color:'#101010'},{
    kind:'text',props:{text:id},
-   responsiveStyles:{desktop:{color:'#112233'}},
+   responsiveStyles:{desktop:{color:'#112233'},tablet:{color:'#445566'}},
    containerRules:[{id:'fixture-min',containerName:'fixture-density',minWidthPx:480,styles:{color:'#118844'}}],
    interactionStyles:{reducedMotion:{color:'#553399'}},
  });
@@ -209,6 +209,18 @@ async function containerRuntime(browser){
     },cssRoot);
     assert.equal(await locator.count(),1);
     await thresholds(preview);
+    const forcedMotion=operator.page.getByLabel('Reduce motion in preview');
+    await forcedMotion.check();
+    await expectColor(preview,'query-wide',motion);
+    await forcedMotion.uncheck();
+    await expectColor(preview,'query-wide',green);
+    await operator.page.emulateMedia({reducedMotion:'reduce'});
+    await expectColor(preview,'query-wide',motion);
+    await operator.page.emulateMedia({reducedMotion:'no-preference'});
+    await expectColor(preview,'query-wide',green);
+    await operator.page.getByTitle('Tablet 768px',{exact:true}).click();
+    await expectColor(preview,'query-missing','rgb(68, 85, 102)');
+    assert.equal(await operator.page.evaluate(()=>innerWidth),1440,'outer viewport never switched to tablet');
     await viewport(operator.page,375);
     await expectColor(preview,'query-target',mobile);
     await expectColor(preview,'query-wide',mobile);

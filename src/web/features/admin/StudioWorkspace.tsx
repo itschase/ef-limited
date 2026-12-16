@@ -551,21 +551,35 @@ export function StudioWorkspace({
     if (!nodeId || restoreWorkspaceSelection(activeDocument, trail) === nodeId)
       persistWorkspaceView(activeRoute, { selection: trail });
   }
-  function openWorkspaceRoute(routeId: string, nodeId?: string) {
+  const restoreHistoryEntry = useRef(false);
+  function isWorkspaceHistoryLocation() {
+    return standalonePreviewId === null && !initialFocusHero && !workingGraph.isSyntheticSandbox &&
+      typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname) &&
+      !new URLSearchParams(window.location.search).has("savedPreview");
+  }
+  function openWorkspaceRoute(routeId: string, nodeId?: string, fromHistory = false) {
     if (!Object.hasOwn(workingGraph.routes, routeId)) return;
     const route = workingGraph.routes[routeId];
     const doc = workingGraph.documents[route.documentId];
     const remembered = workingGraph.isSyntheticSandbox ? undefined :
       workspaceRoutePreference(preferencesRef.current, routeId, route.documentId);
-    const view = remembered ?? { breakpoint, desktopWidth, scale: previewScale };
+    const view = remembered ?? (fromHistory ? defaultWorkspaceView : { breakpoint, desktopWidth, scale: previewScale });
     const selection = nodeId && doc ? workspaceNodeTrail(doc, nodeId) : remembered?.selection ?? [];
     const fallback = restoreWorkspaceSelection(doc, selection);
+    if (!fromHistory && routeId !== activeRouteId && !route.isSyntheticFixture && isWorkspaceHistoryLocation()) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("studioRoute", routeId);
+      const vehicle = route.builtInKey === "history_detail" ? historyPackageId(detailId) : null;
+      if (vehicle) url.searchParams.set("vehicle", vehicle);
+      else url.searchParams.delete("vehicle");
+      if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
+    }
     setActiveRouteId(routeId);
     setSelectedNodeId(nodeId && doc && Object.hasOwn(doc.nodes, nodeId) ? nodeId : fallback);
     setBreakpoint(view.breakpoint);
     setDesktopWidth(view.desktopWidth);
     setPreviewScale(view.scale);
-    persistWorkspaceView(route, { ...view, selection: fallback && doc ? workspaceNodeTrail(doc, fallback) : [] });
+    if (!fromHistory) persistWorkspaceView(route, { ...view, selection: fallback && doc ? workspaceNodeTrail(doc, fallback) : [] });
   }
   function changeWorkspaceView(patch: Partial<Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale">>) {
     if (patch.breakpoint) setBreakpoint(patch.breakpoint);
@@ -640,6 +654,29 @@ export function StudioWorkspace({
     ? historyPackageId(detailId) ?? historyPackageId(detailRecord?.id)
     : historyPackageId(savedPreviewPackage);
   useEffect(() => {
+    if (!isWorkspaceHistoryLocation()) return;
+    function onPopState() {
+      if (!isWorkspaceHistoryLocation()) return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") === "sections") return;
+      const target = params.get("studioRoute");
+      if (!target || !Object.hasOwn(workingGraph.routes, target) || workingGraph.routes[target].isSyntheticFixture) return;
+      const vehicle = workingGraph.routes[target].builtInKey === "history_detail"
+        ? historyPackageId(params.get("vehicle")) ?? "" : "";
+      if (activeRouteId !== target || detailId !== vehicle) restoreHistoryEntry.current = true;
+      if (activeRouteId !== target) openWorkspaceRoute(target, undefined, true);
+      setDetailId(vehicle);
+      setEnteredHistoryId("");
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  });
+
+  useEffect(() => {
+    if (restoreHistoryEntry.current) {
+      restoreHistoryEntry.current = false;
+      return;
+    }
     if (standalonePreviewId !== null || initialFocusHero || !activeRoute || workingGraph.isSyntheticSandbox ||
         typeof window === "undefined" || !/^\/admin\/pages\/?$/.test(window.location.pathname)) return;
     const url = new URL(window.location.href);
