@@ -38,6 +38,7 @@ interface VehicleCardProps {
   releaseFields?: import("../../../shared/homeReleasePresentation").HomeReleaseCardFields;
   releaseStyle?: import("../../../shared/homeReleasePresentation").HomeReleaseCardStyle;
   previewMode?: boolean;
+  showMemberPrice?: boolean;
   isRefreshing?: boolean;
   onInspect?: (listing: ListingItem) => void;
   editImagesHref?: string;
@@ -170,6 +171,7 @@ export function VehicleCard({
   releaseFields,
   releaseStyle,
   previewMode = false,
+  showMemberPrice = !previewMode,
   isRefreshing,
   onInspect,
   editImagesHref,
@@ -551,7 +553,7 @@ export function VehicleCard({
         >
           {listing.isAvailable ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{!previewMode && <ListingPrice id={listing.id} inStock inline />}</span>
+              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
                 href={previewMode ? undefined : listingUrl}
                 target="_blank"
@@ -585,7 +587,7 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out{!previewMode && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a
