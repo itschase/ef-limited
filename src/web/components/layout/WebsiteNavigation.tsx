@@ -17,6 +17,7 @@ export function WebsiteNavigation({
   pills,
   onNavigate,
   mobileLabels = false,
+  previewPath,
 }: {
   links: WebsiteLink[];
   placement: NavPlacement;
@@ -25,6 +26,7 @@ export function WebsiteNavigation({
   pills?: boolean;
   onNavigate?: () => void;
   mobileLabels?: boolean;
+  previewPath?: string;
 }) {
   const preview = useContext(WebsitePreviewContext);
   return (
@@ -55,6 +57,11 @@ export function WebsiteNavigation({
               <span className={cn("min-w-0 break-words", placement === "header" && !mobileLabels && "max-sm:sr-only")}>{item.label}</span>
             </>
           );
+          if (previewPath && item.url.startsWith("/")) {
+            const active = item.url === previewPath;
+            return <a key={item.id} href={item.url} aria-current={active ? "page" : undefined}
+              className={cn(classes, active && "active")} onClick={event => event.preventDefault()}>{content}</a>;
+          }
           return item.url.startsWith("/") ? (
             <Link
               key={item.id}

@@ -65,3 +65,26 @@ test("public Home adapter ignores malformed roots, unsupported fields and draft/
   graph.routes["route-home"].minAudience = "admin";
   assert.equal(resolveHomeReleasePresentation("published", graph), undefined);
 });
+
+test("Home release style accepts only exact card properties and preserves the native default when unset", () => {
+  const graph = makeGraph();
+  const doc = graph.documents["doc-home"];
+  const card = doc.nodes["home-listings-item-template"];
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
+
+  card.props.homeReleaseMediaFit = "contain";
+  card.props.homeReleaseCardDensity = "compact";
+  card.props.homeReleaseCardSurface = "muted";
+  assert.deepEqual(resolveHomeReleasePresentation("published", graph)?.cardStyle,
+    { mediaFit: "contain", density: "compact", surface: "muted" });
+  assert.deepEqual(projectHomeReleaseProps(card, doc.nodes), {
+    homeReleaseMediaFit: "contain", homeReleaseCardDensity: "compact", homeReleaseCardSurface: "muted",
+  });
+  assert.equal(resolveHomeReleasePresentation("current", graph), undefined);
+
+  card.props.homeReleaseMediaFit = "fill";
+  card.props.homeReleaseCardDensity = "p-99";
+  card.props.homeReleaseCardSurface = "bg-red-500";
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
+  assert.deepEqual(projectHomeReleaseProps(card, doc.nodes), {});
+});

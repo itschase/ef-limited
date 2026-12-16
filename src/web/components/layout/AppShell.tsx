@@ -91,38 +91,7 @@ export function AppShell({
     );
   }
 
-  if (!user) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
-        <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center">
-          <img
-            src="/icon.webp"
-            alt="Everfall Limited Watcher"
-            className="mx-auto mb-4 h-12 w-12 object-contain"
-          />
-          <h1 className="text-xl font-bold text-white">
-            Sign In to Continue
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Sign in with Discord to browse the full vehicle history and manage your servers.
-          </p>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button
-              onClick={() =>
-                void startLogin({ targetAfter: location.pathname })
-              }
-              disabled={isLoggingIn}
-            >
-              {isLoggingIn ? "Connecting..." : "Sign in with Discord"}
-            </Button>
-            <Button variant="ghost" asChild>
-              <Link to="/">Return Home</Link>
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (!user) return <HistorySignInGate onLogin={() => void startLogin({ targetAfter: location.pathname })} isLoggingIn={isLoggingIn} />;
 
   if (requireAdmin && !user.isAdmin) {
     return (
@@ -278,38 +247,92 @@ export function AppShell({
           </div>
         </header>
 
-        <main
-          id="workspace-content"
-          tabIndex={-1}
-          className={cn(
-            "workspace-content @container/main mx-auto w-full min-w-0 flex-1 px-3 py-4 outline-none sm:px-5 sm:py-5 lg:px-6",
-            fullWidth ? "max-w-none" : viewPreferences.width === "wide" ? "max-w-[1600px]" : "max-w-6xl",
-          )}
-        >
-          <div className="page-heading mb-4 flex flex-col gap-3 border-b border-border/60 pb-4 @3xl/main:flex-row @3xl/main:items-start @3xl/main:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              {titleAvatar}
-              <div className="min-w-0">
-                <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-                  {title}
-                </h1>
-                {description && (
-                  <p className="mt-1 max-w-[72ch] text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                    {description}
-                  </p>
-                )}
-              </div>
-            </div>
-            {actions && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {actions}
-              </div>
-            )}
-          </div>
-
+        <WorkspacePageBody title={title} titleAvatar={titleAvatar} description={description}
+          actions={actions} fullWidth={fullWidth} width={viewPreferences.width}>
           {children}
-        </main>
+        </WorkspacePageBody>
       </div>
     </div>
+  );
+}
+
+/** Exact native sign-in content, with inert controls when viewed in Studio. */
+export function HistorySignInGate({ onLogin, isLoggingIn = false }: { onLogin?: () => void; isLoggingIn?: boolean }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center">
+        <img
+          src="/icon.webp"
+          alt="Everfall Limited Watcher"
+          className="mx-auto mb-4 h-12 w-12 object-contain"
+        />
+        <h1 className="text-xl font-bold text-white">
+          Sign In to Continue
+        </h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Sign in with Discord to browse the full vehicle history and manage your servers.
+        </p>
+        <div className="mt-6 flex flex-col gap-3">
+          <Button
+            onClick={onLogin}
+            disabled={isLoggingIn}
+            aria-disabled={!onLogin || undefined}
+          >
+            {isLoggingIn ? "Connecting..." : "Sign in with Discord"}
+          </Button>
+          <Button variant="ghost" asChild>
+            {onLogin ? <Link to="/">Return Home</Link> : <span role="link" aria-disabled="true">Return Home</span>}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Native dashboard content frame without operational navigation or account controls. */
+export function WorkspacePageBody({
+  title, titleAvatar, description, actions, fullWidth = false, width, contentId = "workspace-content", children,
+}: {
+  title: string;
+  titleAvatar?: ReactNode;
+  description?: string;
+  actions?: ReactNode;
+  fullWidth?: boolean;
+  width?: string;
+  contentId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <main
+      id={contentId}
+      tabIndex={-1}
+      className={cn(
+        "workspace-content @container/main mx-auto w-full min-w-0 flex-1 px-3 py-4 outline-none sm:px-5 sm:py-5 lg:px-6",
+        fullWidth ? "max-w-none" : width === "wide" ? "max-w-[1600px]" : "max-w-6xl",
+      )}
+    >
+      <div className="page-heading mb-4 flex flex-col gap-3 border-b border-border/60 pb-4 @3xl/main:flex-row @3xl/main:items-start @3xl/main:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          {titleAvatar}
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+              {title}
+            </h1>
+            {description && (
+              <p className="mt-1 max-w-[72ch] text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                {description}
+              </p>
+            )}
+          </div>
+        </div>
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {actions}
+          </div>
+        )}
+      </div>
+
+      {children}
+    </main>
   );
 }

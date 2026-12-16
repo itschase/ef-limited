@@ -6,9 +6,8 @@ import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
-import { AboutPageSections } from "./AboutPageSections";
+import { AboutPageContent } from "./AboutPageSections";
 import { resolveNativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
-import { CreatorContactCard } from "./CreatorContactCard";
 
 export function AboutPage() {
   const siteCopy = useSiteContent();
@@ -55,10 +54,7 @@ export function AboutPage() {
         jsonLd={aboutJsonLd}
       />
 
-      <AboutPageSections about={about} nativeLayout={layout} />
-      {siteCopy.showCreatorContact && session?.creatorProfile && (
-        <CreatorContactCard creator={session.creatorProfile} heading={siteCopy.creatorContactHeading} sectionWidth={layout?.width} />
-      )}
+      <AboutPageContent about={about} site={siteCopy} nativeLayout={layout} creator={session?.creatorProfile} />
     </PublicLayout>
   );
 }

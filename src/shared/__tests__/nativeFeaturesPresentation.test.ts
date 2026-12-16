@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FeaturesPageSections } from "../../web/features/features/FeaturesPageSections";
+import { createDefaultPresentationConfig } from "../presentation";
+import { migratePresentationToGraph } from "../graphMigration";
+import { getNativeFeaturesPresentationAnchor, projectNativeFeaturesPresentationProps,
+  resolveNativeFeaturesPresentation } from "../nativeFeaturesPresentation";
+
+test("published Features layout belongs to exact visible native roots and only known style tokens", () => {
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  assert.equal(resolveNativeFeaturesPresentation("published", graph),undefined);
+  const metadata = getNativeFeaturesPresentationAnchor(graph,"metadata_demo")!;
+  metadata.props.nativeFeaturesAppearance = { width: "wide", spacing: "compact", surface: "muted",
+    redirect: "/no", hidden: true, sectionTitle: "No copy change" };
+  const appearance = { width: "wide", spacing: "compact", surface: "muted" };
+  assert.deepEqual(resolveNativeFeaturesPresentation("published", graph), { metadata_demo: appearance });
+  assert.equal(resolveNativeFeaturesPresentation("current", graph), undefined);
+  assert.deepEqual(projectNativeFeaturesPresentationProps(graph,metadata),{ nativeFeaturesAppearance: appearance });
+  assert.deepEqual(projectNativeFeaturesPresentationProps(graph,{...metadata}),{});
+  metadata.visibleAudiences = ["member"];
+  assert.deepEqual(projectNativeFeaturesPresentationProps(graph,metadata),{});
+  metadata.visibleAudiences = undefined;
+  graph.documents["doc-features"].rootNodeIds = graph.documents["doc-features"].rootNodeIds.filter(id => id !== metadata.id);
+  assert.equal(resolveNativeFeaturesPresentation("published", graph), undefined);
+});
+
+test("native Features editor rehearsal preserves all existing words, hides disabled hero and keeps archive links inert", () => {
+  const bundle = createDefaultPresentationConfig();
+  const featuresCopy = {
+    ...bundle.pages!.features, showHeader: false,
+    sectionOrder: ["header","metadata_demo","archive_showcase"] as ("header"|"metadata_demo"|"archive_showcase")[],
+  };
+  const graph = migratePresentationToGraph({ ...bundle, pages: { ...bundle.pages!, features: featuresCopy } });
+  assert.equal(getNativeFeaturesPresentationAnchor(graph,"header"),undefined);
+  const props = { featuresCopy, previewMode: true, showReadOnlyLinks: true };
+  const baseline = renderToStaticMarkup(createElement(FeaturesPageSections, props));
+  assert.equal(renderToStaticMarkup(createElement(FeaturesPageSections, {
+    ...props, nativePresentation: resolveNativeFeaturesPresentation("published",graph),
+  })), baseline);
+  assert.doesNotMatch(baseline, /<h1/);
+  assert.match(baseline, /<span role="link" aria-disabled="true"[^>]*>[^]*?Explore Drop History/);
+  const metadata = getNativeFeaturesPresentationAnchor(graph,"metadata_demo")!;
+  metadata.props.nativeFeaturesAppearance = { width:"narrow", spacing:"spacious", surface:"plain" };
+  const adjusted = renderToStaticMarkup(createElement(FeaturesPageSections, {
+    ...props, nativePresentation: resolveNativeFeaturesPresentation("published",graph),
+  }));
+  assert.match(adjusted, /py-14 sm:py-20 max-w-5xl/);
+  assert.doesNotMatch(adjusted, /<h1/);
+  assert.equal(adjusted.replace(/ class="[^"]*"/g, ""),baseline.replace(/ class="[^"]*"/g, ""));
+});

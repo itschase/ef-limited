@@ -43,3 +43,30 @@ test("listing and details keep the new-drop badge through a sellout, without ref
   }
   client.clear();
 });
+
+test("Home card styling changes only the outer surface, media fit, and padding", () => {
+  const listing: ListingItem = {
+    id: "7872442", name: "Monalisa", description: "Limited drop",
+    url: "https://store.everfallcommunity.com/package/7872442",
+    images: ["https://example.com/1.webp", "https://example.com/2.webp"], isAvailable: true,
+    detectedAt: 0, lastVerifiedAt: 0, soldOutAt: null, lastHttpStatus: 200, readiness: "ready",
+  };
+  const client = new QueryClient();
+  const render = (styled: boolean, hideMedia = false) => renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(TooltipProvider, { children: createElement(VehicleCard, {
+      listing, onInspect: () => {},
+      releaseStyle: styled ? { mediaFit: "contain", density: "compact", surface: "muted" } : undefined,
+      releaseFields: hideMedia ? { media: false } : undefined,
+    }) })),
+  );
+  const inherited = render(false);
+  const styled = render(true);
+  assert.match(inherited, /bg-card\/95/);
+  assert.match(styled, /bg-muted\/80/);
+  assert.match(styled, /justify-between p-3/);
+  assert.match(styled, /object-contain/);
+  assert.match(styled, /Monalisa details/);
+  assert.match(styled, /example.com\/2.webp/);
+  assert.doesNotMatch(render(true, true), /data-preview-region="vehicle-images"/);
+  client.clear();
+});

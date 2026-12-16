@@ -36,7 +36,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 interface VehicleCardProps {
   listing: ListingItem;
   releaseFields?: import("../../../shared/homeReleasePresentation").HomeReleaseCardFields;
+  releaseStyle?: import("../../../shared/homeReleasePresentation").HomeReleaseCardStyle;
   previewMode?: boolean;
+  showMemberPrice?: boolean;
   isRefreshing?: boolean;
   onInspect?: (listing: ListingItem) => void;
   editImagesHref?: string;
@@ -167,7 +169,9 @@ export function FeatureChipList({
 export function VehicleCard({
   listing,
   releaseFields,
+  releaseStyle,
   previewMode = false,
+  showMemberPrice = !previewMode,
   isRefreshing,
   onInspect,
   editImagesHref,
@@ -230,6 +234,8 @@ export function VehicleCard({
     <Card
       className={cn(
         "group relative flex h-full flex-col overflow-hidden border-border/80 bg-card/95 transition-all duration-200 hover:border-zinc-700 hover:shadow-[0_4px_24px_rgba(0,0,0,0.5)]",
+        releaseStyle?.surface === "outline" && "bg-transparent",
+        releaseStyle?.surface === "muted" && "bg-muted/80",
         className
       )}
     >
@@ -245,7 +251,10 @@ export function VehicleCard({
             loading="lazy"
             referrerPolicy="no-referrer"
             onError={() => markBroken(currentImg)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className={cn(
+              "h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]",
+              releaseStyle?.mediaFit === "contain" && "object-contain"
+            )}
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-zinc-900/70 text-muted-foreground">
@@ -354,7 +363,11 @@ export function VehicleCard({
       )}
 
       {/* Body */}
-      <div className="flex flex-1 flex-col justify-between p-5">
+      <div className={cn(
+        "flex flex-1 flex-col justify-between p-5",
+        releaseStyle?.density === "compact" && "p-3",
+        releaseStyle?.density === "comfortable" && "p-6"
+      )}>
         <div>
           <div data-preview-region="vehicle-title" className="flex items-start justify-between gap-3">
             {releaseFields?.title === false ? (
@@ -540,7 +553,7 @@ export function VehicleCard({
         >
           {listing.isAvailable ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{!previewMode && <ListingPrice id={listing.id} inStock inline />}</span>
+              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
                 href={previewMode ? undefined : listingUrl}
                 target="_blank"
@@ -574,7 +587,7 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out{!previewMode && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a

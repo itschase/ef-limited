@@ -254,11 +254,13 @@ export function AnimatedHero({
   previewIndex,
   replayNonce = 0,
   compact = false,
+  alignment = "center",
 }: {
   config?: HeroConfig | null;
   previewIndex?: number;
   replayNonce?: number;
   compact?: boolean;
+  alignment?: "left" | "center";
 }) {
   const effective = config || DEFAULT_HERO_CONFIG;
   const activeMessages = useMemo(() => getHeroActiveMessages(effective), [effective]);
@@ -342,7 +344,8 @@ export function AnimatedHero({
           {highlight && <>{primary && <>{" "}<br className="hidden sm:inline" /></>}{token(highlight, true)}</>}
         </Heading>
         <p className={cn(
-          "mx-auto max-w-2xl whitespace-pre-line [overflow-wrap:anywhere] leading-relaxed text-muted-foreground",
+          "max-w-2xl whitespace-pre-line [overflow-wrap:anywhere] leading-relaxed text-muted-foreground",
+          alignment === "center" && "mx-auto",
           compact ? "mt-3 text-sm" : "mt-5 text-base sm:text-lg",
         )}>
           {message.subtext?.trim() || effective.secondaryDescription}
@@ -354,7 +357,8 @@ export function AnimatedHero({
   return (
     <div
       className={cn(
-        "grid w-full grid-cols-1 items-center text-center",
+        "grid w-full grid-cols-1 items-center",
+        alignment === "left" ? "text-left" : "text-center",
         compact ? "min-h-[120px]" : "min-h-[150px] sm:min-h-[188px]",
       )}
       style={{

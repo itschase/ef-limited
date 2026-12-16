@@ -1,3 +1,5 @@
+import { projectNativeFeaturesPresentationProps } from "./shared/nativeFeaturesPresentation";
+import { projectNativeHomePresentationProps } from "./shared/nativeHomePresentation";
 import { projectNativeErrorLayoutProps } from "./shared/nativeErrorLayout";
 import { projectNativeEditorialLayoutProps } from "./shared/nativeEditorialLayout";
 import { PUBLIC_SHELL_ID, projectPublicNativeShellProps } from "./shared/nativePublicShell";
@@ -235,6 +237,8 @@ function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
         ...publicProps(node.props),
         ...projectNativeEditorialLayoutProps(graph, node),
         ...projectNativeErrorLayoutProps(graph, node),
+        ...projectNativeHomePresentationProps(graph, node),
+        ...projectNativeFeaturesPresentationProps(graph, node),
         ...(graph.shells?.[PUBLIC_SHELL_ID]?.nodes === source
           ? projectPublicNativeShellProps(graph.shells[PUBLIC_SHELL_ID], node) : {}),
         ...(graph.documents?.[FEATURES_WIDGET_DOCUMENT]?.nodes[id] === node

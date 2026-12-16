@@ -38,6 +38,8 @@ export function getStudioPreviewScenarios(routeKey?: string): readonly StudioPre
       return [visitor, member, loading, empty, archive, unavailable];
     case "features":
       return [visitor, loading, empty, unavailable];
+    case "changelog":
+      return [visitor, member];
     case "dashboard":
     case "server_settings":
       return [member, denied];

@@ -41,6 +41,7 @@ import {
   AboutPageContentConfig,
   AboutSectionKey,
   apiFetch,
+  fetchPublicHeartbeat,
   EditableFeatureCard,
   EditableTextSection,
   FeaturesPageContentConfig,
@@ -56,6 +57,7 @@ import {
   PageSurfaceStyle,
   PresentationBundleResponse,
   PublicListingsResponse,
+  type SessionResponse,
   SitePagesConfig,
 } from "@/lib/api";
 import {
@@ -80,15 +82,24 @@ import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExampl
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
 import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
-import { StudioChangelogReference, StudioLegalReference } from "./StudioPolicyReference";
-import type { PublicReleaseNote } from "../../../shared/releaseNotes";
+import { StudioHistoryFrame } from "./StudioHistoryFrame";
+import { HistoryStudioReference } from "@/features/history/HistoryPage";
+import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
+import { ChangelogStudioReference } from "@/features/changelog/ChangelogPage";
+import { StudioEditorialReference } from "./StudioEditorialReference";
 import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
+import { homeListingsQuery } from "@/lib/homeListings";
+import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
+import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
+import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
+import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeaturesPresentation";
+import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
+import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
-import { CreatorContactCard } from "@/features/about/CreatorContactCard";
 import { AboutPageSections } from "@/features/about/AboutPageSections";
 import { useSession } from "@/features/auth/useAuthActions";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
@@ -625,11 +636,56 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       new URLSearchParams(window.location.search).get("focus") === "hero" ||
       window.location.hash === "#home-hero");
 
-  const [editorMode, setEditorMode] = useState<"sections" | "studio">(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "studio"
-      ? "studio"
-      : "sections",
-  );
+  const workspaceModeKey = "ef-pages-workspace-mode:" + accountId;
+  const isPagesWorkspace = typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname);
+  const standalonePreviewId = isPagesWorkspace ? new URLSearchParams(window.location.search).get("savedPreview") : null;
+  const [editorMode, setEditorMode] = useState<"sections" | "studio">(() => {
+    if (typeof window === "undefined") return "sections";
+    const explicit = new URLSearchParams(window.location.search).get("mode");
+    if (explicit === "studio" || explicit === "sections") return explicit;
+    // The separate Hero entry stays focused on its form.
+    if (!isPagesWorkspace || initialFocusHero) return "sections";
+    try { return window.localStorage.getItem(workspaceModeKey) === "studio" ? "studio" : "sections"; }
+    catch { return "sections"; }
+  });
+  useEffect(() => {
+    if (!isPagesWorkspace || initialFocusHero || standalonePreviewId !== null) return;
+    const explicit = new URLSearchParams(window.location.search).get("mode");
+    if (explicit === "studio" || explicit === "sections") {
+      try { window.localStorage.setItem(workspaceModeKey, explicit); } catch { /* preference is optional */ }
+    }
+  }, [isPagesWorkspace, initialFocusHero, workspaceModeKey, standalonePreviewId]);
+  function chooseWorkspaceMode(mode: "sections" | "studio") {
+    setEditorMode(mode);
+    if (!isPagesWorkspace) return;
+    try { window.localStorage.setItem(workspaceModeKey, mode); } catch { /* preference is optional */ }
+    const path = new URL(window.location.href);
+    path.searchParams.set("mode", mode);
+    window.history.replaceState(window.history.state, "", path);
+  }
+  const { presentation: livePresentation } = useSitePresentation();
+  const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
+  const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
+  const { data: editorialVisitor } = useQuery({
+    queryKey: ["studio-editorial-visitor"],
+    queryFn: async ({ signal }) => {
+      const { creatorProfile, publicOrigin } = await apiFetch<Pick<SessionResponse, "creatorProfile" | "publicOrigin">>(
+        "/api/session", { credentials: "omit", cache: "no-store", signal });
+      return { creatorProfile, publicOrigin };
+    },
+    enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:about|terms|privacy)$/.test(standalonePreviewId)),
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
+  const { data: homeHeartbeat } = useQuery({
+    queryKey: ["public-status"],
+    queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
+    enabled: shouldReadNativeHome || shouldReadFeatures,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
   const [activeTab, setActiveTab] = useState<PageTabKey>(() => {
     const requested = new URLSearchParams(window.location.search).get("editor");
     if (requested && requested in TAB_LABELS) return requested as PageTabKey;
@@ -707,10 +763,21 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     return active?.graph ? upgradeStudioFeatureExamples(active.graph) : (active ? migratePresentationToGraph(active) : undefined);
   }, [presentationRes?.activeBundle]);
 
+  const featuresArtworkRequest = (bundle: NonNullable<typeof presentationRes>["activeBundle"] | undefined) =>
+    shouldReadFeatures && bundle ? galleryPreviewRequest(listingsData?.listings ?? [],
+      bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE,
+      bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE,
+      bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE) : { ids: "", banner: false };
+  const featuresArtworkVersion = livePresentation?.version ?? presentationRes?.publication?.active?.version;
+  const { data: draftFeaturesArtwork } = useGalleryPreviewArtwork(
+    featuresArtworkRequest(presentationRes?.bundle), listingsData?.catalogVersion, featuresArtworkVersion);
+  const { data: activeFeaturesArtwork } = useGalleryPreviewArtwork(
+    featuresArtworkRequest(presentationRes?.activeBundle), listingsData?.catalogVersion, featuresArtworkVersion);
+
   const featureExampleData = (source: "saved" | "active") => {
     const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
     const listings = listingsData?.listings ?? [];
-    const origin = typeof window === "undefined" ? undefined : window.location.origin;
+    const origin = livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin);
     const widget = bundle?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
     const inStock = bundle?.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
     const soldOut = bundle?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
@@ -1497,6 +1564,124 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   if (presentationError && !presentationRes) return <AppShell requireAdmin title="Pages & Content Editor"><QueryState error={presentationError} onRetry={() => void refetch()}>Saved content could not be loaded. Editing is paused to protect existing pages.</QueryState></AppShell>;
 
+  const studioWorkspace = graphDraft ? (
+    <StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
+              featureExampleData={featureExampleData}
+              standalonePreviewId={standalonePreviewId}
+              key={legalPreviewSession?.user?.id}
+              accountId={accountId}
+              serverRevision={presentationRes?.publication?.revision}
+              publishedGraph={publishedGraph ?? savedGraph}
+              savedGraph={savedGraph}
+              onOpenPageFields={(page) => {
+                if (graphDirty || saveMutation.isPending) return;
+                setActiveTab(page === "changelog" ? "site" : page);
+                setEditorMode("sections");
+              }}
+              nativeHistoryPreview={({ route, source, audience, packageId, graph, frame }) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                const detail = route === "history_detail";
+                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
+                  <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId}
+                    publicOrigin={livePresentation?.publicOrigin}
+                    historyPresentation={resolveHistoryNativePresentation("published", graph)}
+                    readOnlyShell={{ graph, creator: legalPreviewSession?.creatorProfile,
+                      currentPath: detail && packageId ? "/history/" + packageId : "/history" }} />
+                </StudioHistoryFrame>;
+              }}
+              legacyCustomPage={(route, source) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                const site = bundle?.pages?.site;
+                if (!site || !findStudioCustomPageReference(site.customPages, route)) return null;
+                return <WebsitePreviewContext.Provider value={site}>
+                  <WebsiteBoundary>
+                    <StudioCustomPageReference pages={site.customPages} route={route} />
+                  </WebsiteBoundary>
+                </WebsitePreviewContext.Provider>;
+              }}
+              legacyPage={(page, source, audience, focusSection, viewportWidth, _nativeLayout, liveShapeGraph, frame) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                if (page === "changelog") {
+                  return <StudioHistoryFrame site={bundle.pages.site} frame={{ width: viewportWidth ?? "fluid", ...frame }}
+                    title="Native Changelog page preview">
+                    <ChangelogStudioReference audience={audience} site={bundle.pages.site} />
+                  </StudioHistoryFrame>;
+                }
+                if (page === "about" || page === "terms" || page === "privacy") {
+                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
+                    creator={editorialVisitor?.creatorProfile}
+                    publicOrigin={editorialVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
+                    frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
+                }
+                const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
+                const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
+                const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
+                const featuresGraph = liveShapeGraph ?? bundle.graph;
+                const featuresArtwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
+                return <WebsitePreviewContext.Provider value={bundle.pages.site}>
+                  <WebsiteBoundary>
+                    {page === "features" ? <StudioFeaturesReference
+                        featuresCopy={bundle.pages.features}
+                        scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
+                        listings={listingsData?.listings || []}
+                        inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
+                        soldOutTemplate={soldOut}
+                        widgetTemplate={widget}
+                        widgetShowcase={resolveFeaturesWidgetPresentation("published", liveShapeGraph ?? bundle.graph, widget)}
+                        previewTabs={resolveFeaturesTabsPresentation("published", liveShapeGraph ?? bundle.graph, inStock, soldOut, widget)}
+                        nativePresentation={resolveNativeFeaturesPresentation("published", featuresGraph)}
+                        monitorStatus={homeHeartbeat?.monitorStatus || listingsData?.monitorStatus || null}
+                        shell={{ graph: featuresGraph, creator: legalPreviewSession?.creatorProfile }}
+                        publicOrigin={livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin)}
+                        focusSection={focusSection}
+                        viewportWidth={viewportWidth}
+                        viewportHeight={frame?.height}
+                        viewportScale={frame?.scale}
+                        viewportMotion={frame?.motion}
+                        galleryArtwork={featuresArtwork}
+                      />
+                    : <PublicLayout>
+                      <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
+                        releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
+                        nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
+                        communityJoinUrl={livePresentation?.joinUrl}
+                        heroConfig={bundle.hero} listings={homeListings?.listings ?? listingsData?.listings ?? []}
+                        archiveFallback={homeListings?.archiveFallback}
+                        archiveSavedAt={homeListings?.archiveSavedAt}
+                        botStatus={homeHeartbeat?.botStatus ?? listingsData?.botStatus}
+                        monitorHealth={homeHeartbeat?.monitorHealth ?? listingsData?.monitorHealth}
+                        historyPending={homeHeartbeat?.historyPending}
+                        scheduledIntervalMs={homeHeartbeat?.scheduledIntervalMs ?? getStoreCheckIntervalMs(bundle.pages.site)}
+                        lastCheckedAt={homeHeartbeat?.lastCheckedAt ?? listingsData?.lastCheckedAt}
+                        lastVerifiedSuccessAt={homeHeartbeat?.lastSuccessAt ?? listingsData?.lastSuccessAt}
+                        isAuthenticated={audience !== "anonymous"} previewMode />
+                    </PublicLayout>}
+                  </WebsiteBoundary>
+                </WebsitePreviewContext.Provider>;
+              }}
+              hasPublishedBaseline={Boolean(publishedGraph)}
+              workingGraph={standalonePreviewId === null ? graphDraft : savedGraph}
+              listings={listingsData?.listings || []}
+              dirty={graphDirty}
+              saving={saveMutation.isPending}
+              initialFocusHero={initialFocusHero}
+              onChangeGraph={setGraphDraft}
+              onSaveDraft={(graph) => {
+                if (graph.isSyntheticSandbox) {
+                  toast.error("Exit synthetic sandbox before saving to draft.");
+                  return;
+                }
+                saveMutation.mutate({ tab: activeTab, graph });
+              }}
+            /></StudioFeatureExamples.Provider>
+  ) : null;
+  if (standalonePreviewId !== null) {
+    if (isLoading || !studioWorkspace) return <main className="p-6" role="status">Loading saved preview.</main>;
+    return studioWorkspace;
+  }
+
   return (
     <AppShell
       requireAdmin
@@ -1558,7 +1743,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 size="sm"
                 variant={editorMode === "sections" ? "secondary" : "ghost"}
                 className="h-7 px-3 text-xs"
-                onClick={() => setEditorMode("sections")}
+                aria-pressed={editorMode === "sections"}
+                onClick={() => chooseWorkspaceMode("sections")}
               >
                 Page Sections
               </Button>
@@ -1567,7 +1753,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 size="sm"
                 variant={editorMode === "studio" ? "secondary" : "ghost"}
                 className="h-7 px-3 text-xs"
-                onClick={() => setEditorMode("studio")}
+                aria-pressed={editorMode === "studio"}
+                onClick={() => chooseWorkspaceMode("studio")}
               >
                 Visual Graph Studio
                 {graphDirty && <span className="ml-1.5 text-[10px] text-amber-300">Edited</span>}
@@ -1576,99 +1763,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
           </div>
 
           {editorMode === "studio" && graphDraft ? (
-            <StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
-              featureExampleData={featureExampleData}
-              key={legalPreviewSession?.user?.id}
-              accountId={accountId}
-              serverRevision={presentationRes?.publication?.revision}
-              publishedGraph={publishedGraph ?? savedGraph}
-              savedGraph={savedGraph}
-              onOpenPageFields={(page) => {
-                if (graphDirty || saveMutation.isPending) return;
-                setActiveTab(page === "changelog" ? "site" : page);
-                setEditorMode("sections");
-              }}
-              legacyCustomPage={(route, source) => {
-                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
-                const site = bundle?.pages?.site;
-                if (!site || !findStudioCustomPageReference(site.customPages, route)) return null;
-                return <WebsitePreviewContext.Provider value={site}>
-                  <WebsiteBoundary>
-                    <StudioCustomPageReference pages={site.customPages} route={route} />
-                  </WebsiteBoundary>
-                </WebsitePreviewContext.Provider>;
-              }}
-              legacyPage={(page, source, audience, focusSection, viewportWidth, nativeLayout) => {
-                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
-                if (!bundle?.pages) return null;
-                const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
-                const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
-                const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
-                const featuresListings = listingsData?.listings || [];
-                const activeVersion = presentationRes?.publication?.active?.version;
-                const artwork = page === "features" && source === "active" && activeVersion !== undefined
-                  ? galleryPreviewRequest(featuresListings, widget, inStock, soldOut)
-                  : undefined;
-                const cachedArtwork = artwork ? queryClient.getQueryData<GalleryPreviewArtwork>(
-                  ["public-gallery-artwork", artwork.ids, artwork.banner, listingsData?.catalogVersion, activeVersion],
-                ) : undefined;
-                return <WebsitePreviewContext.Provider value={bundle.pages.site}>
-                  <WebsiteBoundary>
-                    {page === "about" ? <>
-                      <AboutPageSections about={bundle.pages.about} nativeLayout={nativeLayout} previewMode />
-                      {bundle.pages.site.showCreatorContact && legalPreviewSession?.creatorProfile && (
-                        <CreatorContactCard creator={legalPreviewSession.creatorProfile} heading={bundle.pages.site.creatorContactHeading} sectionWidth={nativeLayout?.width} previewMode />
-                      )}
-                    </>
-                    : page === "features" ? <StudioFeaturesReference
-                        featuresCopy={bundle.pages.features}
-                        scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
-                        listings={listingsData?.listings || []}
-                        inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
-                        soldOutTemplate={bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE}
-                        widgetTemplate={bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE}
-                        monitorStatus={listingsData?.monitorStatus || null}
-                        publicOrigin={typeof window === "undefined" ? undefined : window.location.origin}
-                        focusSection={focusSection}
-                        viewportWidth={viewportWidth}
-                        galleryArtwork={cachedArtwork}
-                      />
-                    : page === "terms" || page === "privacy" ? <StudioLegalReference
-                        kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile} nativeLayout={nativeLayout}
-                      />
-                    : page === "changelog" ? <StudioChangelogReference
-                        heading={bundle.pages.site.changelogHeading}
-                        description={bundle.pages.site.changelogDescription}
-                        isMember={audience !== "anonymous" && Boolean(legalPreviewSession?.user)}
-                        isAdmin={audience === "admin" && Boolean(legalPreviewSession?.user?.isAdmin)}
-                        entries={legalPreviewSession?.user
-                          ? queryClient.getQueryData<{ entries: PublicReleaseNote[] }>(["release-notes"])?.entries
-                          : undefined}
-                      />
-                    : <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
-                      heroConfig={bundle.hero} listings={listingsData?.listings || []}
-                      botStatus={listingsData?.botStatus} monitorHealth={listingsData?.monitorHealth}
-                      scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
-                      lastCheckedAt={listingsData?.lastCheckedAt} lastVerifiedSuccessAt={listingsData?.lastSuccessAt}
-                      isAuthenticated={audience !== "anonymous"} previewMode />}
-                  </WebsiteBoundary>
-                </WebsitePreviewContext.Provider>;
-              }}
-              hasPublishedBaseline={Boolean(publishedGraph)}
-              workingGraph={graphDraft}
-              listings={listingsData?.listings || []}
-              dirty={graphDirty}
-              saving={saveMutation.isPending}
-              initialFocusHero={initialFocusHero}
-              onChangeGraph={setGraphDraft}
-              onSaveDraft={(graph) => {
-                if (graph.isSyntheticSandbox) {
-                  toast.error("Exit synthetic sandbox before saving to draft.");
-                  return;
-                }
-                saveMutation.mutate({ tab: activeTab, graph });
-              }}
-            /></StudioFeatureExamples.Provider>
+            studioWorkspace
           ) : (
           <Tabs
             value={activeTab}

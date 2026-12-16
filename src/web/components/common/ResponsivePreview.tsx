@@ -2,11 +2,17 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 
 const ISOLATED_MARKER = "ef-local-preview";
-const LOCAL_PREVIEW = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"></head><body id="${ISOLATED_MARKER}"></body></html>`;
+function localPreview(allowDiscordPublicImages: boolean) {
+  const discord = allowDiscordPublicImages ? " https://cdn.discordapp.com" : "";
+  const referrer = allowDiscordPublicImages ? '<meta name="referrer" content="no-referrer">' : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${discord}; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'">${referrer}</head><body id="${ISOLATED_MARKER}"></body></html>`;
+}
 
 function viewportDimension(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.round(value)) : fallback;
 }
+
+export type ResponsivePreviewWidth = number | "fluid";
 
 // Render into a real viewport. CSS transforms only affect the visible scale;
 // they do not resize the stylesheet viewport inside the frame.
@@ -16,19 +22,23 @@ export function ResponsivePreview({
   scaleMode = "fit",
   motion = "system",
   isolated = false,
+  allowDiscordPublicImages = false,
   title,
   children,
 }: {
-  width: number;
+  width: ResponsivePreviewWidth;
   height?: number;
   scaleMode?: "fit" | "actual";
   motion?: "system" | "reduce";
   /** For editor fixtures; does not replace parent React fetch/action guards. */
   isolated?: boolean;
+  /** Only the editorial preview passes validated, public Discord profile media. */
+  allowDiscordPublicImages?: boolean;
   title?: string;
   children: ReactNode;
 }) {
-  const viewportWidth = viewportDimension(width, 768);
+  const fluid = width === "fluid";
+  const viewportWidth = typeof width === "number" ? viewportDimension(width, 768) : 768;
   const viewportHeight = viewportDimension(height, 640);
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
@@ -42,7 +52,7 @@ export function ResponsivePreview({
 
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || fluid) return;
     const measure = () => setAvailable(el.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") {
@@ -54,7 +64,7 @@ export function ResponsivePreview({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [fluid]);
 
   useEffect(() => {
     connectDocument(frame);
@@ -106,20 +116,21 @@ export function ResponsivePreview({
     return () => rule.remove();
   }, [previewDocument, motion]);
 
-  const scale = scaleMode === "fit"
+  const scale = !fluid && scaleMode === "fit"
     ? Math.min(1, (available && available > 0 ? available : viewportWidth) / viewportWidth)
     : 1;
   return (
-    <div ref={host} className={scaleMode === "fit" ? "w-full overflow-hidden" : "w-full overflow-auto"}>
-      <div className="relative" style={{ width: viewportWidth * scale, height: viewportHeight * scale }}>
+    <div ref={host} data-preview-width={fluid ? "fluid" : viewportWidth}
+      className={fluid || scaleMode === "fit" ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-auto"}>
+      <div className="relative mx-auto" style={{ width: fluid ? "100%" : viewportWidth * scale, height: viewportHeight * scale }}>
         <iframe
           ref={setFrame}
           onLoad={(event) => connectDocument(event.currentTarget)}
-          srcDoc={isolated ? LOCAL_PREVIEW : undefined}
+          srcDoc={isolated ? localPreview(allowDiscordPublicImages) : undefined}
           sandbox={isolated ? "allow-same-origin" : undefined}
-          title={title ?? (height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
+          title={title ?? (fluid ? "Public page preview at available width" : height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
           className="absolute left-0 top-0 origin-top-left border-0"
-          style={{ width: viewportWidth, height: viewportHeight, transform: `scale(${scale})` }}
+          style={{ width: fluid ? "100%" : viewportWidth, height: viewportHeight, transform: fluid ? undefined : `scale(${scale})` }}
         />
       </div>
       {previewDocument && createPortal(children, previewDocument.body)}

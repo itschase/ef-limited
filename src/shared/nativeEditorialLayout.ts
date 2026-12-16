@@ -7,6 +7,12 @@ export const nativeEditorialLayoutRoutes = {
 } as const;
 
 export type NativeEditorialLayoutPage = keyof typeof nativeEditorialLayoutRoutes;
+const aboutSecondaryRoots: readonly { id: string; kind: GraphNode["kind"] }[] = [
+  { id: "about-mission", kind: "rich_article" },
+  { id: "about-workflow", kind: "grid" },
+  { id: "about-architecture-disclaimer", kind: "grid" },
+  { id: "about-creator-credit", kind: "creator_contact" },
+];
 export interface NativeEditorialLayout {
   width?: "narrow" | "standard" | "wide";
   spacing?: "compact" | "standard" | "spacious";
@@ -34,14 +40,22 @@ export function getNativeEditorialLayoutAnchor(graph: SiteGraphDocument | undefi
       route.builtInKey !== page || route.documentId !== documentId || route.enabled !== true ||
       route.minAudience !== "anonymous") return;
   const doc = graph?.documents?.[documentId];
-  if (doc?.id !== documentId || doc.routeId !== routeId ||
-      !Array.isArray(doc.rootNodeIds) || !doc.rootNodeIds.includes(nodeId)) return;
-  const node = doc.nodes?.[nodeId];
-  if (!node || node.id !== nodeId || node.kind !== "heading" || node.parentId !== null || node.slotName !== "root" ||
-      node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted" ||
-      (node.visibleAudiences !== undefined &&
-        (!Array.isArray(node.visibleAudiences) || (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return;
-  return node;
+  if (doc?.id !== documentId || doc.routeId !== routeId || !Array.isArray(doc.rootNodeIds)) return;
+  const candidates: { id: string; kind: GraphNode["kind"] }[] = [{ id: nodeId, kind: "heading" }];
+  if (page === "about") candidates.push(...aboutSecondaryRoots);
+  const anchors = candidates.flatMap(({id, kind}) => {
+    if (!doc.rootNodeIds.includes(id)) return [];
+    const node = doc.nodes?.[id];
+    if (!node || node.id !== id || node.kind !== kind || node.parentId !== null || node.slotName !== "root" ||
+        node.props?.visible === false ||
+        node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted" ||
+        (node.visibleAudiences !== undefined &&
+          (!Array.isArray(node.visibleAudiences) || (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return [];
+    return [node];
+  });
+  // Keep a previous authored anchor stable if the optional About header
+  // becomes visible again. The layout control never adds a visible node.
+  return anchors.find(node => sanitizeNativeEditorialLayout(node.props?.nativeEditorialLayout)) ?? anchors[0];
 }
 
 export function resolveNativeEditorialLayout(
@@ -53,7 +67,8 @@ export function resolveNativeEditorialLayout(
 
 export function projectNativeEditorialLayoutProps(graph: SiteGraphDocument, node: GraphNode): GraphNode["props"] {
   const candidate = (Object.keys(nativeEditorialLayoutRoutes) as NativeEditorialLayoutPage[])
-    .find(page => nativeEditorialLayoutRoutes[page].nodeId === node.id);
+    .find(page => nativeEditorialLayoutRoutes[page].nodeId === node.id ||
+      (page === "about" && aboutSecondaryRoots.some(root => root.id === node.id)));
   if (!candidate || getNativeEditorialLayoutAnchor(graph, candidate) !== node) return {};
   const layout = sanitizeNativeEditorialLayout(node.props?.nativeEditorialLayout);
   return layout ? { nativeEditorialLayout: layout } : {};

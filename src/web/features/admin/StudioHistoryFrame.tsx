@@ -1,0 +1,34 @@
+import type { MouseEvent, ReactNode } from "react";
+import { ResponsivePreview } from "@/components/common/ResponsivePreview";
+import { WebsiteBoundary, WebsitePreviewContext } from "@/components/layout/WebsiteBoundary";
+import type { SiteContentConfig } from "../../../shared/siteContent";
+import type { StudioHistoryFrame as FrameOptions } from "./StudioWorkspace";
+
+function blockExternalAction(event: MouseEvent<HTMLDivElement>) {
+  const target = event.target as Element | null;
+  if (!target?.closest?.("a, area")) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+/** The iframe has no network connections; data hooks stay in the owning app.
+ * Local filter/gallery interactions are allowed, but links and form sends are not. */
+export function StudioHistoryFrame({ children, site, frame, detail, title, allowDiscordPublicImages }: {
+  children: ReactNode;
+  site: SiteContentConfig;
+  frame: FrameOptions;
+  detail?: boolean;
+  title?: string;
+  allowDiscordPublicImages?: boolean;
+}) {
+  return <ResponsivePreview title={title ?? (detail ? "Native vehicle detail preview" : "Native History page preview")}
+    width={frame.width} height={frame.height} motion={frame.motion} scaleMode={frame.scale} isolated allowDiscordPublicImages={allowDiscordPublicImages}>
+    <WebsitePreviewContext.Provider value={site}>
+      <div onClickCapture={blockExternalAction} onAuxClickCapture={blockExternalAction}
+        onContextMenuCapture={blockExternalAction}
+        onSubmitCapture={event => { event.preventDefault(); event.stopPropagation(); }}>
+        <WebsiteBoundary>{children}</WebsiteBoundary>
+      </div>
+    </WebsitePreviewContext.Provider>
+  </ResponsivePreview>;
+}

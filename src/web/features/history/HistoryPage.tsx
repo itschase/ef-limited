@@ -1,6 +1,9 @@
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { projectStudioFeatureListings } from "../../../shared/studioFeaturePreviewData";
+import { normalizeHistorySearch } from "../../../shared/historySearch";
+import type { AudienceRole } from "../../../shared/pageGraph";
 import { useQuery } from "@tanstack/react-query";
 import {
   Link,
@@ -18,7 +21,7 @@ import {
   PublicHistoryDetailResponse,
 } from "@/lib/api";
 import { useSession } from "@/features/auth/useAuthActions";
-import { AppShell } from "@/components/layout/AppShell";
+import { AppShell, HistorySignInGate, WorkspacePageBody } from "@/components/layout/AppShell";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { VehicleCard } from "@/components/listings/VehicleCard";
 import { VehicleDetailCard } from "@/components/listings/VehicleDetailCard";
@@ -30,9 +33,59 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+type HistoryFilters = ReturnType<typeof normalizeHistorySearch>;
+type HistoryPresentation = ReturnType<typeof resolveHistoryNativePresentation>;
+type ReadOnlyShell = ComponentProps<typeof PublicLayout>["readOnlyPreview"];
+
 export function HistoryPage() {
+  const navigate = useNavigate();
+  const params = useParams({ strict: false }) as { packageId?: string };
+  const activePackageId = params.packageId?.trim() || "";
+  const filters = useSearch({ from: "/history" });
+  const onNavigate = useCallback((id: string, search: HistoryFilters, replace?: boolean) => {
+    if (id) void navigate({ to: "/history/$packageId", params: { packageId: id }, search, replace });
+    else void navigate({ to: "/history", search, replace });
+  }, [navigate]);
+  return <HistorySurface activePackageId={activePackageId} showDetail={Boolean(activePackageId)} filters={filters} onNavigate={onNavigate} />;
+}
+
+export function HistoryStudioReference({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }: {
+  audience: AudienceRole;
+  packageId?: string;
+  isDetail?: boolean;
+  historyPresentation: HistoryPresentation;
+  readOnlyShell?: ReadOnlyShell;
+  publicOrigin?: string;
+}) {
+  return <HistoryStudioSession key={(isDetail ? "detail:" : "browse:") + (packageId ?? "")}
+    {...{ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }} />;
+}
+
+function HistoryStudioSession({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }: {
+  audience: AudienceRole;
+  packageId?: string;
+  isDetail?: boolean;
+  historyPresentation: HistoryPresentation;
+  readOnlyShell?: ReadOnlyShell;
+  publicOrigin?: string;
+}) {
+  const [view, setView] = useState(() => ({
+    id: packageId?.trim() || "", detail: Boolean(isDetail || packageId), filters: normalizeHistorySearch({}),
+  }));
+  const onNavigate = useCallback((id: string, filters: HistoryFilters) => setView({ id, detail: Boolean(id), filters: normalizeHistorySearch(filters) }), []);
+  return <HistorySurface activePackageId={view.id} showDetail={view.detail} filters={view.filters} onNavigate={onNavigate}
+    studio={{ audience, historyPresentation, readOnlyShell: readOnlyShell ?? {}, publicOrigin }} />;
+}
+
+function HistorySurface({ activePackageId, showDetail, filters, onNavigate, studio }: {
+  activePackageId: string;
+  showDetail: boolean;
+  filters: HistoryFilters;
+  onNavigate: (id: string, search: HistoryFilters, replace?: boolean) => void;
+  studio?: { audience: AudienceRole; historyPresentation: HistoryPresentation; readOnlyShell: NonNullable<ReadOnlyShell>; publicOrigin?: string };
+}) {
   const { site: siteCopy, presentation } = useSitePresentation();
-  const history = resolveHistoryNativePresentation(presentation?.source, presentation?.graph);
+  const history = studio?.historyPresentation ?? resolveHistoryNativePresentation(presentation?.source, presentation?.graph);
   const { browse, detail } = history;
   const detailBackLabel = detail("history-detail-back","label");
   const archiveCopy = (isDetail: boolean) => {
@@ -40,31 +93,23 @@ export function HistoryPage() {
     const id = isDetail ? "history-detail-archive-notice" : "history-archive-notice";
     return { title: get(id,"sectionTitle"), message: get(id,"sectionSubtitle"), retryLabel: get(id + "-retry","label") };
   };
-  const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { packageId?: string };
-  const activePackageId = params.packageId ? params.packageId.trim() : "";
-
   const { data: session, isLoading: isSessionLoading } = useSession();
-  const filters = useSearch({ from: "/history" });
   const { q: search, status, page } = filters;
   const [searchInput, setSearchInput] = useState(search);
   useEffect(() => setSearchInput(search), [search]);
   useEffect(() => {
     if (searchInput === search) return;
     const timer = window.setTimeout(
-      () =>
-        void navigate({
-          to: activePackageId ? "/history/$packageId" : "/history",
-          params: { packageId: activePackageId },
-          search: { ...filters, q: searchInput, page: 1 },
-          replace: true,
-        }),
+      () => onNavigate(activePackageId, { ...filters, q: searchInput, page: 1 }, true),
       350,
     );
     return () => window.clearTimeout(timer);
-  }, [searchInput, search, status, page, activePackageId, navigate]);
+  }, [searchInput, search, status, page, activePackageId, onNavigate]);
 
-  const isAuthenticated = Boolean(session?.user);
+  const isAuthenticated = Boolean(session?.user) && (!studio || studio.audience !== "anonymous");
+  const sessionLoading = (!studio || studio.audience !== "anonymous") && isSessionLoading;
+  const Workspace = studio ? WorkspacePageBody : AppShell;
+  const isAdmin = !studio && Boolean(session?.user?.isAdmin);
 
   const queryParams = new URLSearchParams({
     q: search,
@@ -74,7 +119,7 @@ export function HistoryPage() {
   });
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ["history", search, status, page],
+    queryKey: studio ? ["studio-history", isAuthenticated ? session?.user?.id : "anonymous", search, status, page] : ["history", search, status, page],
     queryFn: () =>
       apiFetch<HistoryResponse>(`/api/history?${queryParams.toString()}`),
     enabled: isAuthenticated,
@@ -82,11 +127,13 @@ export function HistoryPage() {
   });
   const guestArchive = useQuery({
     ...homeListingsQuery,
-    enabled: Boolean(session?.archiveFallback && !isAuthenticated && !activePackageId),
+    enabled: Boolean(session?.archiveFallback && !isAuthenticated && !showDetail),
     refetchOnMount: "always",
   });
 
-  const items = data?.items || [];
+  const canonicalOrigin = studio?.publicOrigin || presentation?.publicOrigin || session?.publicOrigin;
+  const projectListings = (listings: ListingItem[], trustedOrigin = canonicalOrigin) => studio ? projectStudioFeatureListings(listings, trustedOrigin) : listings;
+  const items = studio && !isAuthenticated ? [] : projectListings(data?.items || []);
   const counts = data?.counts || { all: 0, inStock: 0, soldOut: 0 };
 
   const cachedListing = activePackageId
@@ -94,35 +141,28 @@ export function HistoryPage() {
     : null;
 
   const detailQuery = useQuery({
-    queryKey: ["public-history-detail", activePackageId],
+    queryKey: studio ? ["studio-history-detail", isAuthenticated ? session?.user?.id : "anonymous", activePackageId] : ["public-history-detail", activePackageId],
     queryFn: () =>
       apiFetch<PublicHistoryDetailResponse>(
         `/api/public/history/${encodeURIComponent(activePackageId)}`,
+        studio && !isAuthenticated ? { credentials: "omit", cache: "no-store" } : undefined,
       ),
-    enabled: Boolean(activePackageId),
+    enabled: Boolean(activePackageId) && (!studio || !sessionLoading),
     retry: false,
     refetchInterval: query => query.state.data?.archiveFallback ? 60_000 : false,
   });
 
-  const openInspect = (listing: ListingItem) => {
-    void navigate({
-      to: "/history/$packageId",
-      params: { packageId: listing.id },
-      search: filters,
-    });
-  };
-
-  const closeInspect = () => {
-    void navigate({ to: "/history", search: filters });
-  };
+  const openInspect = (listing: ListingItem) => onNavigate(listing.id, filters);
+  const closeInspect = () => onNavigate("", filters);
 
   // Expanded individual historical listing view (/history/{packageId})
-  if (activePackageId) {
-    const receivedListing = detailQuery.data?.listing;
+  if (showDetail) {
+    const rawListing = detailQuery.data?.listing;
+    const receivedListing = rawListing && projectListings([rawListing], detailQuery.data?.publicOrigin || canonicalOrigin)[0];
     const inspectedListing = receivedListing?.id === activePackageId ? receivedListing : cachedListing;
     const detailError = detailQuery.error as ApiError | Error | null;
     const isInvalidOrMissing =
-      detailError instanceof ApiError &&
+      !activePackageId || detailError instanceof ApiError &&
       (detailError.status === 400 || detailError.status === 404);
 
     const stateId = isInvalidOrMissing ? "history-detail-missing" : "history-detail-unavailable";
@@ -138,7 +178,7 @@ export function HistoryPage() {
         <>
           {detailQuery.data?.archiveFallback && <SavedArchiveNotice {...archiveCopy(true)} savedAt={detailQuery.data.archiveSavedAt} fetching={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} />}
           <VehicleDetailCard listing={inspectedListing} onClose={closeInspect} closeLabel={detailBackLabel}
-            isAdmin={Boolean(session?.user?.isAdmin)} historyPresentation={history} />
+            isAdmin={isAdmin} readOnly={Boolean(studio)} showMemberPrice={!studio || isAuthenticated} historyPresentation={history} />
         </>
       ) : (
         <div className="space-y-4">
@@ -154,20 +194,20 @@ export function HistoryPage() {
           <Card className="mx-auto max-w-2xl p-8 text-center">
             <AlertCircle className="mx-auto mb-3 h-10 w-10 text-red-400" />
             <h2 className="text-lg font-bold text-white">
-              {detailError instanceof ApiError && detailError.status === 400
+              {!activePackageId || detailError instanceof ApiError && detailError.status === 400
                 ? "Invalid Package ID"
                 : detail(stateId,"sectionTitle") ?? (isInvalidOrMissing ? "Historical Listing Not Found" : "Couldn’t load vehicle history")}
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
               {detail(stateId,"sectionSubtitle") ?? (detailError?.message ||
-                `We couldn’t find vehicle #${activePackageId} in the archive.`)}
+                (activePackageId ? `We couldn’t find vehicle #${activePackageId} in the archive.` : "Historical Listing Not Found"))}
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <Button asChild>
+              {studio ? <Button onClick={closeInspect}>{detail(stateId + "-return","label") ?? "Return to Drop History"}</Button> : <Button asChild>
                 <Link to="/history" search={filters}>
                   {detail(stateId + "-return","label") ?? "Return to Drop History"}
                 </Link>
-              </Button>
+              </Button>}
               {!isInvalidOrMissing && (
                 <Button
                   variant="outline"
@@ -186,29 +226,29 @@ export function HistoryPage() {
         </div>
       );
 
-    if (isSessionLoading) {
+    if (sessionLoading) {
       return (
         <div className="flex min-h-screen items-center justify-center bg-background text-muted-foreground">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <Outlet />
+          {!studio && <Outlet />}
         </div>
       );
     }
 
     if (isAuthenticated) {
       return (
-        <AppShell
+        <Workspace
           title={siteCopy.historyHeading}
           description={siteCopy.historyDescription}
         >
           {detailContent}
-          <Outlet />
-        </AppShell>
+          {!studio && <Outlet />}
+        </Workspace>
       );
     }
 
     return (
-      <PublicLayout>
+      <PublicLayout readOnlyPreview={studio?.readOnlyShell}>
         <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="mb-6 border-b border-border pb-4">
             <h1 className="text-2xl font-bold tracking-tight text-white">
@@ -220,7 +260,7 @@ export function HistoryPage() {
           </div>
           {detailContent}
         </div>
-        <Outlet />
+        {!studio && <Outlet />}
       </PublicLayout>
     );
   }
@@ -228,13 +268,13 @@ export function HistoryPage() {
   if (session?.archiveFallback && !isAuthenticated) {
     const archive = guestArchive.data?.archiveFallback ? guestArchive.data : null;
     return (
-      <PublicLayout>
+      <PublicLayout readOnlyPreview={studio?.readOnlyShell}>
         <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
           <h1 className="text-2xl font-bold">{browse("history-header","text") ?? "Limited Drop History"}</h1>
           <SavedArchiveNotice {...archiveCopy(false)} savedAt={archive?.archiveSavedAt} fetching={guestArchive.isFetching} onRetry={() => void guestArchive.refetch()} />
           {archive && (
             <div className="grid gap-6 sm:grid-cols-2">
-              {archive.listings.map(item => <VehicleCard key={item.id} listing={item} onInspect={openInspect} />)}
+              {projectListings(archive.listings).map(item => <VehicleCard key={item.id} listing={item} onInspect={openInspect} previewMode={Boolean(studio)} />)}
             </div>
           )}
         </div>
@@ -242,8 +282,11 @@ export function HistoryPage() {
     );
   }
 
+  if (studio && sessionLoading) return <div className="flex min-h-screen items-center justify-center bg-background text-muted-foreground"><div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" /></div>;
+  if (studio && !isAuthenticated) return <HistorySignInGate />;
+
   return (
-    <AppShell
+    <Workspace
       title={browse("history-header","text") ?? siteCopy.historyHeading}
       description={browse("history-header","description") ?? siteCopy.historyDescription}
     >
@@ -253,15 +296,7 @@ export function HistoryPage() {
         <Tabs
           value={status}
           onValueChange={(val) => {
-            void navigate({
-              to: "/history",
-              search: {
-                ...filters,
-                q: searchInput,
-                status: val as typeof status,
-                page: 1,
-              },
-            });
+            onNavigate("", { ...filters, q: searchInput, status: val as typeof status, page: 1 });
           }}
         >
           <TabsList className="h-auto flex-wrap">
@@ -323,13 +358,15 @@ export function HistoryPage() {
                 key={item.id}
                 listing={item}
                 onInspect={openInspect}
+                previewMode={Boolean(studio)}
+                showMemberPrice={!studio || isAuthenticated}
                 editImagesHref={
-                  session?.user?.isAdmin
+                  isAdmin
                     ? `/admin/images?listingId=${encodeURIComponent(item.id)}`
                     : undefined
                 }
                 editMetadataHref={
-                  session?.user?.isAdmin
+                  isAdmin
                     ? `/admin/metadata?listingId=${encodeURIComponent(item.id)}`
                     : undefined
                 }
@@ -348,10 +385,7 @@ export function HistoryPage() {
                   size="sm"
                   disabled={data.page <= 1}
                   onClick={() =>
-                    void navigate({
-                      to: "/history",
-                      search: { ...filters, page: Math.max(1, page - 1) },
-                    })
+                    onNavigate("", { ...filters, page: Math.max(1, page - 1) })
                   }
                 >
                   {browse("history-collection","previousPageLabel") ?? "Previous"}
@@ -361,10 +395,7 @@ export function HistoryPage() {
                   size="sm"
                   disabled={data.page >= data.totalPages}
                   onClick={() =>
-                    void navigate({
-                      to: "/history",
-                      search: { ...filters, page: page + 1 },
-                    })
+                    onNavigate("", { ...filters, page: page + 1 })
                   }
                 >
                   {browse("history-collection","nextPageLabel") ?? "Next"}
@@ -374,7 +405,7 @@ export function HistoryPage() {
           )}
         </>
       )}
-      <Outlet />
-    </AppShell>
+      {!studio && <Outlet />}
+    </Workspace>
   );
 }
