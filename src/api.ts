@@ -10,6 +10,7 @@ import { legalContentErrors } from "./shared/legalContent";
 import { notificationRoleRequest } from "./notificationRoleClient";
 import { approvedSiteFallback } from "./shared/approvedSite";
 import { readPublishedSite, readSiteState, ensureSiteState, editorBundle, publicationSummary, saveSiteDraft, publishSite, markSiteOperationalSync, SiteEditorError, projectPublicSite, publicSiteView } from "./publicSitePublication";
+import { publicLegacyCustomPages } from "./shared/routePolicy";
 import { isSameOriginMutation } from "./shared/requestSecurity";
 import { getEffectiveListingPrice, getListingPriceOverrides, setManualListingPrice } from "./listingPrices";
 import { normalizeListingPrice } from "./shared/listingPrice";
@@ -598,7 +599,15 @@ export async function handleApiRequest(
     const heartbeatInputs = await Promise.all([
       getMonitorStatus(env),
       compact ? getPresentationHeartbeat(env).then(summary => ({ ...summary, bundle: null }))
-        : getPresentationConfig(env).then(bundle => ({ version: bundle.version, minutes: bundle.pages?.site?.storeCheckIntervalMinutes, bundle })),
+        : Promise.all([getPresentationConfig(env), readPublishedSite(env).catch(() => undefined)]).then(([bundle, published]) => {
+          const pages = bundle.pages ?? DEFAULT_SITE_PAGES_CONFIG;
+          // Operational settings can lag publication. Only the active snapshot decides which legacy pages are public.
+          const activeGraph = published ? published.graph : bundle.graph;
+          const customPages = published === undefined ? [] : publicLegacyCustomPages(published?.pages ?? pages,
+            activeGraph?.isSyntheticSandbox ? undefined : activeGraph);
+          return { version: bundle.version, minutes: pages.site.storeCheckIntervalMinutes,
+            bundle: { ...bundle, pages: { ...pages, site: { ...pages.site, customPages } } } };
+        }),
       checkBotHealthSnapshot(env, false),
       savedMonitoring,
     ]).catch(error => {

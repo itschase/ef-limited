@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { fetchPublicHeartbeat } from "@/lib/api";
+import { fetchPublicHeartbeat, type HomeListingsResponse } from "@/lib/api";
 import { homeListingsQuery } from "@/lib/homeListings";
 import { useSiteContent } from "@/lib/useSiteContent";
 import { getStoreCheckIntervalMs } from "../../../shared/appConfig";
@@ -12,25 +12,35 @@ import type { PublicContentSection } from "../../../shared/pageSections";
 import { Card } from "@/components/ui/card";
 import { MonitoringDisplay, websiteTime } from "./MonitoringDisplay";
 
+export interface FeatureModuleReadState {
+  listings: { data?: HomeListingsResponse; isError: boolean };
+  heartbeat: { data?: Awaited<ReturnType<typeof fetchPublicHeartbeat>>; isError: boolean };
+}
+
 export function FeatureModule({
   section,
   previewMode,
+  readState,
 }: {
   section: PublicContentSection;
   previewMode?: boolean;
+  readState?: FeatureModuleReadState;
 }) {
   const site = useSiteContent();
-  const heartbeat = useQuery({
+  const heartbeatQuery = useQuery({
     queryKey: ["public-status"],
     queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
     staleTime: 30_000,
     refetchInterval: previewMode ? false : 45_000,
     refetchOnWindowFocus: false,
+    ...(readState ? { enabled: false as const } : {}),
   });
-  const listings = useQuery({
+  const listingsQuery = useQuery({
     ...homeListingsQuery,
-    enabled: section.kind === "latest_drops",
+    enabled: !readState && section.kind === "latest_drops",
   });
+  const heartbeat = readState?.heartbeat ?? heartbeatQuery;
+  const listings = readState?.listings ?? listingsQuery;
   const known = listings.data?.listings;
   const values = {
     site_title: "Everfall Limited Watcher",

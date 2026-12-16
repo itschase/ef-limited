@@ -1149,3 +1149,52 @@ test("Features appearance remains private until publication, preserves core cont
   assert.deepEqual(restored.hero, before.hero);
   assert.equal(restored.source, before.source);
 });
+
+test("public metadata never brings back a legacy page shadowed by a hidden graph route", async () => {
+  const { publicSiteView, projectPublicSite } = await import("../../publicSitePublication");
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const bundle = createDefaultPresentationConfig();
+  bundle.pages!.site.customPages = ["allowed", "legacy-only", "disabled", "restricted", "ambiguous"].map(slug => ({
+    id: slug, slug, enabled: true, title: "Fixture " + slug, description: "Fixture body " + slug, sections: [],
+  }));
+  const graph = migratePresentationToGraph(bundle);
+  delete graph.routes["route-custom-legacy-only"];
+  graph.routes["route-custom-restricted"].minAudience = "member";
+  graph.routes["route-custom-disabled"].enabled = false;
+  graph.routes["route-custom-ambiguous-twin"] = {
+    ...graph.routes["route-custom-ambiguous"], id: "route-custom-ambiguous-twin", path: "/PAGES/ambiguous/",
+  };
+  const original = projectPublicSite({ ...bundle, graph });
+  const baseCopy = JSON.stringify(original.pages.site.customPages);
+  const view = publicSiteView(original);
+  assert.deepEqual(view.pages.site.customPages.map(page => page.slug), ["allowed", "legacy-only"]);
+  assert.equal(JSON.stringify(original.pages.site.customPages), baseCopy);
+  assert.equal(JSON.stringify(view).includes("Fixture body restricted"), false);
+  assert.equal(JSON.stringify(view).includes("Fixture body disabled"), false);
+  assert.deepEqual(publicSiteView(projectPublicSite(bundle)).pages.site.customPages, bundle.pages!.site.customPages);
+});
+
+test("public presentation and legacy status agree on active custom-page visibility", async () => {
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const { bucket } = storage();
+  const db = createLocalD1();
+  try {
+    const env = { DB: db, MEDIA_BUCKET: bucket };
+    const bundle = createDefaultPresentationConfig();
+    bundle.pages!.site.customPages = ["visible", "hidden"].map(slug => ({
+      id: slug, slug, enabled: true, title: "Custom " + slug, description: "Body " + slug, sections: [],
+    }));
+    const graph = migratePresentationToGraph(bundle);
+    graph.routes["route-custom-hidden"].enabled = false;
+    await ensureSiteState(env, async () => ({ ...bundle, graph }));
+    for (const path of ["/api/public/presentation", "/api/public/status"]) {
+      const url = new URL("https://example.test" + path);
+      const response = await handleApiRequest(new Request(url), env, url);
+      assert.equal(response?.status, 200);
+      const body = await response!.json() as { pages: { site: { customPages: { slug: string }[] } } };
+      assert.deepEqual(body.pages.site.customPages.map(page => page.slug), ["visible"]);
+    }
+  } finally {
+    db.close();
+  }
+});

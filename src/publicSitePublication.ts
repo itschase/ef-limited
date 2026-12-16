@@ -25,6 +25,7 @@ import { getStateOnlyRootState, hasAudienceAccess, STATE_ONLY_ROOT_SLOT, type Gr
 import { PROVIDER_CAPABILITY_REGISTRY } from "./shared/dataBindings";
 import { collectChildSlotNames, resolveComponentDefinition, resolveSlotChildren } from "./shared/graphResolution";
 import { validateSiteGraph } from "./shared/pageGraphValidation";
+import { publicLegacyCustomPages } from "./shared/routePolicy";
 
 export const SITE_STATE_KEY = "website/editor-state-v1.json";
 const PREFIX = "website/revisions/";
@@ -359,16 +360,17 @@ function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
 
 export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
   const pages = currentPolicyCopy(content.pages);
+  const graph = content.graph && !content.graph.isSyntheticSandbox ? content.graph : undefined;
   return {
     ...content,
     pages: {
       ...pages,
       site: {
         ...pages.site,
-        customPages: pages.site.customPages.filter((page) => page.enabled),
+        customPages: publicLegacyCustomPages(pages, graph),
       },
     },
-    graph: content.graph && !content.graph.isSyntheticSandbox ? sanitizePublicGraph(content.graph) : undefined,
+    graph: graph ? sanitizePublicGraph(graph) : undefined,
   };
 }
 
