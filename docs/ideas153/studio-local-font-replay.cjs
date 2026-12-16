@@ -18,8 +18,7 @@ const frames='iframe[title^="Public page preview at"],iframe[title="Native Home 
 const widths=[375,768,1280];
 const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
 (async()=>{
- const {createServer}=await import('vite');
- const server=await createServer({configLoader:'runner',envFile:false,logLevel:'error',cacheDir:'node_modules/.vite-browser-font-witness',server:{host:'127.0.0.1',port,strictPort:true,hmr:false}});
+ const server=process.env.EF_FONT_BUILT==='1' ? createBuiltServer() : await createDevServer();
  let browser;
  try{
   await server.listen();
@@ -45,11 +44,32 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
    assert.deepEqual(await typography(native),expected,'working-native matches exact real public metrics');
    assert.deepEqual(await cardGeometry(native),expectedCards,'untouched Working Home card layout');
    const saved=await owner.page.getByRole('link',{name:'Open saved draft preview in a new tab'}).getAttribute('href');
-   await owner.page.getByRole('button',{name:'Compare',exact:true}).click();
+   let releaseStyles;
+   if(width===375){
+     const slowStyles=new Promise(resolve=>{releaseStyles=resolve;});
+     await owner.ctx.route('**/fixture/mobile-compare-delayed.css',async route=>{
+       if(route.request().frame().parentFrame()) await slowStyles;
+       await route.fulfill({contentType:'text/css',body:':root{--ef-test-compare-styles-ready:yes}'});
+     });
+   }
+   try{
+     if(releaseStyles) await owner.page.evaluate(()=>new Promise((resolve,reject)=>{
+       const link=document.createElement('link');
+       link.rel='stylesheet'; link.href='/fixture/mobile-compare-delayed.css';
+       link.onload=resolve; link.onerror=reject; document.head.append(link);
+     }));
+     await owner.page.getByRole('button',{name:'Compare',exact:true}).click();
+     if(releaseStyles) for(const name of ['Baseline native Home page','Draft native Home page']){
+       const frame=owner.page.locator('[aria-label="'+name+'"] iframe[data-preview-paint="waiting"]');
+       await frame.waitFor({state:'attached'});
+       assert.equal(await frame.evaluate(el=>getComputedStyle(el).visibility),'hidden',name+' waits for copied styles before paint');
+     }
+   }finally{releaseStyles?.();}
    for(const name of ['Baseline native Home page','Draft native Home page']){
      const pane=owner.page.locator('[aria-label="'+name+'"]').locator('iframe').contentFrame();
      assert.deepEqual(await typography(pane),expected,name+' loads the same font and uses the same measured viewport and geometry');
      assert.deepEqual(await cardGeometry(pane),expectedCards,name+' matches release-card geometry');
+     assert.equal(await owner.page.locator('[aria-label="'+name+'"] iframe').getAttribute('data-preview-paint'),'ready',name+' did not use the timeout or stylesheet fallback');
      if(width===375){
        const styles='ef-preview-styles > style, ef-preview-styles > link[rel=stylesheet]';
        const count=await pane.locator(styles).count();
@@ -134,6 +154,31 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
  }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
+async function createDevServer(){
+ const {createServer}=await import('vite');
+ return createServer({configLoader:'runner',envFile:false,logLevel:'error',cacheDir:'node_modules/.vite-browser-font-witness',server:{host:'127.0.0.1',port,strictPort:true,hmr:false}});
+}
+function createBuiltServer(){
+ const fs=require('node:fs'), path=require('node:path'), http=require('node:http');
+ const root=path.resolve(__dirname,'../../dist/client');
+ assert.ok(fs.existsSync(path.join(root,'index.html')),'Run the build before the compiled witness.');
+ const types={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff2':'font/woff2','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png'};
+ const server=http.createServer((req,res)=>{
+  const url=new URL(req.url,origin);
+  let file=path.resolve(root,'.'+url.pathname);
+  if(file!==root&&!file.startsWith(root+path.sep))return res.writeHead(400).end();
+  if(!fs.existsSync(file)||!fs.statSync(file).isFile()){
+   if(path.extname(url.pathname))return res.writeHead(404).end();
+   file=path.join(root,'index.html');
+  }
+  res.setHeader('Content-Type',types[path.extname(file)]??'application/octet-stream');
+  if(req.method==='HEAD')return res.end();
+  fs.createReadStream(file).pipe(res);
+ });
+ return {listen:()=>new Promise((resolve,reject)=>{
+  server.once('error',reject);server.listen(port,'127.0.0.1',resolve);
+ }),httpServer:server,close:()=>new Promise(resolve=>server.close(resolve))};
+}
 async function cardGeometry(scope){
  const track=scope.locator(carousel);
  await track.locator(':scope > div').nth(2).waitFor();
