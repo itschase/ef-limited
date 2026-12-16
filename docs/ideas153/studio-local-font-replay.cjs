@@ -11,7 +11,7 @@ bundle.pages.home.showCommunity=false;
 const sample='Label Home 2026: quick WAVE and www';
 const paths={sans:'/assets/fonts/plus-jakarta-sans-latin.woff2',mono:'/assets/fonts/jetbrains-mono-latin.woff2'};
 const frames='iframe[title^="Public page preview at"],iframe[title="Native Home page preview"]';
-const width=375;
+const widths=[375,768,1280];
 const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
 (async()=>{
  const {createServer}=await import('vite');
@@ -27,27 +27,27 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
     assert.equal(data.toString('ascii',0,4),'wOF2','real WOFF2 binary, not HTML/placeholder');
   }
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  for(const width of (process.env.EF_FONT_EDGE_ONLY?[]:widths)){
   const live=await open(browser,'/',width,{label:'public'}),owner=await open(browser,'/admin/pages?mode=studio&studioRoute=route-home',1440,{label:'editor',owner:true});
   try{
-   await owner.page.getByTitle('Mobile 375px',{exact:true}).click();
+   if(width===1280) await owner.page.getByLabel('Desktop width',{exact:true}).selectOption('1280');
+   else await owner.page.getByTitle(width===375?'Mobile 375px':'Tablet 768px',{exact:true}).click();
    const native=owner.page.frameLocator(frames);
    await native.locator('main').waitFor();
    const expected=await typography(live.page);
-   assertBaseline(expected);
+   assertBaseline(expected,width);
    assert.deepEqual(await typography(native),expected,'working-native matches exact real public metrics');
    const saved=await owner.page.getByRole('link',{name:'Open saved draft preview in a new tab'}).getAttribute('href');
    await owner.page.getByRole('button',{name:'Compare',exact:true}).click();
-   // Home Compare currently has outer-document HTML; compare real fonts,
-   // not viewport-dependent geometry, until true frame Compare lands.
-   const fontMetrics=({faces,family,widths,remoteLinks})=>({faces,family,widths,remoteLinks});
    for(const name of ['Baseline native Home page','Draft native Home page']){
-     const pane=owner.page.locator('[aria-label="'+name+'"]');
-     assert.deepEqual(fontMetrics(await typography(pane)),fontMetrics(expected),'Compare pane uses the same loaded faces and glyph widths');
+     const pane=owner.page.locator('[aria-label="'+name+'"]').locator('iframe').contentFrame();
+     assert.deepEqual(await typography(pane),expected,name+' loads the same font and uses the same measured viewport and geometry');
    }
    await owner.page.setViewportSize({width,height:950});
    await owner.page.goto(origin+saved,{waitUntil:'domcontentloaded'});
    await native.locator('main').waitFor();
    assert.deepEqual(await typography(native),expected,'private saved snapshot matches public font and layout');
+   if(width===375){
    const broken=await open(browser,'/',width,{label:'missing face',dropSans:true});
    try{
      const missingFace=await typography(broken.page);
@@ -58,17 +58,34 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
      assert.equal(missingFace.family,expected.family,'same computed CSS string is not proof of font parity');
      console.log('Loaded widths:',expected.widths.join(', '),'negative widths:',missingFace.widths.join(', '));
    }finally{await broken.ctx.close();}
+   }
    assert.deepEqual(mutation,[]);
    assert.deepEqual(externalFont,[]);
    assert.deepEqual(errors,[]);
    for(const label of ['public','editor'])for(const p of Object.values(paths))
      assert.ok(asset.some(e=>e[0]===label&&e[1]===p),label+' requested '+p);
-   console.log('PASS local WOFF2 buffers and loaded variable faces. Guest, 375px native, Compare and private saved metrics exact; missing-face control visibly differs. No external font traffic or writes.');
+   console.log('PASS local WOFF2, exact public/native/Compare/saved metrics at '+width+' CSS px; no external font traffic or writes.');
   }finally{await live.ctx.close();await owner.ctx.close();}
+  }
+  for(const width of (process.env.EF_FONT_EDGE_WIDTH?[Number(process.env.EF_FONT_EDGE_WIDTH)]:[320,2116])){
+    const live=await open(browser,'/',width,{label:'edge public'});
+    const saved=await open(browser,'/admin/pages?savedPreview=route-home',width,{label:'edge saved',owner:true});
+    try{
+      const expected=await typography(live.page);
+      assertBaseline(expected,width);
+      const savedFrame=saved.page.frameLocator(frames);
+      const observed=await typography(savedFrame);
+      assert.deepEqual(observed,expected,'fluid Saved width matches true public at '+width);
+      console.log('PASS exact public and fluid standalone Saved font/layout at '+width+' CSS px.');
+    }finally{await live.ctx.close();await saved.ctx.close();}
+  }
+  assert.deepEqual(mutation,[]);
+  assert.deepEqual(externalFont,[]);
+  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
-function assertBaseline(info){
+function assertBaseline(info,width){
  assert.equal(info.width,width);
  assert.match(info.family,/Plus Jakarta Sans/);
  assert.equal(info.remoteLinks,0);
@@ -80,7 +97,7 @@ function assertBaseline(info){
 async function typography(scope){
  const main=scope.locator('main');
  await main.waitFor();
- return main.evaluate(async (m,text)=>{
+ const measure=()=>main.evaluate(async (m,text)=>{
   const d=m.ownerDocument,w=d.defaultView,faceSpecs=[['Plus Jakarta Sans',400],['Plus Jakarta Sans',600],['Plus Jakarta Sans',800],['JetBrains Mono',400],['JetBrains Mono',600]];
   await d.fonts.ready;
   const faces=await Promise.all(faceSpecs.map(async ([family,weight])=>{
@@ -99,6 +116,17 @@ async function typography(scope){
    overflow:d.documentElement.scrollWidth>w.innerWidth,
   };
  },sample);
+ // Frame sandbox disables its timers. Poll the actual CSS geometry from
+ // the harness without enabling app scripts or accepting settled drift.
+ let previous='',stable=0;
+ const deadline=Date.now()+3000;
+ do{
+   const value=await measure(),next=JSON.stringify(value);
+   stable=next===previous?stable+1:0;previous=next;
+   if(stable>=3)return value;
+   await new Promise(r=>setTimeout(r,60));
+ }while(Date.now()<deadline);
+ throw new Error('Preview typography never settled.');
 }
 async function open(browser,path,viewport,opt){
  const ctx=await browser.newContext({viewport:{width:viewport,height:950},reducedMotion:'reduce',serviceWorkers:'block'});

@@ -179,6 +179,7 @@ Use four explicit labels in the route ledger: **legacy-native** (the real page o
 **Depends on:** R01–R02 for coverage and render identity. The pinned-font fix on preview is an input, not completion.
 
 **Evidence / gap to investigate first:** Brave measured native saved and live Home headings as 48px at 2116 CSS px but only live included the font stylesheet; matching CSS family strings can mask fallback. Experimental Loading was 36px at 1020 CSS px. Preview fonts subsequently passed a real-face test at 375px, but Home Compare still uses outer document panels, not independent same-width viewports. No-invite fixture revealed ~225px downstream Home drift.
+Candidate evidence update (2026-12-16): the earlier outer-document Compare observation is superseded for native Home and native error states by two isolated, equal-width frames. In the isolated candidate Home's real local WOFF2 faces, glyph advances and settled heading bounds match the unchanged public fixture at 375/768/1280 in Working, Published Compare and standalone Saved. The missing local font negative differs despite the same CSS family. Fluid desktop stage changes its actual viewport with available space (2120 to 968 in the fixture). R03 remains partial: custom/nested breakpoints, narrow zoom, full-route visual witness and an operator-facing scrollable diff are not yet verified.
 
 **Implementation prompt:**
 
