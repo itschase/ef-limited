@@ -85,9 +85,8 @@ import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
-import { StudioChangelogReference } from "./StudioPolicyReference";
+import { ChangelogStudioReference } from "@/features/changelog/ChangelogPage";
 import { StudioEditorialReference } from "./StudioEditorialReference";
-import type { PublicReleaseNote } from "../../../shared/releaseNotes";
 import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
@@ -1604,6 +1603,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               legacyPage={(page, source, audience, focusSection, viewportWidth, _nativeLayout, liveShapeGraph, frame) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
+                if (page === "changelog") {
+                  return <StudioHistoryFrame site={bundle.pages.site} frame={{ width: viewportWidth ?? "fluid", ...frame }}
+                    title="Native Changelog page preview">
+                    <ChangelogStudioReference audience={audience} site={bundle.pages.site} />
+                  </StudioHistoryFrame>;
+                }
                 if (page === "about" || page === "terms" || page === "privacy") {
                   return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
                     creator={editorialVisitor?.creatorProfile}
@@ -1636,15 +1641,6 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportScale={frame?.scale}
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
-                      />
-                    : page === "changelog" ? <StudioChangelogReference
-                        heading={bundle.pages.site.changelogHeading}
-                        description={bundle.pages.site.changelogDescription}
-                        isMember={audience !== "anonymous" && Boolean(legalPreviewSession?.user)}
-                        isAdmin={audience === "admin" && Boolean(legalPreviewSession?.user?.isAdmin)}
-                        entries={legalPreviewSession?.user
-                          ? queryClient.getQueryData<{ entries: PublicReleaseNote[] }>(["release-notes"])?.entries
-                          : undefined}
                       />
                     : <PublicLayout>
                       <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
