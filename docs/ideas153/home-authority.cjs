@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const { MONITOR_COPY } = require('../../src/shared/website.ts');
 const { createDefaultPresentationConfig } = require('../../src/shared/presentation.ts');
 const { migratePresentationToGraph } = require('../../src/shared/graphMigration.ts');
 const { projectPublicSite, publicSiteView } = require('../../src/publicSitePublication.ts');
@@ -31,7 +32,7 @@ const listings = Array.from({length:6}, (_,i) => ({id:String(8100001+i),name:'Fi
 const errors = [], forbidden = [];
 let graph = seal ? undefined : migratePresentationToGraph(active);
 const projection = () => publicSiteView(projectPublicSite({...active,graph}));
-async function open(browser, width, role='guest', route='/') {
+async function open(browser, width, role='guest', route='/', currentHeartbeat=heartbeat) {
   const page = await browser.newPage({viewport:{width,height:950},deviceScaleFactor:1,hasTouch:true,
     locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce',serviceWorkers:'block'});
   page.setDefaultTimeout(15000);
@@ -50,9 +51,9 @@ async function open(browser, width, role='guest', route='/') {
       {authenticated:true,user:{id:'123456789012345678',username:'Fixture',isAdmin:viewer==='owner'}}:
       p==='/api/admin/pages-editor'&&viewer==='owner'?{bundle:saved,activeBundle:active,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}:
       p==='/api/public/presentation'?{...projection(),source:'published',publicOrigin:origin}:
-      p==='/api/public/heartbeat'?heartbeat:
+      p==='/api/public/heartbeat'?currentHeartbeat:
       p==='/api/listing-prices'&&viewer==='member'?{prices:{8100001:{currency:'USD',amount:45.5}}}:
-      p==='/api/public/home-listings'||p==='/api/public/listings'?{...heartbeat,listings}:{};
+      p==='/api/public/home-listings'||p==='/api/public/listings'?{...currentHeartbeat,listings}:{};
     return r.fulfill({json});
   });
   await page.goto(origin+route,{waitUntil:'domcontentloaded',timeout:60000});
@@ -156,6 +157,48 @@ async function run(browser) {
     assert.deepEqual(errors,[]);
     await edited.page.context().close();
     console.log('PASS intentional projected Home edits: six cards, badges outside images, independently relocated schedule.');
+    // The native monitor card authoring layer must not change runtime cadence, resurrect
+    // explicitly removed cards, or disturb the collection when crossing release slots.
+    const unchanged = graph;
+    command(executeSetNativeHomeMonitoringInstances(graph,{instances:[
+      {...status,id:'ordered-status-a',placement:'beforeListings',label:'Fixture first status'},
+      {...schedule,placement:'end'},
+      {...status,id:'ordered-status-b',placement:'beforeListings',label:'Fixture second status'},
+      {...status,id:'hidden-status',placement:'beforeListings',label:'Never render this fixture',hidden:true},
+    ]}));
+    for (const width of [375,1280]) {
+      const run=await open(browser,width);
+      await run.page.waitForFunction(()=>document.querySelectorAll('[data-preview-region="vehicle-images"]').length===6);
+      const before=run.page.locator('[data-home-monitoring="beforeListings"]');
+      const end=run.page.locator('[data-home-monitoring="end"]');
+      const text=await before.innerText();
+      assert.match(text,/Fixture first status[\s\S]*Fixture second status/);
+      assert.doesNotMatch(await run.page.locator('main').first().innerText(),/Never render this fixture/);
+      assert.match(await end.innerText(),/Scheduled Store Check/);
+      assert.equal(await run.page.locator('[data-home-monitoring="afterListings"]').count(),0);
+      assert.ok(run.reads.includes('/api/public/heartbeat'));
+      assert.ok(!run.reads.includes('/api/listing-prices'));
+      await run.page.context().close();
+    }
+    const running = await open(browser,375,'guest','/',{
+      ...heartbeat, monitorHealth:{state:'verification_blocked',label:'Fixture blocked'},
+    });
+    const movedStatuses=running.page.locator('[data-home-monitoring="beforeListings"]');
+    await movedStatuses.getByText(MONITOR_COPY.blocked,{exact:true}).first().waitFor();
+    assert.equal(await movedStatuses.getByText(MONITOR_COPY.blocked,{exact:true}).count(),2);
+    assert.equal(await movedStatuses.getByText(MONITOR_COPY.healthy,{exact:true}).count(),0);
+    await running.page.context().close();
+    command(executeSetNativeHomeMonitoringInstances(graph,{instances:[]}));
+    const omitted=await open(browser,375);
+    await omitted.page.waitForFunction(()=>document.querySelectorAll('[data-preview-region="vehicle-images"]').length===6);
+    assert.equal(await omitted.page.locator('[data-home-monitoring]').count(),0);
+    assert.doesNotMatch(await omitted.page.locator('main').first().innerText(),/Scheduled Store Check|Store Monitoring/);
+    await omitted.page.context().close();
+    graph=unchanged;
+    assert.deepEqual(forbidden,[]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS native monitoring ordering, hidden card, final placement and explicit empty at isolated visitor routes.');
+
   }
 }
 (async()=>{

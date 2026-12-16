@@ -1283,3 +1283,43 @@ test("publication review recognizes a real Home badge move without treating lega
   assert.equal(changed?.nonPublishedChanges, 0);
   assert.equal(changed?.unverifiedChanges, 0);
 });
+
+test("Home monitoring nodes survive save and activation without changing copy or losing a newer draft on rollback", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
+  const { resolveNativeHomeMonitoring } = await import("../nativeHomePresentation");
+  const { defaultMonitoringInstances } = await import("../nativeMonitoring");
+  const { homeMonitoringNodeId } = await import("../homeMonitoringNodes");
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const publicRead = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { graph: typeof draftGraph; pages: object };
+  };
+  const original = await publicRead();
+  const instances = defaultMonitoringInstances();
+  const authored = executeSetNativeHomeMonitoringInstances(draftGraph, { instances });
+  assert.equal(authored.ok, true);
+  const id = homeMonitoringNodeId(instances[0].id);
+  const moved = executeMoveNode(authored.graph, { documentId: "doc-home", nodeId: id,
+    targetParentId: "home-telemetry", targetSlotName: "afterListings", targetIndex: 0 });
+  assert.equal(moved.ok, true, moved.error ?? "monitoring move failed");
+  const saved = await saveSiteDraft(env, baseline.revision, { graph: moved.graph });
+  const reopened = await readSiteState(env);
+  assert.equal(reopened?.state.draft.graph?.documents["doc-home"].nodes[id].slotName, "afterListings");
+  assert.deepEqual(await publicRead(), original);
+  const activated = await publishSite(env, saved.revision);
+  const published = await publicRead();
+  assert.equal(resolveNativeHomeMonitoring(published.graph)?.instances?.find(card => card.id === instances[0].id)?.placement, "afterListings");
+  assert.deepEqual(published.pages, original.pages);
+  const removed = executeSetNativeHomeMonitoringInstances(moved.graph, { instances: [] });
+  assert.equal(removed.ok, true);
+  const newer = await saveSiteDraft(env, activated.revision, { graph: removed.graph });
+  await publishSite(env, newer.revision, baseline.active.id);
+  const restored = await publicRead();
+  assert.deepEqual(restored.graph, original.graph);
+  assert.deepEqual(restored.pages, original.pages);
+  assert.deepEqual(resolveNativeHomeMonitoring((await readSiteState(env))?.state.draft.graph)?.instances, []);
+});

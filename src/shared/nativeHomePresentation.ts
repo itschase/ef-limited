@@ -1,3 +1,4 @@
+import { HOME_MONITORING_CODEC, readHomeMonitoringNodes } from "./homeMonitoringNodes";
 import { resolveNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
 import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
@@ -95,12 +96,22 @@ export function getNativeHomePresentationAnchor(graph: SiteGraphDocument | undef
   return node;
 }
 
+export function resolveNativeHomeMonitoring(graph: SiteGraphDocument | undefined): NativeHomeMonitoring | undefined {
+  const anchor = getNativeHomePresentationAnchor(graph, "monitoring");
+  if (!graph || !anchor) return;
+  const monitoring = sanitizeNativeHomeMonitoring(anchor.props?.nativeHomeMonitoring);
+  if (!Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)) return monitoring;
+  const { instances: _legacy, ...appearance } = monitoring ?? {};
+  const instances = readHomeMonitoringNodes(graph, anchor);
+  return instances !== undefined ? { ...appearance, instances } : Object.keys(appearance).length ? appearance : undefined;
+}
+
 export function resolveNativeHomePresentation(
   source: string | undefined, graph: SiteGraphDocument | undefined,
 ): NativeHomePresentation | undefined {
   if (source !== "published") return;
   const hero = sanitizeNativeHomeHero(getNativeHomePresentationAnchor(graph,"hero")?.props?.nativeHomeHero);
-  const monitoring = sanitizeNativeHomeMonitoring(getNativeHomePresentationAnchor(graph,"monitoring")?.props?.nativeHomeMonitoring);
+  const monitoring = resolveNativeHomeMonitoring(graph);
   const sections = resolveNativeHomeSections(graph);
   return hero || monitoring || sections ? { hero, monitoring, ...(sections ? { sections } : {}) } : undefined;
 }
@@ -111,7 +122,7 @@ export function projectNativeHomePresentationProps(graph: SiteGraphDocument, nod
     return hero ? { nativeHomeHero: hero } : {};
   }
   if (node.id === nativeHomePresentationAnchors.monitoring.nodeId && getNativeHomePresentationAnchor(graph,"monitoring") === node) {
-    const monitoring = sanitizeNativeHomeMonitoring(node.props?.nativeHomeMonitoring);
+    const monitoring = resolveNativeHomeMonitoring(graph);
     return monitoring ? { nativeHomeMonitoring: monitoring } : {};
   }
   return {};

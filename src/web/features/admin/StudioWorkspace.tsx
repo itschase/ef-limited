@@ -70,7 +70,7 @@ import { StudioNativeFeaturesControls } from "./StudioNativeFeaturesControls";
 import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
 import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
 import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
-import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
+import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
 import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
 import type { HomePageContentConfig } from "../../../shared/presentation";
@@ -1781,7 +1781,7 @@ export function StudioWorkspace({
             const anchor = getStudioNativeHomeAnchor(workingGraph, group);
             if (!anchor) return null;
             const monitoring = group === "monitoring"
-              ? sanitizeNativeHomeMonitoring(anchor.props[nativeHomePresentationAnchors.monitoring.prop])
+              ? resolveNativeHomeMonitoring(workingGraph)
               : undefined;
             const values = group === "hero" ? sanitizeNativeHomeHero(anchor.props[nativeHomePresentationAnchors.hero.prop])
               : group === "monitoring" ? monitoring

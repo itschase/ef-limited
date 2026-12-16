@@ -1,3 +1,4 @@
+import { HOME_MONITORING_CODEC, HOME_MONITORING_DOC, HOME_MONITORING_NODE, isHomeMonitoringCard, isHomeMonitoringSlot } from "./homeMonitoringNodes";
 import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, getHomeReleaseCardTemplate, isCanonicalHomeReleaseBadge, isHomeReleaseBadgeSlot } from "./homeReleasePresentation";
 import type { GraphNode, RouteManifestEntry, SiteGraphDocument } from "./pageGraph";
 import { resolveComponentDefinition } from "./graphResolution";
@@ -120,6 +121,18 @@ export function validatePlacement(
 
   const slotName = targetParentId === null ? "root" : input.targetSlotName || "default";
   const ignored = new Set(input.ignoreExistingNodeIds || []);
+
+  const monitoringSlot = doc.id === HOME_MONITORING_DOC && targetParentId === HOME_MONITORING_NODE &&
+    isHomeMonitoringSlot(slotName);
+  const activeMonitoringSlot = monitoringSlot && targetParent?.props[HOME_MONITORING_CODEC] === 1;
+  const monitoringCards = (input.candidateSubtreeNodes ?? input.incomingRootNodes).filter(isHomeMonitoringCard);
+  if ((monitoringSlot || monitoringCards.length) &&
+      !(activeMonitoringSlot && monitoringCards.length === 1 && input.incomingRootNodes.length === 1 &&
+        input.incomingRootNodes[0] === monitoringCards[0] &&
+        doc.nodes[monitoringCards[0].id] === monitoringCards[0] && ignored.has(monitoringCards[0].id))) {
+    return { valid: false, code: "NATIVE_HOME_MONITORING_SCOPE",
+      error: "Move the existing monitoring card between its own Home placements." };
+  }
 
   const homeBadgeParent = doc.id === HOME_RELEASE_DOCUMENT && targetParentId === HOME_RELEASE_TEMPLATE;
   const customBadgeSlot = slotName !== "badge" && isHomeReleaseBadgeSlot(slotName);

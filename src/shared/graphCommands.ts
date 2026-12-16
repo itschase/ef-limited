@@ -6,6 +6,7 @@ import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_TEMPLATE, homeReleaseBadgeSlotFor
 import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { getNativeHomeSectionDocument, sanitizeNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
+import { HOME_MONITORING_CODEC, homeMonitoringNodeId, isHomeMonitoringCard, makeHomeMonitoringCard } from "./homeMonitoringNodes";
 import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
@@ -1253,15 +1254,31 @@ export function executeSetNativeHomeMonitoringInstances(graph: SiteGraphDocument
   if (instances !== null && authored === undefined) {
     return { ok: false, graph, selectedNodeId, error: "Choose valid monitoring card placements." };
   }
-  if (JSON.stringify(current.instances) === JSON.stringify(authored)) return { ok: true, graph, selectedNodeId };
+  const doc = graph.documents[HOME_RELEASE_DOCUMENT];
+  const owned = Object.values(doc.nodes).filter(isHomeMonitoringCard);
+  if (Object.hasOwn(anchor.props, HOME_MONITORING_CODEC) && anchor.props[HOME_MONITORING_CODEC] !== 1)
+    return { ok: false, graph, selectedNodeId, error: "This monitoring layout requires a newer editor." };
+  if (authored === undefined && !Object.hasOwn(anchor.props, HOME_MONITORING_CODEC) && current.instances === undefined)
+    return { ok: true, graph, selectedNodeId };
+  const ids = (authored ?? []).map(card => homeMonitoringNodeId(card.id));
+  if (ids.some(id => Object.hasOwn(doc.nodes, id) && !isHomeMonitoringCard(doc.nodes[id])))
+    return { ok: false, graph, selectedNodeId, error: "A monitoring card identity is already in use." };
   const next = cloneGraph(graph);
-  const node = next.documents[HOME_RELEASE_DOCUMENT].nodes[anchor.id];
-  if (authored === undefined) delete current.instances;
-  else current.instances = authored;
+  const nodes = next.documents[HOME_RELEASE_DOCUMENT].nodes;
+  const node = nodes[anchor.id];
+  for (const old of owned) delete nodes[old.id];
+  delete current.instances;
+  if (authored === undefined) delete node.props[HOME_MONITORING_CODEC];
+  else {
+    node.props[HOME_MONITORING_CODEC] = 1;
+    authored.forEach((card, order) => { nodes[ids[order]] = makeHomeMonitoringCard(card, order); });
+  }
   if (Object.keys(current).length) node.props[prop] = current;
   else delete node.props[prop];
+  const selection = selectedNodeId && owned.some(old => old.id === selectedNodeId) && !ids.includes(selectedNodeId)
+    ? node.id : selectedNodeId;
   return makeCommandResult("Edit Home monitoring cards", HOME_RELEASE_DOCUMENT, graph, next,
-    [node.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
+    [node.id, ...new Set([...owned.map(old => old.id), ...ids])], [HOME_RELEASE_DOCUMENT], selectedNodeId, selection);
 }
 
 export function executeSetNativeHomeSections(graph: SiteGraphDocument, params: {
