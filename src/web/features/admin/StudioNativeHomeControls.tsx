@@ -34,6 +34,7 @@ const monitoring: readonly Field[] = [
   { key: "noCheck", label: "No check recorded label", maxLength: 160 },
 ];
 const cards: readonly Field[] = [
+  { key: "homeReleaseMediaFocus", label: "Vehicle image focal position", options: ["center", "top", "bottom", "left", "right"] },
   { key: "homeReleaseMediaFit", label: "Vehicle image fit", options: ["cover", "contain"] },
   { key: "homeReleaseCardDensity", label: "Release card spacing", options: ["compact", "comfortable"] },
   { key: "homeReleaseMobileCardDensity", label: "Release card spacing on mobile", options: ["compact", "comfortable"] },

@@ -18,7 +18,7 @@ import {
   apiFetch,
 } from "@/lib/api";
 import { formatLocalDateTime } from "@/lib/utils";
-import { ADMIN_OVERVIEW_KEY, useAdminOverview } from "./useAdminOverview";
+import { useAdminOverview, useAdminOverviewScope } from "./useAdminOverview";
 import { AppShell } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,8 +47,13 @@ import {
 } from "@/components/ui/tooltip";
 
 export function AdminServersPage() {
+  const { accountId } = useAdminOverviewScope();
+  return <AdminServersPageContent key={accountId ?? "no-admin"} />;
+}
+
+function AdminServersPageContent() {
   const queryClient = useQueryClient();
-  const { data, error, isLoading, isFetching } = useAdminOverview();
+  const { data, error, isLoading, isFetching, overviewKey, overviewAccountId } = useAdminOverview();
   const [search, setSearch] = useState("");
   const [serverPage, setServerPage] = useState(1);
   const serverPageSize = 10;
@@ -86,14 +91,14 @@ export function AdminServersPage() {
   const refreshLock = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const forceRefresh = async () => {
-    if (refreshLock.current) return;
+    if (!overviewAccountId || refreshLock.current) return;
     refreshLock.current = true;
     setRefreshing(true);
     try {
       const fresh = await apiFetch<AdminOverviewResponse>(
         "/api/admin/overview?refresh=1",
       );
-      queryClient.setQueryData(ADMIN_OVERVIEW_KEY, fresh);
+      queryClient.setQueryData(overviewKey, fresh);
       toast.success("Refreshed connected Discord servers");
     } catch (err: any) {
       toast.error(err?.message || "Failed to refresh servers.");

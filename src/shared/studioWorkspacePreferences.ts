@@ -50,7 +50,7 @@ export const studioDisclosureIds = [
   "features", "features-header", "features-previews", "features-workflow", "features-metadata_demo",
   "features-galleries", "features-widget_showcase", "features-archive_showcase", "features-server_controls",
   "features-capabilities", "features-slash_commands", "features-cta",
-  "editorial-layout", "state-controls", "shared-shell", "shell-headerNodeIds", "shell-footerNodeIds",
+  "editorial-layout", "dashboard-summary", "state-controls", "shared-shell", "shell-headerNodeIds", "shell-footerNodeIds",
 ] as const;
 export type StudioDisclosureId = typeof studioDisclosureIds[number];
 export type StudioDisclosures = Partial<Record<StudioDisclosureId, boolean>>;

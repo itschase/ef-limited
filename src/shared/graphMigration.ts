@@ -1639,7 +1639,8 @@ export function migratePresentationToGraph(
     },
   };
 
-  return {
+  // A migrated document must not share mutable legacy settings.
+  return structuredClone({
     schemaVersion: 2,
     documentRevision: 1,
     rendererCapabilityVersion: 2,
@@ -1678,7 +1679,7 @@ export function migratePresentationToGraph(
     errorVariants,
     migrationLedger: ledger,
     sourceLegacyDigest: deterministicDigest({ hero, pages }),
-  };
+  } satisfies SiteGraphDocument);
 }
 
 export function extractRouteTextAtoms(

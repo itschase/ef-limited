@@ -10,6 +10,7 @@ import { projectNativeFeaturesPresentationProps } from "./nativeFeaturesPresenta
 import { PUBLIC_SHELL_ID, projectPublicNativeShellProps } from "./nativePublicShell";
 import { getStateOnlyRootState, hasAudienceAccess, STATE_ONLY_ROOT_SLOT, type GraphNode, type SiteGraphDocument } from "./pageGraph";
 import { PROVIDER_CAPABILITY_REGISTRY } from "./dataBindings";
+import { projectGraphMediaPlacement } from "./graphMediaPlacement";
 import { collectChildSlotNames, resolveComponentDefinition, resolveSlotChildren } from "./graphResolution";
 import type { HomePageContentConfig } from "./presentation";
 
@@ -155,6 +156,7 @@ export function projectVisitorGraph(graph: SiteGraphDocument, home: HomePageCont
       containerRules: publicStyles(node.containerRules), interactionStyles: publicStyles(node.interactionStyles),
       props: {
         ...publicProps(node.props),
+        ...projectGraphMediaPlacement(node),
         ...projectNativeEditorialLayoutProps(graph, node),
         ...projectNativeErrorLayoutProps(graph, node),
         ...projectNativeHomePresentationProps(graph, node),

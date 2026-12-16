@@ -180,11 +180,14 @@ export function projectRecordForAudience<T extends Record<string, unknown>>(
 }
 
 export function isQueryPermittedForAudience(
-  binding: Pick<DataBindingSpec, "providerId" | "sortKey" | "filters" | "fieldPath">,
+  binding: Pick<DataBindingSpec, "providerId" | "sortKey" | "filters" | "fieldPath" | "requiredAudience">,
   audience: AudienceRole,
 ): { allowed: boolean; reason?: string } {
   const provider = PROVIDER_CAPABILITY_REGISTRY[binding.providerId];
   if (!provider) return { allowed: false, reason: "Unknown data provider." };
+  if (!hasAudienceAccess(audience, binding.requiredAudience)) {
+    return { allowed: false, reason: "This collection requires an authorized viewer." };
+  }
 
   if (binding.fieldPath) {
     const field = provider.fields[binding.fieldPath];
@@ -218,11 +221,13 @@ export function isQueryPermittedForAudience(
         reason: `Filter field "${filter.field}" is not permitted on ${provider.label}.`,
       };
     }
-    const minAud = filter.minimumAudience || field?.minimumAudience || "anonymous";
-    if (!hasAudienceAccess(audience, minAud)) {
+    const unmetAudience = [field?.minimumAudience, filter.minimumAudience].find(
+      (minimum) => minimum !== undefined && !hasAudienceAccess(audience, minimum),
+    );
+    if (unmetAudience !== undefined) {
       return {
         allowed: false,
-        reason: `Filter on "${filter.field}" is restricted to ${minAud} viewers.`,
+        reason: `Filter on "${filter.field}" is restricted to ${unmetAudience} viewers.`,
       };
     }
   }
@@ -404,12 +409,20 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
     };
   }
 
-  const pageSize = Math.max(1, Math.min(48, binding.limit ?? 12));
+  const provider = PROVIDER_CAPABILITY_REGISTRY[binding.providerId];
+  const limit = typeof binding.limit === "number" && Number.isFinite(binding.limit) ? Math.trunc(binding.limit) : 12;
+  // Keep the existing shared ceiling as well as each provider's narrower budget.
+  const pageSize = Math.max(1, Math.min(48, provider.maxPageSize, limit));
+  const defaultField = provider.fields.detectedAt;
+  const sortKey = binding.sortKey || (
+    defaultField?.sortable && hasAudienceAccess(audience, defaultField.minimumAudience) ? defaultField.key : null
+  );
+  const sortValue = (record: T) => sortKey === null ? undefined : record[sortKey];
   const pinIds = Array.isArray(binding.pinnedIds) ? binding.pinnedIds : [];
   const querySig = {
     providerId: binding.providerId,
     pinnedIds: pinIds,
-    sortKey: binding.sortKey || "detectedAt",
+    sortKey,
     sortDir: binding.sortDir || "desc",
     filters: binding.filters || [],
     limit: pageSize,
@@ -440,11 +453,10 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
   }
 
   // Computed remainder excludes pinned IDs so pins never duplicate in continuation
-  const sortKey = binding.sortKey || "detectedAt";
   const sortDir: 1 | -1 = binding.sortDir === "asc" ? 1 : -1;
   const computedRemainder = filteredAuthorized
     .filter((r) => !seenIds.has(r.id))
-    .sort((a, b) => compareSortKeysAndId(a[sortKey], a.id, b[sortKey], b.id, sortDir));
+    .sort((a, b) => compareSortKeysAndId(sortValue(a), a.id, sortValue(b), b.id, sortDir));
 
   let slice: T[] = [];
   let hasMore = false;
@@ -454,7 +466,7 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
     // Keyset continuation: skip any item <= (lastSortValue, lastId) even if new records inserted ahead
     const remainderTail = computedRemainder.filter(
       (item) =>
-        compareSortKeysAndId(item[sortKey], item.id, cursor.lastSortValue, cursor.lastId!, sortDir) > 0,
+        compareSortKeysAndId(sortValue(item), item.id, sortKey === null ? undefined : cursor.lastSortValue, cursor.lastId!, sortDir) > 0,
     );
     slice = remainderTail.slice(0, pageSize);
     hasMore = remainderTail.length > slice.length;
@@ -499,7 +511,7 @@ export function resolveCollectionView<T extends { id: string } & Record<string, 
       nextOffset,
       audience,
       lastIsRemainder
-        ? { phase: "remainder", lastSortValue: lastItem[sortKey], lastId: lastItem.id }
+        ? { phase: "remainder", lastSortValue: sortValue(lastItem), lastId: lastItem.id }
         : { phase: "pins", lastId: lastItem.id },
     );
   }

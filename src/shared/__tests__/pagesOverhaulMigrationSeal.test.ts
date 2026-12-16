@@ -177,3 +177,27 @@ test("F29 fault-injection negative detectors catch copy drift, blank resurrectio
   );
   assert.equal(/href="https:\/\//i.test(previewHtml), false);
 });
+
+
+test("repeated legacy migration retains exact text and an independent snapshot", () => {
+  const source = createDefaultPresentationConfig();
+  const pages = source.pages!;
+  pages.features.heading = "  Café — Å\nSecond line  ";
+  pages.about.initializedBlank = true;
+  pages.about.sectionOrder = [];
+  pages.site.showCreatorContact = false;
+  const first = migratePresentationToGraph(source);
+  const second = migratePresentationToGraph(structuredClone(source));
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.equal(first.documents["doc-features"].nodes["features-header"].props.text, pages.features.heading);
+  pages.features.showHeader = false;
+  assert.ok(!migratePresentationToGraph(source).documents["doc-features"].rootNodeIds.includes("features-header"));
+  assert.equal(first.routes["route-about"].initializedBlank, true);
+  assert.deepEqual(first.documents["doc-about"].rootNodeIds, []);
+  const readMonitoring = (graph: typeof first) => Object.values(graph.documents["doc-home"].nodes).find(node => node.kind === "counters")?.props.monitoring;
+  const monitoring = readMonitoring(first);
+  assert.ok(monitoring);
+  assert.notEqual(monitoring, pages.site.monitoring);
+  assert.deepEqual(monitoring, pages.site.monitoring);
+  assert.notEqual(monitoring, readMonitoring(second));
+});

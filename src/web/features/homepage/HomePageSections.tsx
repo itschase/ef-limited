@@ -10,7 +10,7 @@ import { MonitoringCardLayout, websiteTime, type MonitoringSnapshot } from "@/co
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "../../../shared/nativeHomeSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { Fragment, useRef } from "react";
-import { hasMonitoringAt, type MonitoringPlacement } from "../../../shared/nativeMonitoring";
+import { hasMonitoringAt, monitoringPlacements, type MonitoringPlacement } from "../../../shared/nativeMonitoring";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
@@ -84,6 +84,8 @@ export function HomePageSections({
   archiveFallback = false,
   archiveSavedAt,
   isStatusFetching = false,
+  statusFailed = false,
+  onRetryStatus,
   hasListingsData = true,
   botStatus = "online",
   monitorHealth = { state: "monitoring_pending", label: "Awaiting first check" },
@@ -115,6 +117,8 @@ export function HomePageSections({
   archiveFallback?: boolean;
   archiveSavedAt?: number;
   isStatusFetching?: boolean;
+  statusFailed?: boolean;
+  onRetryStatus?: () => void;
   hasListingsData?: boolean;
   botStatus?: BotStatus;
   monitorHealth?: MonitorHealth;
@@ -154,7 +158,7 @@ export function HomePageSections({
   const recentListings = [...listings].sort((a, b) => b.detectedAt - a.detectedAt).slice(0, recentLimit);
   const inStockCount = listings.filter((c) => c.isAvailable === true).length;
   const soldOutCount = listings.filter((c) => c.isAvailable === false).length;
-  const displayValues = { site_title: "Everfall Limited Watcher", check_interval: `${Math.round(scheduledIntervalMs / 60_000)} minutes`, last_checked_at: websiteTime(lastCheckedAt, site.monitoring), last_verified_at: websiteTime(lastVerifiedSuccessAt, site.monitoring), total_count: listings.length, in_stock_count: archiveFallback ? null : inStockCount, sold_out_count: soldOutCount };
+  const displayValues = { site_title: "Everfall Limited Watcher", check_interval: `${Math.round(scheduledIntervalMs / 60_000)} minutes`, last_checked_at: websiteTime(lastCheckedAt, site.monitoring), last_verified_at: websiteTime(lastVerifiedSuccessAt, site.monitoring), total_count: listings.length, in_stock_count: archiveFallback || listingsFailed || !hasListingsData ? null : inStockCount, sold_out_count: soldOutCount };
   const copy = Object.fromEntries(Object.entries(site.monitoring.copy).map(([key, value]) => [key, fillWebsiteValues(value, displayValues)])) as typeof site.monitoring.copy;
 
   const featureCards = (
@@ -195,11 +199,19 @@ export function HomePageSections({
   const visibleAt = (placement: MonitoringPlacement) =>
     showTelemetry && order.includes("telemetry") &&
     hasMonitoringAt(instances, placement, showScheduled, telemetrySettings.showStatus);
+  const statusRetryPlacement = monitoringPlacements.find(visibleAt);
   const renderTelemetryGrid = (withTopBorder: boolean, placement: MonitoringPlacement = "telemetry") => (
     <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}>
       <MonitoringCardLayout settings={telemetrySettings} snapshot={monitoringSnapshot}
         instances={instances} placement={placement} showScheduled={showScheduled}
         scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} />
+      {placement === statusRetryPlacement && statusFailed && onRetryStatus && (
+        <div className="mt-3 flex justify-center">
+          <Button type="button" variant="outline" size="sm" disabled={isStatusFetching} onClick={onRetryStatus}>
+            {isStatusFetching ? "Retrying status." : "Retry monitoring status"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 

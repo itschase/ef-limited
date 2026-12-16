@@ -3,7 +3,7 @@ import type { ErrorDocVariant } from "./pageGraph";
 import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
 import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
 import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_TEMPLATE, homeReleaseBadgeSlotForPlacement, isCanonicalHomeReleaseBadge, HOME_RELEASE_COLLECTION, HOME_RELEASE_DOCUMENT, getHomeReleaseCardCountOverride, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
-import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
+import { getNativeFeaturesPresentationAnchor, nativeFeaturesGalleryFields, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { getNativeHomeSectionDocument, sanitizeNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
 import { HOME_MONITORING_CODEC, HOME_MONITORING_INHERITED_TOPOLOGY, homeMonitoringNodeId, isHomeMonitoringCard, makeHomeMonitoringCard } from "./homeMonitoringNodes";
@@ -1159,7 +1159,7 @@ export function getStudioNativeHomeAnchor(graph: SiteGraphDocument, group: "hero
 const nativeHomeFields = {
   hero: ["actionOrder", "badgeText", "badgeStyle", "fontSizePreset", "gradientStart", "gradientEnd", "gradientAngle", "textWeight", "highlightColor", "alignment", "spacing"],
   monitoring: ["layout", "title", "scheduledLabel", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"],
-  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseMobileCardDensity", "homeReleaseCardSurface",
+  cards: ["homeReleaseMediaFocus", "homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseMobileCardDensity", "homeReleaseCardSurface",
     "homeReleaseBadgePlacement", "homeReleaseMetadataPlacement", "homeReleaseCount"],
 } as const;
 
@@ -1348,13 +1348,14 @@ export function executeSetNativeFeaturesAppearance(graph: SiteGraphDocument, par
   selectedNodeId?: string | null;
 }): CommandResult {
   const { section, field, value, selectedNodeId = null } = params;
-  if (!(field === "width" || field === "spacing" || field === "surface")) {
+  if (!(field === "width" || field === "spacing" || field === "surface" ||
+    (section === "galleries" && Object.hasOwn(nativeFeaturesGalleryFields, field)))) {
     return { ok: false, graph, selectedNodeId, error: "Unsupported Features appearance field." };
   }
   const anchor = getNativeFeaturesPresentationAnchor(graph, section);
   if (!anchor) return { ok: false, graph, selectedNodeId, error: "The native Features section is not available in this draft." };
-  const current = sanitizeNativeFeaturesSectionAppearance(anchor.props.nativeFeaturesAppearance) ?? {};
-  const edited = value === null ? {} : sanitizeNativeFeaturesSectionAppearance({ [field]: value });
+  const current = sanitizeNativeFeaturesSectionAppearance(anchor.props.nativeFeaturesAppearance, section) ?? {};
+  const edited = value === null ? {} : sanitizeNativeFeaturesSectionAppearance({ [field]: value }, section);
   if (value !== null && !Object.hasOwn(edited ?? {}, field)) {
     return { ok: false, graph, selectedNodeId, error: "Choose a supported Features appearance value." };
   }

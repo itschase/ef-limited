@@ -31,9 +31,9 @@ type HomeListingsRead = {
   isPending: boolean;
   isFetching: boolean;
   isError: boolean;
-  refetch?: () => unknown;
+  refetch?: (options: { cancelRefetch: boolean }) => unknown;
 };
-type HomeHeartbeatRead = { data?: PublicHeartbeat; isError: boolean; isFetching: boolean };
+type HomeHeartbeatRead = { data?: PublicHeartbeat; isError: boolean; isFetching: boolean; refetch?: (options: { cancelRefetch: boolean }) => unknown };
 export type PublicHomeSessionFallback = Pick<SessionResponse,
   "archiveFallback" | "botStatus" | "scheduledIntervalMs" | "monitorStatus">;
 
@@ -55,7 +55,9 @@ export function resolvePublicHomeReadState({ listingsQuery, heartbeatQuery, sess
     isLoading: listingsQuery.isPending,
     isFetching: listingsQuery.isFetching,
     listingsFailed: listingsQuery.isError,
-    onRetryListings: retry ? () => { void retry(); } : undefined,
+    onRetryListings: retry ? () => { void retry({ cancelRefetch: false }); } : undefined,
+    statusFailed: heartbeatQuery.isError || heartbeat?.monitorHealth?.state === "data_stale",
+    onRetryStatus: heartbeatQuery.refetch ? () => { void heartbeatQuery.refetch?.({ cancelRefetch: false }); } : undefined,
     archiveFallback: listingsData?.archiveFallback,
     archiveSavedAt: listingsData?.archiveSavedAt,
     isStatusFetching: heartbeatQuery.isFetching,

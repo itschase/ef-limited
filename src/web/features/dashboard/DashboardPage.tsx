@@ -1,8 +1,6 @@
 import { useSiteContent } from "@/lib/useSiteContent";
-import {
-  SummaryGrid,
-  SummaryMetric,
-} from "@/components/common/DashboardSummary";
+import { DashboardServerSummary } from "./DashboardServerSummary";
+import { sanitizeDashboardSummaryLayout } from "../../../shared/nativeDashboardSummary";
 import { WidgetPresentationGuide, VehicleCardsGuide } from "./PresentationGuide";
 import { ServerCustomizationsPanel } from "./ServerCustomizationsPanel";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -1212,20 +1210,9 @@ export function DashboardPage() {
           </Button>
         </Card>
       )}
-      <SummaryGrid columns={3} className="mb-4">
-        <SummaryMetric label="Managed servers" value={counts.total} />
-        <SummaryMetric
-          label="Active & configured"
-          value={counts.active}
-          tone={counts.active ? "success" : "neutral"}
-        />
-        <SummaryMetric
-          label="Setup required"
-          value={counts.setupRequired}
-            hint={counts.notInstalled ? counts.notInstalled + " need bot installation" : "No pending installations"}
-          tone={counts.setupRequired ? "warning" : "neutral"}
-        />
-      </SummaryGrid>
+      <DashboardServerSummary counts={counts}
+        layout={!requested && session?.user && !isError && servers.length
+          ? sanitizeDashboardSummaryLayout(data?.summaryLayout) : undefined} />
 
       {/* Filter & Search Bar */}
       <div className="mb-5 flex flex-col gap-3 @3xl/main:flex-row @3xl/main:items-center @3xl/main:justify-between">

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const ISOLATED_MARKER = "ef-local-preview";
@@ -78,7 +78,9 @@ export function ResponsivePreview({
     connectDocument(frame);
   }, [frame, connectDocument]);
 
-  useEffect(() => {
+  // Copy the parent stylesheet before the portal's first paint; useEffect can
+  // briefly expose unstyled comparison geometry on newly attached frames.
+  useLayoutEffect(() => {
     const doc = previewDocument;
     if (!doc) return;
     const source = document;

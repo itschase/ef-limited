@@ -1,3 +1,4 @@
+import { graphMediaImageStyle } from "../../../shared/graphMediaPlacement";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -49,6 +50,7 @@ export interface SlotRenderContext {
   slotNames?: string[];
   audience: AudienceRole;
   runtimeState: RuntimeViewState;
+  releaseRead?: import("@/lib/customReleaseReadState").CustomReleaseRead;
   records: Array<{ id: string } & Record<string, unknown>>;
   activeRecord?: ({ id: string } & Record<string, unknown>) | null;
   previewMode?: boolean;
@@ -251,7 +253,7 @@ export function PrimitiveSlotView({
   const [activeTabIdx, setActiveTabIdx] = useState(0);
   const [galleryIdx, setGalleryIdx] = useState(0);
   const [toastOpen, setToastOpen] = useState(false);
-  const [imgBroken, setImgBroken] = useState(false);
+  const [failedImageSrc, setFailedImageSrc] = useState<string>();
 
   const isSelected = ctx.selectedNodeId === node.id;
   const selectableProps = ctx.onSelectNode
@@ -278,6 +280,7 @@ export function PrimitiveSlotView({
     state: "loading" | "empty" | "stale" | "unavailable" | "denied",
     fallbackText?: string,
     fallbackTitle?: string,
+    scopedRetry?: () => void,
   ): React.ReactNode => {
     const mode = ctx.getSlotMode?.(node.id, state) ?? "empty";
     if (mode === "blank" || mode === "cycle_blocked" || mode === "revision_mismatch") {
@@ -286,13 +289,14 @@ export function PrimitiveSlotView({
     if (mode !== "empty") return ctx.renderChildren(node.id, state, null);
     const title = asString(node.props[`${state}Title`], fallbackTitle);
     const body = asString(node.props[`${state}Text`], fallbackText);
-    const showRetry = state === "unavailable" && !ctx.previewMode && ctx.onRetry;
+    const retry = scopedRetry ?? (state === "unavailable" ? ctx.onRetry : undefined);
+    const showRetry = !ctx.previewMode && retry;
     if (!title && !body && !showRetry) return null;
     return (
       <Card role={state === "unavailable" ? "alert" : "status"} className="space-y-2 border-border bg-card p-5 text-xs text-muted-foreground">
         {title && <p className="text-sm font-semibold text-card-foreground">{title}</p>}
         {body && <p>{body}</p>}
-        {showRetry && <Button type="button" size="sm" variant="outline" onClick={ctx.onRetry}>Retry</Button>}
+        {showRetry && <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>}
       </Card>
     );
   };
@@ -650,7 +654,7 @@ export function PrimitiveSlotView({
         (typeof boundImg === "string" && boundImg ? boundImg : "") || asString(node.props.src);
       const safeSrc = isSafeHref(src);
       const isDec = Boolean(node.decorative);
-      if (!safeSrc || imgBroken) {
+      if (!safeSrc || failedImageSrc === safeSrc) {
         return (
           <div
             {...frameAttrs}
@@ -670,7 +674,8 @@ export function PrimitiveSlotView({
           )}
           aria-hidden={isDec ? "true" : undefined}
           referrerPolicy="no-referrer"
-          onError={() => setImgBroken(true)}
+          onError={() => setFailedImageSrc(safeSrc)}
+          style={{ ...graphMediaImageStyle(node), ...frameAttrs.style }}
           className="w-full rounded-lg border border-border object-cover aspect-video"
         />
       );
@@ -709,12 +714,19 @@ export function PrimitiveSlotView({
       const idx = Math.min(galleryIdx, images.length - 1);
       return (
         <div {...frameAttrs} className="relative overflow-hidden rounded-xl border border-border bg-zinc-950">
-          <img
+          {failedImageSrc === images[idx] ? (
+            <div role="status" className="flex aspect-video w-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
+              {asString(node.props.emptyText, "No archived images attached to this gallery slot.")}
+            </div>
+          ) : <img
+            key={images[idx]}
             src={images[idx]}
             alt={node.decorative ? "" : node.altText ?? asString(ctx.activeRecord?.name, `Gallery angle ${idx + 1}`)}
             referrerPolicy="no-referrer"
             className="aspect-video w-full object-cover"
-          />
+            style={graphMediaImageStyle(node)}
+            onError={() => setFailedImageSrc(images[idx])}
+          />}
           {images.length > 1 && (
             <div className="flex items-center justify-between border-t border-border bg-card px-3 py-2 text-xs">
               <Button
@@ -1137,22 +1149,33 @@ export function PrimitiveSlotView({
     // Collections & Records C01-C11
     case "collection": {
       const binding = node.binding || { providerId: "releases", limit: 3, requiredAudience: "anonymous" as const };
-      const renderStateOnly = (body: React.ReactNode) => <div {...frameAttrs} data-ef-collection-state={ctx.runtimeState}>{body}</div>;
+      const releaseRead = binding.providerId === "releases" ? ctx.releaseRead : undefined;
+      const state = ctx.runtimeState === "default" ? releaseRead?.state ?? "default" : ctx.runtimeState;
+      const renderStateOnly = (body: React.ReactNode) => <div {...frameAttrs} data-ef-collection-state={state}>{body}</div>;
       if (ctx.runtimeState === "denied" || !hasAudienceAccess(ctx.audience, binding.requiredAudience ?? "anonymous")) {
         return renderStateOnly(renderHistoryState("denied", "Sign in with authorized permissions to view this protected feed."));
       }
-      if (ctx.runtimeState === "loading") {
+      if (state === "loading") {
         return renderStateOnly(renderHistoryState("loading", "Loading collection items."));
       }
-      if (ctx.runtimeState === "unavailable") {
-        return renderStateOnly(renderHistoryState("unavailable", "Source temporarily unavailable. Saved archive remains preserved."));
+      if (state === "unavailable") {
+        return renderStateOnly(renderHistoryState("unavailable", "Source temporarily unavailable. Saved archive remains preserved.", undefined, releaseRead?.retry));
       }
-      const stale = ctx.runtimeState === "stale" ? renderHistoryState("stale") : null;
+      const stale = state === "stale" ? renderHistoryState(
+        "stale", releaseRead ? "Source temporarily unavailable. Saved archive remains preserved." : undefined,
+        releaseRead ? "Saved Archive" : undefined, releaseRead?.retry,
+      ) : null;
+      const releaseRecords = () => ctx.records.map(record => {
+        const projected = releaseCopy(record, false);
+        if (!releaseRead || state !== "stale") return projected;
+        // Do not derive live stock or live-stock filters from the saved records.
+        return { ...projected, isAvailable: undefined };
+      });
       const view =
-        ctx.runtimeState === "empty"
+        state === "empty"
           ? { items: [], denied: false, deniedReason: undefined }
           : resolveCollectionView(
-              binding.providerId === "releases" ? ctx.records.map((record) => releaseCopy(record, false)) : ctx.records,
+              binding.providerId === "releases" ? releaseRecords() : ctx.records,
               binding, ctx.audience,
             );
 
@@ -1223,7 +1246,7 @@ export function PrimitiveSlotView({
                       : "Public record"}
                   </span>
                   <span className="font-mono text-[10px] text-zinc-500">
-                    {ctx.runtimeState === "stale" ? "Saved Archive" : "Live"}
+                    {state === "stale" ? "Saved Archive" : "Live"}
                   </span>
                 </div>
               </Card>

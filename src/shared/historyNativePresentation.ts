@@ -7,7 +7,7 @@ const browseCardTemplate = "history-listings-item-template";
 type Descriptor = { prop: string; label: string } & (
   | { type: "text"; allowEmpty?: boolean }
   | { type: "boolean" }
-  | { type: "choice"; choices: readonly string[] }
+  | { type: "choice"; choices: readonly string[]; inheritedLabel?: string; choiceLabels?: Readonly<Record<string, string>> }
 );
 const text = (prop: string, label: string, allowEmpty = false): Descriptor => ({ prop, label, type: "text", allowEmpty });
 const rule = (kind: GraphNode["kind"], parentId: string | null, slot: string, ...fields: Descriptor[]) =>
@@ -28,12 +28,26 @@ const browse = {
   "history-unavailable-copy-retry": rule("button","history-unavailable-copy","default",text("label","Retry label")),
 };
 const detailRoot = "history-detail-root";
+const galleryFitOptions = {
+  type: "choice" as const,
+  choices: ["cover", "contain"],
+  inheritedLabel: "Use original fit (crop to fill)",
+  choiceLabels: { cover: "Crop to fill", contain: "Show whole image" },
+};
+const galleryFocusCss: Readonly<Record<string, string>> = {
+  center: "50% 50%", top: "50% 0%", bottom: "50% 100%", left: "0% 50%", right: "100% 50%",
+};
 const detail = {
   "history-detail-guest-heading": rule("heading",null,"root",text("text","Public detail heading"),text("subheading","Public detail introduction",true)),
   [detailRoot]: rule("vehicle_detail",null,"root",{ prop:"showGallery",label:"Show gallery",type:"boolean" }, { prop:"showTimeline",label:"Show timestamps",type:"boolean" }),
   "history-detail-back": rule("link",detailRoot,"default",text("label","Back to History label")),
   "history-detail-badge": rule("badge",detailRoot,"default",text("availableLabel","Available label"),text("soldOutLabel","Sold out label")),
-  "history-detail-gallery": rule("gallery",detailRoot,"default",text("emptyText","Missing artwork message")),
+  "history-detail-gallery": rule("gallery",detailRoot,"default",text("emptyText","Missing artwork message"),
+    { ...galleryFitOptions, prop: "historyGalleryFit", label: "Gallery image fit" },
+    { prop: "historyGalleryFocus", label: "Gallery focal position", type: "choice",
+      choices: Object.keys(galleryFocusCss), inheritedLabel: "Use original focus (center)",
+      choiceLabels: { center: "Center", top: "Top", bottom: "Bottom", left: "Left", right: "Right" } },
+    { ...galleryFitOptions, prop: "historyThumbnailFit", label: "Thumbnail image fit" }),
   "history-detail-description-heading": rule("heading",detailRoot,"default",text("text","Description heading")),
   "history-detail-description": rule("text",detailRoot,"default",text("text","Missing description message")),
   "history-detail-timeline": rule("timeline",detailRoot,"default",text("detectedLabel","First recorded label"),text("verifiedLabel","Last checked label"),text("soldOutLabel","Confirmed unavailable label")),
@@ -139,6 +153,9 @@ export function resolveHistoryNativePresentation(source: string | undefined, gra
   const browse = bind(findDocument(source, graph, HISTORY_BROWSE_DOC));
   const detailDoc = findDocument(source,graph,HISTORY_DETAIL_DOC);
   const root = visibleNode(detailDoc,detailRoot);
+  const readDetail = bind(detailDoc);
+  const gallery = (field: string) => readDetail("history-detail-gallery", field);
+  const focus = gallery("historyGalleryFocus");
   const hideOptional = (id: string, toggle?: string) => {
     if (!root || !detailDoc) return false;
     const spec = toggle && historyNativeFields(HISTORY_DETAIL_DOC,detailRoot).find(item => item.prop === toggle);
@@ -153,7 +170,12 @@ export function resolveHistoryNativePresentation(source: string | undefined, gra
       badge: browse(browseCardTemplate, "historyCardBadgePlacement"),
       metadata: browse(browseCardTemplate, "historyCardMetadataPlacement"),
     }),
-    detail: bind(detailDoc),
+    detail: readDetail,
+    galleryStyle: {
+      containImage: gallery("historyGalleryFit") === "contain",
+      imagePosition: focus ? galleryFocusCss[focus] : undefined,
+      containThumbnail: gallery("historyThumbnailFit") === "contain",
+    },
     hideGallery: hideOptional("history-detail-gallery","showGallery"),
     hideTimeline: hideOptional("history-detail-timeline","showTimeline"),
     hideDescription: hideOptional("history-detail-description"),

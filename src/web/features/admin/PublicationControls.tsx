@@ -20,7 +20,8 @@ import { Badge } from "@/components/ui/badge";
 import { PublishImpactReview } from "./PublishImpactReview";
 import { formatLocalDateTime } from "@/lib/utils";
 import { legalContentErrors } from "../../../shared/legalContent";
-import { websiteDraftErrors, websitePublicationErrors } from "../../../shared/websiteValidation";
+import { websitePublicationErrors } from "../../../shared/websiteValidation";
+import { reviewWebsiteDraftTransfer } from "../../../shared/websiteDraftTransfer";
 import type { SitePagesConfig, HeroConfig } from "../../../shared/presentation";
 
 export function PublicationControls({
@@ -32,36 +33,66 @@ export function PublicationControls({
   accountId: string;
   response?: PresentationBundleResponse;
   unsaved: boolean;
-  onImport: (pages: SitePagesConfig, hero: HeroConfig) => void;
+  onImport: (pages: SitePagesConfig, hero: HeroConfig, reviewedRevision: number) => Promise<void>;
 }) {
   const importFile = useRef<HTMLInputElement>(null);
+  const importTrigger = useRef<HTMLButtonElement>(null);
+  const homeTrigger = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const [review, setReview] = useState<"publish" | string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [importReview, setImportReview] = useState<{ accountId: string; revision: number; result: ReturnType<typeof reviewWebsiteDraftTransfer> } | null>(null);
   const { data: publicContent, isError: deliveryError } = useQuery<PublicPresentationResponse>({
     queryKey: ["public-presentation"],
     queryFn: () => apiFetch("/api/public/presentation"),
     staleTime: 60_000,
   });
+  const [importPending, setImportPending] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const status = response?.publication;
+  const [homeReview, setHomeReview] = useState<{ accountId: string; revision: number } | null>(null);
+  const [homeFailure, setHomeFailure] = useState<string | null>(null);
+  const [checkingCurrent, setCheckingCurrent] = useState(false);
+  const validHomeReview = Boolean(homeReview && homeReview.accountId === accountId &&
+    homeReview.revision === status?.revision && !unsaved);
+  const homeReceipt = useQuery<{
+    ok: boolean; scope: "home"; revision: number; digest: string; homeChanged: boolean; heroChanged: boolean;
+  }>({
+    queryKey: ["pages-home-publication-review", accountId, homeReview?.revision],
+    queryFn: () => apiFetch("/api/admin/pages-editor?scope=home"),
+    enabled: validHomeReview,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
   const mutation = useMutation({
-    mutationFn: (action: { action: string; restoreId?: string }) =>
+    mutationFn: ({ reviewedRevision, ...action }: { action: string; restoreId?: string; scopeDigest?: string; reviewedRevision?: number }) =>
       apiFetch<PresentationBundleResponse>("/api/admin/pages-editor", {
         method: "POST",
-        body: JSON.stringify({ ...action, expectedRevision: status?.revision }),
+        body: JSON.stringify({ ...action, expectedRevision: reviewedRevision ?? status?.revision }),
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, action) => {
       client.setQueryData(["pages-editor", accountId], result);
       void client.invalidateQueries({ queryKey: ["public-presentation"] });
       void client.invalidateQueries({ queryKey: ["public-status"] });
       setReview(null);
+      setHomeReview(null);
       toast.success(
-        result.publication?.operationalSyncPending
+        action.action === "publish-home"
+          ? result.publication?.operationalSyncPending
+            ? "Home published. Other drafts stay private; the legacy copy still needs synchronization."
+            : "Home published. Other saved edits remain private."
+          : result.publication?.operationalSyncPending
           ? "Website published. Service settings still need synchronization."
           : "Website publication confirmed.",
       );
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error, action) => {
+      if (action.action === "publish-home") setHomeFailure(error.message);
+      else toast.error(error.message);
+    },
   });
   if (!status) return null;
   const errors = response?.bundle.pages ? [...legalContentErrors(response.bundle.pages), ...websitePublicationErrors(response.bundle.pages)] : [];
@@ -156,6 +187,11 @@ export function PublicationControls({
           >
             Review & publish
           </Button>
+          <Button ref={homeTrigger} size="sm" variant="outline"
+            disabled={unsaved || !status.hasDraft || mutation.isPending || importPending}
+            onClick={() => { setHomeFailure(null); setHomeReview({ accountId, revision: status.revision }); }}>
+            Review Home only
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -167,20 +203,120 @@ export function PublicationControls({
           <Button size="sm" variant="ghost" disabled={unsaved} onClick={exportDraft}>
             Export saved draft
           </Button>
-          <Button size="sm" variant="ghost" disabled={unsaved || mutation.isPending} onClick={() => importFile.current?.click()}>Import draft</Button>
+          <Button ref={importTrigger} size="sm" variant="ghost" disabled={unsaved || mutation.isPending} onClick={() => importFile.current?.click()}>Import draft</Button>
           <input ref={importFile} type="file" accept="application/json,.json" className="sr-only" aria-label="Import website draft" onChange={async event => {
             const file = event.target.files?.[0]; event.target.value = "";
             if (!file) return;
             try {
               if (file.size > 2 * 1024 * 1024) throw new Error("Choose a website export smaller than 2 MB.");
-              const imported = JSON.parse(await file.text());
-              if (imported.schema !== 1 || !imported.hero || !imported.pages || !["home", "features", "about", "site", "privacy", "terms"].every(key => imported.pages[key] && typeof imported.pages[key] === "object")) throw new Error("Choose a complete website draft export.");
-              const errors = websiteDraftErrors(imported.pages);
-              if (errors.length) throw new Error(errors.join(" "));
-              onImport(imported.pages, imported.hero); toast.success("Imported into your private draft. Review before publishing.");
+              if (!response?.bundle) throw new Error("Load the saved website draft before importing.");
+              const result = reviewWebsiteDraftTransfer(JSON.parse(await file.text()), response.bundle);
+              setImportError(null);
+              setImportReview({ accountId, revision: status.revision, result });
             } catch (error) { toast.error(error instanceof Error ? error.message : "The draft could not be imported."); }
           }} />
         </div>
+        <Dialog open={Boolean(homeReview)} onOpenChange={open => { if (!open && !mutation.isPending && !checkingCurrent) setHomeReview(null); }}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={event => {
+            if (homeTrigger.current && !homeTrigger.current.disabled) {
+              event.preventDefault();
+              homeTrigger.current.focus();
+            }
+          }}>
+            <DialogHeader>
+              <DialogTitle>Review Home-only publication</DialogTitle>
+              <DialogDescription>
+                Publish saved Home and Hero settings only. Other pages, shared settings and Studio layout edits stay private.
+              </DialogDescription>
+            </DialogHeader>
+            {!validHomeReview || (homeReceipt.data && homeReceipt.data.revision !== homeReview?.revision) ? (
+              <p role="alert">The saved website changed. Close this review and start a new one.</p>
+            ) : homeReceipt.isError ? (
+              <p role="alert">{homeReceipt.error.message}</p>
+            ) : homeReceipt.isFetching || !homeReceipt.data ? (
+              <p role="status">Checking the saved Home changes.</p>
+            ) : (
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <dt>Home settings</dt><dd>{homeReceipt.data.homeChanged ? "Included changes" : "Unchanged"}</dd>
+                <dt>Hero settings</dt><dd>{homeReceipt.data.heroChanged ? "Included changes" : "Unchanged"}</dd>
+              </dl>
+            )}
+            {homeFailure && <div role="alert" className="space-y-2 text-sm">
+              <p>{homeFailure}</p>
+              <p>Check the latest publication before trying again.</p>
+            </div>}
+            <DialogFooter>
+              {homeFailure && <Button variant="outline" disabled={checkingCurrent} onClick={async () => {
+                setCheckingCurrent(true);
+                try {
+                  const latest = await apiFetch<PresentationBundleResponse>("/api/admin/pages-editor");
+                  client.setQueryData(["pages-editor", accountId], latest);
+                  void client.invalidateQueries({ queryKey: ["public-presentation"] });
+                  setHomeReview(null);
+                } catch (error) {
+                  setHomeFailure(error instanceof Error ? error.message : "Could not check the current publication.");
+                } finally { setCheckingCurrent(false); }
+              }}>{checkingCurrent ? "Checking…" : "Check latest publication"}</Button>}
+              <Button variant="outline" disabled={mutation.isPending || checkingCurrent} onClick={() => setHomeReview(null)}>Keep editing</Button>
+              <Button disabled={!validHomeReview || homeReceipt.isFetching || homeReceipt.isError || !homeReceipt.data?.digest ||
+                homeReceipt.data.revision !== homeReview?.revision || Boolean(homeFailure) || mutation.isPending}
+                onClick={() => {
+                  const receipt = homeReceipt.data;
+                  if (!validHomeReview || !receipt || receipt.revision !== homeReview?.revision || homeFailure || mutation.isPending) return;
+                  mutation.mutate({ action: "publish-home", scopeDigest: receipt.digest, reviewedRevision: receipt.revision });
+                }}>{mutation.isPending ? "Publishing Home…" : "Publish Home only"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={Boolean(importReview)} onOpenChange={open => { if (!open && !importPending) setImportReview(null); }}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={event => {
+            if (importTrigger.current && !importTrigger.current.disabled) {
+              event.preventDefault();
+              importTrigger.current.focus();
+            }
+          }}>
+            <DialogHeader>
+              <DialogTitle>Review website draft import</DialogTitle>
+              <DialogDescription>
+                Review differences from your saved pages and hero. Applying saves the import as a private draft.
+                This file does not contain Studio graphs or media files. Applying does not publish to the live website.
+              </DialogDescription>
+            </DialogHeader>
+            {importReview && (importReview.accountId !== accountId || importReview.revision !== status.revision || unsaved || mutation.isPending) ? (
+              <p role="alert" className="text-sm">The editor changed while this file was being reviewed. Close this review and import the file again.</p>
+            ) : importReview && (
+              <div className="space-y-2 text-sm">
+                {importReview.result.changedAreas.length ? (
+                  <ul className="list-disc space-y-1 pl-5 capitalize" aria-label="Changed areas">
+                    {importReview.result.changedAreas.map(area => <li key={area}>{area}</li>)}
+                  </ul>
+                ) : <p>No effective changes to pages or hero.</p>}
+                {importReview.result.normalized && <p>Some file values will be adjusted or omitted. After applying, inspect your private draft before publishing.</p>}
+              </div>
+            )}
+            {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
+            <DialogFooter>
+              <Button variant="outline" disabled={importPending} onClick={() => setImportReview(null)}>Cancel import</Button>
+              <Button disabled={!importReview?.result.changedAreas.length || importReview.accountId !== accountId ||
+                importReview.revision !== status.revision || unsaved || mutation.isPending || importPending}
+                onClick={async () => {
+                  if (!importReview || importReview.accountId !== accountId || importReview.revision !== status.revision ||
+                    unsaved || mutation.isPending || importPending || !importReview.result.changedAreas.length) return;
+                  setImportPending(true);
+                  setImportError(null);
+                  try {
+                    await onImport(importReview.result.pages, importReview.result.hero, importReview.revision);
+                    setImportReview(null);
+                    toast.success("Imported into your private draft. Review before publishing.");
+                  } catch (error) {
+                    setImportError(error instanceof Error ? error.message : "The draft could not be imported.");
+                  } finally {
+                    setImportPending(false);
+                  }
+                }}>{importPending ? "Saving draft…" : "Apply to private draft"}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {showHistory && (
           <div className="space-y-3 border-t border-border pt-4">
             <p className="text-xs text-muted-foreground">

@@ -6,18 +6,21 @@ import { cn } from "@/lib/utils";
 export function SummaryGrid({
   children,
   columns = 4,
+  stacked = false,
   className,
 }: {
   children: ReactNode;
   columns?: 3 | 4;
+  stacked?: boolean;
   className?: string;
 }) {
   return (
     <div
-      data-columns={columns}
+      data-columns={stacked ? undefined : columns}
+      data-summary-stacked={stacked || undefined}
       className={cn(
-        "summary-grid grid grid-cols-2 gap-2.5",
-        columns === 3 ? "@3xl/main:grid-cols-3" : "@4xl/main:grid-cols-4",
+        "summary-grid grid gap-2.5",
+        stacked ? "grid-cols-1" : cn("grid-cols-2", columns === 3 ? "@3xl/main:grid-cols-3" : "@4xl/main:grid-cols-4"),
         className,
       )}
     >

@@ -54,7 +54,10 @@ const cardFields = [
   { field: "summary", id: "home-listings-card-desc", kind: "text", slot: "default", marker: "homeReleaseHideSummary" },
 ] as const;
 
+export const homeReleaseMediaPositions = { center: "50% 50%", top: "50% 0%", bottom: "50% 100%", left: "0% 50%", right: "100% 50%" } as const;
+
 export type HomeReleaseCardStyle = {
+  mediaFocus?: keyof typeof homeReleaseMediaPositions;
   mediaFit?: "cover" | "contain";
   density?: "compact" | "comfortable";
   mobileDensity?: "compact" | "comfortable";
@@ -67,6 +70,7 @@ export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): Gr
   const slots = readCardSlots(input);
   if (slots?.badge !== undefined) clean.homeReleaseBadgePlacement = slots.badge;
   if (slots?.metadata !== undefined) clean.homeReleaseMetadataPlacement = slots.metadata;
+  if (style.mediaFocus !== undefined) clean.homeReleaseMediaFocus = style.mediaFocus;
   if (style.mediaFit !== undefined) clean.homeReleaseMediaFit = style.mediaFit;
   if (style.density !== undefined) clean.homeReleaseCardDensity = style.density;
   if (style.mobileDensity !== undefined) clean.homeReleaseMobileCardDensity = style.mobileDensity;
@@ -82,8 +86,11 @@ function readCardSlots(input: GraphNode["props"]) {
 }
 
 function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
-  const { homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseMobileCardDensity, homeReleaseCardSurface } = input ?? {};
+  const { homeReleaseMediaFocus, homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseMobileCardDensity, homeReleaseCardSurface } = input ?? {};
   const style: HomeReleaseCardStyle = {};
+  if (typeof homeReleaseMediaFocus === "string" && Object.hasOwn(homeReleaseMediaPositions, homeReleaseMediaFocus)) {
+    style.mediaFocus = homeReleaseMediaFocus as keyof typeof homeReleaseMediaPositions;
+  }
   if (homeReleaseMediaFit === "cover" || homeReleaseMediaFit === "contain") style.mediaFit = homeReleaseMediaFit;
   if (homeReleaseCardDensity === "compact" || homeReleaseCardDensity === "comfortable") style.density = homeReleaseCardDensity;
   if (homeReleaseMobileCardDensity === "compact" || homeReleaseMobileCardDensity === "comfortable") style.mobileDensity = homeReleaseMobileCardDensity;
@@ -98,6 +105,7 @@ export function describeHomeReleaseCardStyle(input: Readonly<Record<string, unkn
   const mobile = spanning(spacing(style.mobileDensity ?? style.density),
     style.mobileDensity ? "Authored mobile override" : style.density ? "Inherited from authored base" : "Inherited native default");
   return {
+    homeReleaseMediaFocus: spanning(style.mediaFocus ?? "Center", style.mediaFocus ? "Authored" : "Native default"),
     homeReleaseMediaFit: spanning(style.mediaFit === "contain" ? "Contain" : "Cover", style.mediaFit ? "Authored" : "Native default"),
     homeReleaseCardDensity: `Desktop (640px and up): ${desktop}. Below 640px: ${mobile}.`,
     homeReleaseMobileCardDensity: `Below 640px: ${mobile}.`,

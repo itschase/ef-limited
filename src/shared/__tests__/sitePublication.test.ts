@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
 import { buildDiscordTemplateSavePayload, createDefaultPresentationConfig, normalizeHeroAppearance, DEFAULT_HERO_APPEARANCE } from "../presentation";
-import { ensureSiteState, saveSiteDraft, publishSite, readPublishedSite, readSiteState, SITE_STATE_KEY, SiteEditorError } from "../../publicSitePublication";
+import { editorBundle, ensureSiteState, saveSiteDraft, publishSite, readPublishedSite, readSiteState, SITE_STATE_KEY, SiteEditorError } from "../../publicSitePublication";
 import { createLocalD1 } from "../../localD1";
 import { createSessionToken } from "../../admin";
 import { handleApiRequest } from "../../api";
@@ -1387,4 +1387,260 @@ test("native footer impact counts only independently verified consumers, retaini
   const malformed = review(["fixture-link","fixture-link"]);
   assert.equal(malformed.filter(row => row.projectedChanges).length, 0);
   assert.deepEqual(malformed.find(row => row.routeId === "shared")?.examples, ["shells"]);
+});
+test("native History gallery art direction stays private until activation and rolls back without changing content", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { HISTORY_DETAIL_DOC, resolveHistoryNativePresentation } = await import("../historyNativePresentation");
+  const { executeUpdateNode } = await import("../graphCommands");
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const res = await handleApiRequest(new Request(url), env, url);
+    assert.equal(res?.status, 200);
+    return await res!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages };
+  };
+  const appearance = (view: Awaited<ReturnType<typeof read>>) =>
+    resolveHistoryNativePresentation(view.source, view.graph).galleryStyle;
+  const before = await read();
+  const edit = executeUpdateNode(draftGraph, { documentId: HISTORY_DETAIL_DOC, nodeId: "history-detail-gallery", patchProps: {
+    historyGalleryFit: "contain", historyNative_historyGalleryFit: true,
+    historyGalleryFocus: "top", historyNative_historyGalleryFocus: true,
+    historyThumbnailFit: "contain", historyNative_historyThumbnailFit: true,
+  } });
+  assert.ok(edit.ok && edit.historyEntry);
+  const draft = await saveSiteDraft(env, state.revision, { graph: edit.graph });
+  assert.deepEqual(appearance(await read()), appearance(before));
+  const published = await publishSite(env, draft.revision);
+  const after = await read();
+  assert.deepEqual(appearance(after), { containImage: true, imagePosition: "50% 0%", containThumbnail: true });
+  assert.deepEqual(after.pages, before.pages);
+  const projectedDetail = after.graph?.documents[HISTORY_DETAIL_DOC];
+  assert.ok(projectedDetail);
+  assert.equal(projectedDetail.nodes["history-detail-gallery"].binding?.providerId,
+    draftGraph.documents[HISTORY_DETAIL_DOC].nodes["history-detail-gallery"].binding?.providerId);
+  await publishSite(env, published.revision, state.active.id);
+  assert.deepEqual(appearance(await read()), appearance(before));
+});
+
+test("R17 Home and Features framing are independent across active revisions and rollback", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const { executeSetNativeHomePresentation, executeSetNativeFeaturesAppearance } = await import("../graphCommands");
+  const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
+  const { resolveNativeFeaturesPresentation } = await import("../nativeFeaturesPresentation");
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const res = await handleApiRequest(new Request(url), env, url);
+    assert.equal(res?.status, 200);
+    return await res!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages; widgetDefault: typeof state.published.widgetDefault };
+  };
+  const framing = (r: Awaited<ReturnType<typeof read>>) => [
+    resolveHomeReleasePresentation(r.source, r.graph)?.cardStyle?.mediaFocus,
+    resolveNativeFeaturesPresentation(r.source, r.graph)?.galleries?.galleryImageFocus,
+  ];
+  const baseline = await read();
+  const home = executeSetNativeHomePresentation(draftGraph, { group: "cards", field: "homeReleaseMediaFocus", value: "right" });
+  assert.ok(home.ok && home.historyEntry);
+  const features = executeSetNativeFeaturesAppearance(home.graph, { section: "galleries", field: "galleryImageFocus", value: "top" });
+  assert.ok(features.ok && features.historyEntry);
+  const draft = await saveSiteDraft(env, state.revision, { graph: features.graph });
+  assert.deepEqual(framing(await read()), framing(baseline));
+  const active = await publishSite(env, draft.revision);
+  const published = await read();
+  assert.deepEqual(framing(published), ["right", "top"]);
+  assert.deepEqual(published.pages, baseline.pages);
+  assert.deepEqual(published.widgetDefault, baseline.widgetDefault);
+
+  const edit = executeSetNativeFeaturesAppearance(features.graph, { section: "galleries", field: "galleryImageFocus", value: "bottom" });
+  assert.ok(edit.ok && edit.historyEntry);
+  const newer = await saveSiteDraft(env, active.revision, { graph: edit.graph });
+  assert.deepEqual(framing(await read()), ["right", "top"]);
+  const rollback = await publishSite(env, newer.revision, state.active.id);
+  assert.deepEqual(framing(await read()), framing(baseline));
+  assert.equal(resolveNativeFeaturesPresentation("published", rollback.draft.graph)?.galleries?.galleryImageFocus, "bottom");
+});
+
+test("R21 interrupted rollback to a graphless revision preserves active and newer draft", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const baseline = await readPublishedSite(env);
+  assert.ok(baseline);
+  assert.equal(baseline.graph, undefined);
+  const draft = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const active = await publishSite(env, draft.revision);
+  assert.ok(active.published.graph);
+  const home = { ...active.draft.pages.home, sectionSubtitle: "", showFeaturesSection: false };
+  const newer = await saveSiteDraft(env, active.revision, { pages: { home } });
+
+  const bucket = env.MEDIA_BUCKET;
+  const put = bucket.put.bind(bucket);
+  bucket.put = async (key, value, options) => {
+    if (key === SITE_STATE_KEY) throw new Error("simulated interrupted rollback");
+    return put(key, value, options);
+  };
+  try {
+    await assert.rejects(() => publishSite(env, newer.revision, state.active.id), /could not be confirmed/);
+    const afterFailure = await readSiteState(env);
+    assert.deepEqual(afterFailure?.state.active, active.active);
+    assert.deepEqual(afterFailure?.state.draft, newer.draft);
+    assert.equal(afterFailure?.state.revision, newer.revision);
+  } finally {
+    bucket.put = put;
+  }
+
+  const restored = await publishSite(env, newer.revision, state.active.id);
+  assert.deepEqual(restored.draft, newer.draft);
+  const publicContent = await readPublishedSite(env);
+  assert.ok(publicContent);
+  assert.equal(publicContent.graph, undefined);
+  assert.deepEqual(publicContent.pages, baseline.pages);
+  assert.deepEqual(publicContent.hero, baseline.hero);
+  assert.ok(publicContent.version > active.published.version);
+});
+
+test("R21 saved legacy and active graph are separate editor sources", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const graphDraft = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const active = await publishSite(env, graphDraft.revision);
+
+  // A mixed-version state can have a legacy-only saved source and a graph-backed active one.
+  const { graph: _graph, ...legacy } = active.draft;
+  legacy.pages = { ...legacy.pages, home: { ...legacy.pages.home, sectionTitle: "Saved legacy source", sectionSubtitle: "" } };
+  const bundle = editorBundle({ ...active, draft: legacy });
+  assert.equal(Object.hasOwn(bundle, "graph"), false);
+  assert.equal(bundle.pages?.home.sectionTitle, "Saved legacy source");
+  assert.equal(bundle.pages?.home.sectionSubtitle, "");
+  assert.ok(active.published.graph);
+  assert.notEqual(active.published.pages.home.sectionTitle, bundle.pages?.home.sectionTitle);
+  assert.deepEqual(editorBundle(active).graph, active.draft.graph);
+});
+
+
+test("R22 reviewed Home and hero publish is scoped, revision-bound, and reversible", async () => {
+  const { prepareScopedHomePublish, publishScopedHome } = await import("../../publicSitePublication");
+  const { env, state, draftGraph } = await graphFixture();
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const home = { ...baseline.draft.pages.home, sectionTitle: "Reviewed Home", sectionSubtitle: "" };
+  const about = { ...baseline.draft.pages.about, missionBody: "Unrelated saved About draft" };
+  const hero = { ...baseline.draft.hero, animationStyle: "none" as const, delayMs: 0 };
+  const { executeSetNativeFeaturesAppearance } = await import("../graphCommands");
+  const graphEdit = executeSetNativeFeaturesAppearance(baseline.draft.graph!, {
+    section: "galleries", field: "galleryImageFocus", value: "bottom",
+  });
+  assert.equal(graphEdit.ok, true);
+  const saved = await saveSiteDraft(env, baseline.revision, { pages: { home, about }, hero, graph: graphEdit.graph });
+  const review = await prepareScopedHomePublish(saved);
+  assert.ok(review);
+  const newer = await saveSiteDraft(env, saved.revision, { pages: { about: { ...about, missionBody: "Newer private About draft" } } });
+  await assert.rejects(() => publishScopedHome(env, review.revision, review.digest), SiteEditorError);
+  await assert.rejects(() => publishScopedHome(env, newer.revision, "unreviewed"), SiteEditorError);
+  const afterRejected = await readSiteState(env);
+  assert.deepEqual(afterRejected?.state.active, baseline.active);
+  assert.deepEqual(afterRejected?.state.draft, newer.draft);
+
+  const renewed = await prepareScopedHomePublish(newer);
+  assert.ok(renewed);
+  const active = await publishScopedHome(env, renewed.revision, renewed.digest);
+  const delivered = await readPublishedSite(env);
+  assert.ok(delivered);
+  assert.deepEqual(delivered.pages.home, newer.draft.pages.home);
+  assert.deepEqual(delivered.hero, newer.draft.hero);
+  assert.deepEqual(delivered.pages.about, baseline.published.pages.about);
+  assert.deepEqual(delivered.pages.site, baseline.published.pages.site);
+  assert.deepEqual(delivered.widgetDefault, baseline.published.widgetDefault);
+  assert.deepEqual(delivered.graph, baseline.published.graph);
+  assert.deepEqual(active.draft, newer.draft);
+
+  const rollback = await publishSite(env, active.revision, baseline.active.id);
+  assert.deepEqual(rollback.draft, newer.draft);
+  const restored = await readPublishedSite(env);
+  assert.ok(restored);
+  assert.deepEqual(restored.pages, baseline.published.pages);
+  assert.deepEqual(restored.hero, baseline.published.hero);
+  assert.deepEqual(restored.graph, baseline.published.graph);
+});
+
+
+test("R22 Home review refuses a saved Home graph edit or no effective Home changes", async () => {
+  const { prepareScopedHomePublish } = await import("../../publicSitePublication");
+  const { env, state, draftGraph } = await graphFixture();
+  const staged = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, staged.revision);
+  await assert.rejects(() => prepareScopedHomePublish(baseline), /no saved Home or Hero changes/i);
+
+  const { executeSetNativeHomePresentation } = await import("../graphCommands");
+  const graphEdit = executeSetNativeHomePresentation(baseline.draft.graph!, {
+    group: "cards", field: "homeReleaseBadgePlacement", value: "after-title",
+  });
+  assert.equal(graphEdit.ok, true);
+  const saved = await saveSiteDraft(env, baseline.revision, {
+    pages: { home: { ...baseline.draft.pages.home, sectionTitle: "Mixed authority" } },
+    graph: graphEdit.graph,
+  });
+  await assert.rejects(() => prepareScopedHomePublish(saved), /shared graph dependencies have pending changes/i);
+  const current = await readSiteState(env);
+  assert.deepEqual(current?.state.active, baseline.active);
+  assert.deepEqual(current?.state.draft, saved.draft);
+});
+
+
+test("R22 real HTTP scope checks admin, revision, private edits and legacy storage", async () => {
+  const { bucket, store } = storage();
+  const db = createLocalD1(":memory:");
+  const secret = "fixture-scoped-editor-secret";
+  const env = { DB: db, MEDIA_BUCKET: bucket, DISCORD_CLIENT_SECRET: secret, DISCORD_PRIMARY_ADMINISTRATOR: "123456789012345678" };
+  const admin = await createSessionToken(env.DISCORD_PRIMARY_ADMINISTRATOR, "Owner", "", secret);
+  const member = await createSessionToken("555555555555555555", "Member", "", secret);
+  const network: string[] = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = (async (input) => { network.push(String(input)); throw new Error("No external calls allowed"); }) as typeof fetch;
+  const send = (method: string, path: string, cookie?: string, body?: unknown) => {
+    const url = new URL(path, "https://example.test");
+    return handleApiRequest(new Request(url, {
+      method, headers: { "Content-Type": "application/json", Origin: url.origin, ...(cookie ? { Cookie: "everfall_session=" + cookie } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), env, url);
+  };
+  const editor = "/api/admin/pages-editor";
+  const scope = editor + "?scope=home";
+  try {
+    assert.equal((await send("GET", scope))?.status, 401);
+    assert.equal((await send("GET", scope, member))?.status, 403);
+    assert.equal((await send("GET", scope, admin))?.status, 409);
+    assert.equal(await readSiteState(env), null, "review does not bootstrap storage");
+    const cold = { action: "publish-home", expectedRevision: 1, scopeDigest: "0".repeat(64) };
+    assert.equal((await send("POST", editor, member, cold))?.status, 403);
+    assert.equal((await send("POST", editor, admin, { ...cold, scopeDigest: "invalid" }))?.status, 400);
+    assert.equal((await send("POST", editor, admin, { ...cold, expectedRevision: "1" }))?.status, 409);
+    assert.equal((await send("POST", editor, admin, cold))?.status, 409);
+    assert.equal(await readSiteState(env), null, "rejected scoped activation cannot bootstrap storage");
+    assert.equal(store.size, 0, "no revision or pointer was created");
+    const current = await getPresentationConfig(env);
+    const { state } = await ensureSiteState(env, async () => current);
+    const draft = await saveSiteDraft(env, state.revision, { pages: {
+      home: { ...state.draft.pages.home, sectionTitle: "Scoped Home test", sectionSubtitle: "" },
+      site: { ...state.draft.pages.site, storeCheckIntervalMinutes: 77 },
+      about: { ...state.draft.pages.about, missionHeading: "Still private About" },
+    } });
+    const reviewResponse = await send("GET", scope, admin);
+    assert.equal(reviewResponse?.status, 200);
+    assert.match(reviewResponse?.headers.get("Cache-Control") ?? "", /no-store/);
+    const review = await reviewResponse!.json() as { digest: string; revision: number; homeChanged: boolean; heroChanged: boolean };
+    assert.equal(review.revision, draft.revision);
+    assert.equal(review.homeChanged, true);
+    assert.equal(review.heroChanged, false);
+    assert.deepEqual((await readSiteState(env))?.state, draft, "review is read-only");
+    const request = { action: "publish-home", expectedRevision: review.revision, scopeDigest: review.digest };
+    assert.equal((await send("POST", editor, member, request))?.status, 403);
+    assert.equal((await send("POST", editor, admin, { ...request, expectedRevision: review.revision - 1 }))?.status, 409);
+    const result = await send("POST", editor, admin, request);
+    assert.equal(result?.status, 200);
+    assert.equal((await send("POST", editor, admin, request))?.status, 409, "a committed review cannot replay");
+    const active = await readPublishedSite(env);
+    assert.equal(active?.pages.home.sectionTitle, "Scoped Home test");
+    assert.equal(active?.pages.home.sectionSubtitle, "");
+    assert.deepEqual(active?.pages.site, state.published.pages.site);
+    assert.deepEqual(active?.pages.about, state.published.pages.about);
+    assert.deepEqual((await readSiteState(env))?.state.draft, draft.draft);
+    assert.deepEqual((await getPresentationConfig(env)).pages, current.pages, "scoped publish must not write D1");
+    assert.deepEqual(network, []);
+  } finally { globalThis.fetch = oldFetch; db.close(); }
 });

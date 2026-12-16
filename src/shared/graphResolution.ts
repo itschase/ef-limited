@@ -5,6 +5,33 @@ import type {
   SiteGraphDocument,
 } from "./pageGraph";
 
+export type ScopeChildren = (
+  nodes: Record<string, GraphNode>,
+  parentId: string | null | undefined,
+) => readonly GraphNode[];
+
+/** Use one index per synchronous renderer pass; never keep it across mutable draft edits. */
+export function createScopeChildrenIndex(): ScopeChildren {
+  const indices = new WeakMap<Record<string, GraphNode>, Map<string | null, GraphNode[]>>();
+  return (nodes, parentId) => {
+    if (parentId === undefined) return [];
+    let byParent = indices.get(nodes);
+    if (!byParent) {
+      byParent = new Map();
+      for (const node of Object.values(nodes)) {
+        const children = byParent.get(node.parentId);
+        if (children) children.push(node);
+        else byParent.set(node.parentId, [node]);
+      }
+      indices.set(nodes, byParent);
+    }
+    return byParent.get(parentId) ?? [];
+  };
+}
+
+const scanScopeChildren: ScopeChildren = (nodes, parentId) =>
+  Object.values(nodes).filter(node => node.parentId === parentId);
+
 export interface ResolvedDefinitionResult {
   definition?: Omit<ComponentDefinition, "versions"> & { versions?: ComponentDefinition["versions"] };
   revisionMismatch: boolean;
@@ -66,8 +93,9 @@ export function resolveSlotChildren(params: {
   parentId: string | null;
   slotName: string;
   visitedDefs?: Set<string>;
+  childrenInScope?: ScopeChildren;
 }): SlotResolutionResult {
-  const { graph, scopeNodesById, parentId, slotName } = params;
+  const { graph, scopeNodesById, parentId, slotName, childrenInScope = scanScopeChildren } = params;
   const visitedDefs = params.visitedDefs ?? new Set<string>();
   const effectiveSlot = parentId === null ? "root" : slotName || "default";
   const parentNode = parentId ? scopeNodesById[parentId] : undefined;
@@ -77,8 +105,8 @@ export function resolveSlotChildren(params: {
     return { mode: "blank", children: [] };
   }
 
-  const authored = Object.values(scopeNodesById)
-    .filter((n) => n.parentId === parentId && n.slotName === effectiveSlot)
+  const authored = childrenInScope(scopeNodesById, parentId)
+    .filter((n) => n.slotName === effectiveSlot)
     .sort((a, b) => a.order - b.order);
 
   if (override?.mode === "replace") {
@@ -122,8 +150,8 @@ export function resolveSlotChildren(params: {
     if (!matchedDefParentId) {
       return { mode: "inherit", children: [] };
     }
-    const defChildren = Object.values(def.nodes)
-      .filter((dn) => dn.parentId === matchedDefParentId && dn.slotName === effectiveSlot)
+    const defChildren = childrenInScope(def.nodes, matchedDefParentId)
+      .filter((dn) => dn.slotName === effectiveSlot)
       .sort((a, b) => a.order - b.order);
 
     return {
@@ -155,8 +183,9 @@ export function collectChildSlotNames(params: {
   graph: SiteGraphDocument;
   scopeNodesById: Record<string, GraphNode>;
   parentNode: GraphNode;
+  childrenInScope?: ScopeChildren;
 }): string[] {
-  const { graph, scopeNodesById, parentNode } = params;
+  const { graph, scopeNodesById, parentNode, childrenInScope = scanScopeChildren } = params;
   const slots = new Set<string>();
   if (parentNode.definitionRef) {
     const resolved = resolveComponentDefinition(graph, parentNode.definitionRef);
@@ -166,16 +195,14 @@ export function collectChildSlotNames(params: {
       }
       const rootId = resolved.definition.rootNodeIds[0];
       const matchedParent = rootId;
-      for (const dn of Object.values(resolved.definition.nodes)) {
-        if (dn.parentId === matchedParent) {
-          slots.add(dn.slotName || "default");
-        }
+      for (const dn of childrenInScope(resolved.definition.nodes, matchedParent)) {
+        slots.add(dn.slotName || "default");
       }
     }
   }
   for (const s of Object.keys(parentNode.slotOverrides || {})) slots.add(s);
-  for (const child of Object.values(scopeNodesById)) {
-    if (child.parentId === parentNode.id) slots.add(child.slotName || "default");
+  for (const child of childrenInScope(scopeNodesById, parentNode.id)) {
+    slots.add(child.slotName || "default");
   }
   if (slots.size === 0) slots.add("default");
   return [...slots];

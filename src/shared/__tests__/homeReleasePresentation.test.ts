@@ -206,3 +206,19 @@ test("Native Home release appearance describes exact viewport winners without ac
   assert.equal(authored.homeReleaseCardSurface, "Outline (transparent background) · Authored");
   assert.equal(describeHomeReleaseCardStyle({homeReleaseCardDensity:"comfortable"}).homeReleaseMobileCardDensity, "Below 640px: Comfortable (24px) · Inherited from authored base.");
 });
+
+test("Home card focus is projected independently from fit and can inherit center", () => {
+  const graph = makeGraph();
+  const edit = (input: ReturnType<typeof makeGraph>, field: string, value: string | null) =>
+    executeSetNativeHomePresentation(input, { group: "cards", field, value });
+  const get = (input: ReturnType<typeof makeGraph>) =>
+    resolveHomeReleasePresentation("published", projectVisitorGraph(input, createDefaultPresentationConfig().pages!.home))?.cardStyle;
+  const fit = edit(graph, "homeReleaseMediaFit", "contain");
+  assert.ok(fit.ok);
+  const focus = edit(fit.graph, "homeReleaseMediaFocus", "left");
+  assert.ok(focus.ok);
+  assert.deepEqual(get(focus.graph), { mediaFit: "contain", mediaFocus: "left" });
+  assert.equal(edit(focus.graph, "homeReleaseMediaFocus", "90% 0%").ok, false);
+  assert.deepEqual(get(edit(focus.graph, "homeReleaseMediaFocus", null).graph), { mediaFit: "contain" });
+  assert.equal(get(graph), undefined);
+});

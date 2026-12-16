@@ -1,3 +1,4 @@
+import { DASHBOARD_SUMMARY_ANCHOR, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "./shared/nativeDashboardSummary";
 import { PUBLIC_SHELL_ID, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, resolveNativePublicShell } from "./shared/nativePublicShell";
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
 import { migratePresentationToGraph } from "./shared/graphMigration";
@@ -320,6 +321,19 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         }
         const label = ["nodes", id, ...path].join(".");
         const key = path[0];
+        if (route.id === "route-dashboard" && id === DASHBOARD_SUMMARY_ANCHOR &&
+            key === "props" && path[1] === DASHBOARD_SUMMARY_LAYOUT_PROP && path.length === 2) {
+          // This guard-specific read never passes through the anonymous graph.
+          // Report only the count, not the preference or private route content.
+          const oldAnchor = getDashboardSummaryAnchor(before), newAnchor = getDashboardSummaryAnchor(saved);
+          const changed = !sameImpactValue(
+            sanitizeDashboardSummaryLayout(oldAnchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
+            sanitizeDashboardSummaryLayout(newAnchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
+          );
+          note(!baselineNativeAnchored || !oldAnchor || !newAnchor ? "unverifiedChanges" :
+            changed ? "projectedChanges" : "nonPublishedChanges", label);
+          return;
+        }
         // Pure editor metadata is not a saved rendering edit.
         if (["originTag", "legacySourceKey", "locked", "schemaVersion"].includes(key)) return;
         if (monitoringOwner && id === HOME_MONITORING_NODE && key === "props" &&
@@ -601,13 +615,16 @@ export async function ensureSiteState(
   return saved;
 }
 export function editorBundle(state: SiteEditorState): PresentationConfigBundle {
-  return {
+  const bundle = {
     ...createDefaultPresentationConfig(),
     ...state.published,
     pages: currentPolicyCopy(state.draft.pages),
     hero: state.draft.hero,
-    ...(state.draft.graph ? { graph: state.draft.graph } : {}),
   };
+  // A graphless saved draft is a legacy source, not a reference to the active graph.
+  if (state.draft.graph) bundle.graph = state.draft.graph;
+  else delete bundle.graph;
+  return bundle;
 }
 export function publicationSummary(state: SiteEditorState, detailed = true) {
   const changes: { field: string; before: string; after: string }[] = [];
@@ -766,6 +783,60 @@ export async function saveSiteDraft(
     saved.etag,
   );
 }
+
+/** Home is the first bounded publication scope; the graph stays at its active revision. */
+function scopedHomeCandidate(state: SiteEditorState): SiteEditorState["draft"] {
+  const { draft, published } = state;
+  const inputs = (graph: SiteGraphDocument | undefined) => {
+    if (!graph) return undefined;
+    const { documents, documentRevision, migrationLedger, sourceLegacyDigest, ...shared } = graph;
+    // Other built-in documents can remain private. Shared data/definitions and route
+    // topology are conservatively treated as dependencies instead of guessing impact.
+    return { shared, home: documents[graph.routes["route-home"]?.documentId ?? "doc-home"] };
+  };
+  if (JSON.stringify(inputs(draft.graph)) !== JSON.stringify(inputs(published.graph)))
+    throw new SiteEditorError(
+      "Home or its shared graph dependencies have pending changes. Review those separately before publishing Home.",
+    );
+  if (
+    JSON.stringify(draft.pages.home) === JSON.stringify(published.pages.home) &&
+    JSON.stringify(draft.hero) === JSON.stringify(published.hero)
+  ) throw new SiteEditorError("There are no saved Home or Hero changes to publish.", 400);
+  return {
+    pages: { ...published.pages, home: draft.pages.home },
+    hero: draft.hero,
+    ...(published.graph ? { graph: published.graph } : {}),
+  };
+}
+
+/** Read-only review binds the exact payload and active revision to the next write. */
+export async function prepareScopedHomePublish(state: SiteEditorState) {
+  const candidate = scopedHomeCandidate(state);
+  validatePublicationDraft(candidate);
+  const scope = "home" as const;
+  const revision = state.revision;
+  return {
+    scope,
+    revision,
+    digest: await digest({ scope, revision, active: state.active, candidate }),
+    homeChanged: JSON.stringify(candidate.pages.home) !== JSON.stringify(state.published.pages.home),
+    heroChanged: JSON.stringify(candidate.hero) !== JSON.stringify(state.published.hero),
+  };
+}
+
+export async function publishScopedHome(env: SiteEnv, expected: number, expectedDigest: string) {
+  const saved = await readSiteState(env);
+  if (!saved || saved.state.revision !== expected)
+    throw new SiteEditorError(
+      "The website changed in another tab. Reload and review before publishing.",
+    );
+  const review = await prepareScopedHomePublish(saved.state);
+  if (expectedDigest !== review.digest)
+    throw new SiteEditorError("The Home review no longer matches. Review the saved changes again before publishing.");
+  return activateSiteDraft(env, saved, scopedHomeCandidate(saved.state), true);
+}
+
+
 export async function publishSite(
   env: SiteEnv,
   expected: number,
@@ -798,6 +869,12 @@ export async function publishSite(
       ...(old.content.graph ? { graph: old.content.graph } : {}),
     };
   }
+  validatePublicationDraft(draft);
+  const preserveDraft = Boolean(restoreId) && publicationSummary(saved.state, false).hasDraft;
+  return activateSiteDraft(env, saved, draft, preserveDraft);
+}
+
+function validatePublicationDraft(draft: SiteEditorState["draft"]) {
   if (draft.graph?.isSyntheticSandbox) {
     throw new SiteEditorError("Synthetic sandbox fixtures cannot be published.", 400);
   }
@@ -810,6 +887,15 @@ export async function publishSite(
     ...graphErrors,
   ];
   if (errors.length) throw new SiteEditorError(errors.join(" "), 400);
+}
+
+async function activateSiteDraft(
+  env: SiteEnv,
+  saved: NonNullable<Awaited<ReturnType<typeof readSiteState>>>,
+  draft: SiteEditorState["draft"],
+  preserveDraft: boolean,
+) {
+  const expected = saved.state.revision;
   const content: PublicSiteContent = {
     ...saved.state.published,
     pages: draft.pages,
@@ -819,7 +905,6 @@ export async function publishSite(
     updatedAt: Date.now(),
   };
   if (!draft.graph) delete content.graph;
-  const preserveDraft = Boolean(restoreId) && publicationSummary(saved.state, false).hasDraft;
   const active = await immutableRevision(requireBucket(env), content);
   const history = [active, ...saved.state.history].slice(0, HISTORY_LIMIT);
   const state = await replaceState(

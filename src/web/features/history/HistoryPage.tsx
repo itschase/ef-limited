@@ -121,10 +121,10 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
   });
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: studio ? ["studio-history", isAuthenticated ? session?.user?.id : "anonymous", search, status, page] : ["history", search, status, page],
-    queryFn: () =>
-      apiFetch<HistoryResponse>(`/api/history?${queryParams.toString()}`),
-    enabled: isAuthenticated,
+    queryKey: studio ? ["studio-history", isAuthenticated ? session?.user?.id : "anonymous", search, status, page] : ["history", session?.user?.id, search, status, page],
+    queryFn: ({ signal }) =>
+      apiFetch<HistoryResponse>(`/api/history?${queryParams.toString()}`, { signal }),
+    enabled: isAuthenticated && !showDetail,
     refetchInterval: query => query.state.data?.archiveFallback ? 60_000 : false,
   });
   const guestArchive = useQuery({
@@ -138,16 +138,12 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
   const items = studio && !isAuthenticated ? [] : projectListings(data?.items || []);
   const counts = data?.counts || { all: 0, inStock: 0, soldOut: 0 };
 
-  const cachedListing = activePackageId
-    ? items.find((item) => item.id === activePackageId) || null
-    : null;
-
   const detailQuery = useQuery({
     queryKey: studio ? ["studio-history-detail", isAuthenticated ? session?.user?.id : "anonymous", activePackageId] : ["public-history-detail", activePackageId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       apiFetch<PublicHistoryDetailResponse>(
         `/api/public/history/${encodeURIComponent(activePackageId)}`,
-        studio && !isAuthenticated ? { credentials: "omit", cache: "no-store" } : undefined,
+        studio && !isAuthenticated ? { signal, credentials: "omit", cache: "no-store" } : { signal },
       ),
     enabled: Boolean(activePackageId) && (!studio || !sessionLoading),
     retry: false,
@@ -161,12 +157,15 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
   if (showDetail) {
     const rawListing = detailQuery.data?.listing;
     const receivedListing = rawListing && projectListings([rawListing], detailQuery.data?.publicOrigin || canonicalOrigin)[0];
-    const inspectedListing = receivedListing?.id === activePackageId ? receivedListing : cachedListing;
     const detailError = detailQuery.error as ApiError | Error | null;
     const isInvalidOrMissing =
       !activePackageId || detailError instanceof ApiError &&
       (detailError.status === 400 || detailError.status === 404);
 
+    // A browse row is not authoritative for the detail route. Only a verified
+    // matching response may render, and a later 404 must win over cached data.
+    const inspectedListing = !isInvalidOrMissing && receivedListing?.id === activePackageId &&
+      (!detailQuery.isError || detailQuery.data?.archiveFallback) ? receivedListing : null;
     const stateId = isInvalidOrMissing ? "history-detail-missing" : "history-detail-unavailable";
     const detailContent =
       detailQuery.isLoading && !inspectedListing ? (
@@ -213,6 +212,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
               {!isInvalidOrMissing && (
                 <Button
                   variant="outline"
+                  disabled={detailQuery.isFetching}
                   onClick={() => void detailQuery.refetch()}
                 >
                   {detail(stateId + "-retry","label") ?? "Retry"}
@@ -344,6 +344,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
             variant="secondary"
             size="sm"
             className="mt-4"
+            disabled={isFetching}
             onClick={() => void refetch()}
           >
             {browse("history-unavailable-copy-retry","label") ?? "Retry"}

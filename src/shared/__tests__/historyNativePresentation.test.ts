@@ -83,3 +83,30 @@ test("History grid spacing is inherited unless the canonical grid explicitly set
   assert.equal(read(), undefined);
   assert.equal(node.binding?.limit, 12);
 });
+
+test("History detail crop, focus and thumbnail fit project independently from the canonical authored gallery", () => {
+  const graph = baseline();
+  const nodes = graph.documents[HISTORY_DETAIL_DOC].nodes;
+  const gallery = nodes["history-detail-gallery"];
+  const read = (source = "published") => resolveHistoryNativePresentation(source, graph).galleryStyle;
+  const inherited = { containImage: false, imagePosition: undefined, containThumbnail: false };
+  Object.assign(gallery.props, {
+    historyGalleryFit: "contain", historyGalleryFocus: "left", historyThumbnailFit: "contain",
+  });
+  assert.deepEqual(read(), inherited);
+  gallery.props.historyNative_historyGalleryFocus = true;
+  gallery.props.historyNative_historyThumbnailFit = true;
+  assert.deepEqual(read(), { ...inherited, imagePosition: "0% 50%", containThumbnail: true });
+  gallery.props.historyNative_historyGalleryFit = true;
+  assert.deepEqual(read(), { containImage: true, imagePosition: "0% 50%", containThumbnail: true });
+  assert.deepEqual(read("current"), inherited);
+  gallery.props.historyGalleryFocus = "not-a-position";
+  assert.equal(read().imagePosition, undefined);
+  gallery.parentId = "history-detail-description";
+  assert.deepEqual(read(), inherited);
+  assert.deepEqual(projectHistoryNativeProps(HISTORY_DETAIL_DOC, gallery, nodes), {});
+  gallery.parentId = "history-detail-root";
+  gallery.disposition = "explicit_blank";
+  assert.deepEqual(read(), inherited);
+  assert.equal(resolveHistoryNativePresentation("published", graph).hideGallery, true);
+});

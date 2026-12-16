@@ -4,6 +4,11 @@ import worker from "../../index";
 import { createSessionToken } from "../../admin";
 import { setCachedUserGuilds, setMonitorStateValue } from "../../d1";
 import { createLocalD1 } from "../../localD1";
+import { createMemoryR2 } from "../../localR2";
+import { ensureSiteState, publishSite, reviewPublicationGraphImpact, saveSiteDraft } from "../../publicSitePublication";
+import { createDefaultPresentationConfig } from "../presentation";
+import { migratePresentationToGraph } from "../graphMigration";
+import { DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor } from "../nativeDashboardSummary";
 
 test("Dashboard target authority follows cached guild permission, not the URL or bot membership", async (t) => {
   const network = t.mock.method(globalThis, "fetch", async () => assert.fail("Local Dashboard fixture must not reach the network"));
@@ -25,7 +30,25 @@ test("Dashboard target authority follows cached guild permission, not the URL or
     });
   }
   const notificationReads: string[] = [];
+  const memory = new Map<string, { value: ArrayBuffer; metadata: unknown }>();
+  const bucket = createMemoryR2({
+    async getWithMetadata(key: string) { return memory.get(key) ?? { value: null, metadata: null }; },
+    async put(key: string, value: ArrayBuffer, options: { metadata: unknown }) {
+      memory.set(key, { value: value.slice(0), metadata: options.metadata });
+    },
+  } as unknown as KVNamespace);
+  const siteEnv = { MEDIA_BUCKET: bucket };
+  const baselineBundle = createDefaultPresentationConfig();
+  const { state: baseline } = await ensureSiteState(siteEnv, async () => baselineBundle);
+  const graph = migratePresentationToGraph(baselineBundle);
+  const anchor = getDashboardSummaryAnchor(graph);
+  assert.ok(anchor);
+  anchor.props[DASHBOARD_SUMMARY_LAYOUT_PROP] = "setup-first";
+  anchor.props.fixturePrivateLayoutNote = "not in dashboard response";
+  const draft = await saveSiteDraft(siteEnv, baseline.revision, { graph });
+  assert.equal(reviewPublicationGraphImpact(draft)?.routes.find(route => route.routeId === "route-dashboard")?.projectedChanges, 1);
   const env = {
+    ...siteEnv,
     DB: db,
     DISCORD_CLIENT_SECRET: "local-dashboard-fixture-key",
     DISCORD_APPLICATION_ID: bot,
@@ -53,10 +76,20 @@ test("Dashboard target authority follows cached guild permission, not the URL or
   const readList = async () => {
     const response = await get(servers);
     assert.equal(response.status, 200);
-    return await response.json() as { servers: Array<{ id: string; isInstalled: boolean; channels: Array<{ name: string }> }> };
+    assert.match(response.headers.get("Cache-Control") ?? "", /no-store/i);
+    return await response.json() as { summaryLayout?: string; servers: Array<{ id: string; isInstalled: boolean; channels: Array<{ name: string }> }> };
   };
   assert.equal((await get(servers, false)).status, 401);
   const initial = await readList();
+  assert.equal(initial.summaryLayout, undefined, "draft is not live on Dashboard");
+  const active = await publishSite(siteEnv, draft.revision);
+  const arranged = await readList();
+  assert.equal(arranged.summaryLayout, "setup-first");
+  assert.deepEqual(arranged.servers, initial.servers);
+  assert.doesNotMatch(JSON.stringify(arranged), /fixturePrivateLayoutNote|not in dashboard response|doc-dashboard/);
+  const visitor = await get("/api/public/presentation", false);
+  assert.equal(visitor.status, 200);
+  assert.doesNotMatch(await visitor.text(), /nativeDashboardSummaryLayout|doc-dashboard|fixturePrivateLayoutNote/);
   assert.deepEqual(initial.servers.map(item => item.id), [a]);
   assert.equal(initial.servers[0].isInstalled, true);
   assert.deepEqual(initial.servers[0].channels.map(item => item.name), ["alpha-alerts"]);
@@ -74,5 +107,12 @@ test("Dashboard target authority follows cached guild permission, not the URL or
   assert.equal((await get(roleStatus(a))).status, 403);
   assert.equal((await get(roleStatus(b))).status, 200);
   assert.deepEqual(notificationReads, [a, b]);
+
+  await setCachedUserGuilds(db, actor, guilds.map(guild => ({ ...guild, permissions: "0" })), Date.now() + 600_000);
+  assert.deepEqual((await readList()).servers, []);
+  assert.equal((await readList()).summaryLayout, undefined, "no managed guilds yields native default");
+  await setCachedUserGuilds(db, actor, guilds, Date.now() + 600_000);
+  await publishSite(siteEnv, active.revision, baseline.active.id);
+  assert.equal((await readList()).summaryLayout, undefined);
   assert.equal(network.mock.callCount(), 0);
 });

@@ -14,7 +14,7 @@ import {
 } from "../../../shared/presentation";
 import { featuresGalleryPreviewRequest } from "../../../shared/galleryPreview";
 import { publicFeaturesListingsQuery, publicStatusQuery, resolvePublicFeaturesReadState, shouldRefreshPublicFeaturesListings, shouldRefreshPublicPresentation } from "@/lib/publicPageReadState";
-import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
+import { galleryArtworkRecovery, useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
@@ -69,7 +69,7 @@ export function FeaturesPage() {
     presentationData?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
   const previewTabs = resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate);
   const widgetShowcase = resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate);
-  const { data: galleryArtwork } = useGalleryPreviewArtwork(
+  const artworkQuery = useGalleryPreviewArtwork(
     readState.isPreviewLoading ? { ids: "", banner: false } :
       featuresGalleryPreviewRequest(listings, { widget: widgetTemplate, inStock: inStockTemplate, soldOut: soldOutTemplate }, previewTabs, widgetShowcase),
     listingsData?.catalogVersion,
@@ -120,7 +120,8 @@ export function FeaturesPage() {
         previewTabs={previewTabs}
         widgetShowcase={widgetShowcase}
         nativePresentation={resolveNativeFeaturesPresentation(presentationData?.source, presentationData?.graph)}
-        galleryArtwork={galleryArtwork}
+        galleryArtwork={artworkQuery.data}
+        artworkRecovery={galleryArtworkRecovery(artworkQuery, artworkQuery.data)}
         publicOrigin={publicOrigin}
         inviteUrl={inviteUrl}
       />

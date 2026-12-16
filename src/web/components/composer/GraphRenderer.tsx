@@ -13,6 +13,7 @@ import type {
 import {
   getEffectiveInstanceNode,
   collectChildSlotNames,
+  createScopeChildrenIndex,
   resolveSlotChildren,
 } from "../../../shared/graphResolution";
 import {
@@ -65,6 +66,7 @@ export interface GraphRendererProps {
   renderShellChrome?: boolean;
   audience?: AudienceRole;
   runtimeState?: RuntimeViewState;
+  releaseRead?: import("@/lib/customReleaseReadState").CustomReleaseRead;
   breakpoint?: ViewportBreakpoint;
   records?: Array<{ id: string } & Record<string, unknown>>;
   activeRecord?: ({ id: string } & Record<string, unknown>) | null;
@@ -104,6 +106,7 @@ export function GraphRenderer({
   renderShellChrome = false,
   audience = "anonymous",
   runtimeState = "default",
+  releaseRead,
   breakpoint: previewBreakpoint,
   records = [],
   activeRecord = null,
@@ -175,6 +178,7 @@ export function GraphRenderer({
     });
   }, [document.nodes, document.rootNodeIds, document.stateBranches, runtimeState, previewMode]);
 
+  const childrenInScope = createScopeChildrenIndex();
   const renderNodeInScope = (
     node: GraphNode,
     scopeNodesById: Record<string, GraphNode>,
@@ -189,10 +193,11 @@ export function GraphRenderer({
     const ctx: SlotRenderContext = {
       graph,
       slotNames: node.kind === "component_instance"
-        ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node })
+        ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node, childrenInScope })
         : undefined,
       audience,
       runtimeState,
+      releaseRead,
       records,
       activeRecord: recordOverride ?? activeRecord,
       previewMode,
@@ -215,6 +220,7 @@ export function GraphRenderer({
           parentId,
           slotName,
           visitedDefs,
+          childrenInScope,
         });
         if (slotName === "itemTemplate" && res.mode === "replace" && res.children.length === 0) {
           return "blank";
@@ -231,6 +237,7 @@ export function GraphRenderer({
           parentId,
           slotName,
           visitedDefs,
+          childrenInScope,
         });
 
         if (resolvedSlot.revisionMismatch) {

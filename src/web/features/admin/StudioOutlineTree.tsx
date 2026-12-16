@@ -7,6 +7,8 @@ import {
   Boxes,
   ClipboardCopy,
   ClipboardPaste,
+  ChevronDown,
+  ChevronRight,
   CornerDownRight,
   FolderTree,
   Lock,
@@ -148,7 +150,12 @@ export function StudioOutlineTree({
   onCrossDocMove: (nodeId: string, targetDocumentId: string) => void;
 }) {
   const treeRef = useRef<HTMLDivElement | null>(null);
+  const treeGroupPrefix = useId();
   const [filterText, setFilterText] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [focused, setFocused] = useState<{ route: string; id: string } | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
+  const treeHadFocus = useRef(false);
   const [insertKind, setInsertKind] = useState<SemanticElementKind>("section");
   const [moveTargetParent, setMoveTargetParent] = useState<string>("__root__");
   const [moveTargetSlot, setMoveTargetSlot] = useState("");
@@ -360,7 +367,49 @@ export function StudioOutlineTree({
 
   const matches = (node: GraphNode) => !query ||
     [node.name, node.kind, node.id, node.slotName].some((value) => value.toLowerCase().includes(query));
-  const tabbableId = selectedNode && matches(selectedNode) ? selectedNode.id : nodes.find(matches)?.id;
+  const isCollapsed = (id: string) => !query && collapsed[activeRouteId + ":" + id] === true;
+  const childrenOf = (parentId: string | null, slotName: string) => nodes
+    .filter(n => n.parentId === parentId && n.slotName === slotName)
+    .sort((a, b) => a.order - b.order);
+  const visibleIds: string[] = [];
+  const collect = (parentId: string | null, slot: string, seen = new Set<string>()) => {
+    for (const node of childrenOf(parentId, slot)) {
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      if (matches(node)) visibleIds.push(node.id);
+      if (!isCollapsed(node.id)) {
+        for (const group of new Set(nodes.filter(child => child.parentId === node.id).map(child => child.slotName)))
+          collect(node.id, group, seen);
+      }
+    }
+  };
+  collect(null, "root");
+  const closestVisible = (id: string | null | undefined) => {
+    const seen = new Set<string>();
+    for (let current = id; current && !seen.has(current); current = doc?.nodes[current]?.parentId) {
+      if (visibleIds.includes(current)) return current;
+      seen.add(current);
+    }
+  };
+  const tabbableId = closestVisible(focused?.route === activeRouteId ? focused.id : null)
+    ?? closestVisible(selectedNode?.id) ?? visibleIds[0];
+  const focusTreeItem = (id: string | undefined) => {
+    if (!id) return;
+    Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
+      .find(item => item.dataset.treeNodeId === id)?.focus();
+  };
+
+  useEffect(() => {
+    const root = treeRef.current;
+    if (!root || !treeHadFocus.current) return;
+    const owner = root.ownerDocument;
+    // Recover only if a focused row was removed. Never pull focus from a
+    // filter input, picker, or editor control that still owns it.
+    if (owner.activeElement === owner.body) {
+      if (tabbableId) focusTreeItem(tabbableId);
+      else filterRef.current?.focus();
+    }
+  }, [tabbableId, doc, activeRouteId]);
 
   const focusAdjacentTreeItem = (currentEl: HTMLElement, delta: number | "first" | "last") => {
     const root = treeRef.current;
@@ -378,22 +427,24 @@ export function StudioOutlineTree({
     }
     const target = items[nextIdx];
     target?.focus();
-    const targetId = target?.getAttribute("data-tree-node-id");
-    if (targetId) onSelectNode(targetId);
+
   };
 
   const renderTreeNodes = (parentId: string | null, slotName: string, depth: number) => {
     if (!doc) return null;
-    const children = Object.values(doc.nodes)
-      .filter((n) => n.parentId === parentId && n.slotName === (parentId === null ? "root" : slotName))
-      .sort((a, b) => a.order - b.order);
+    const children = childrenOf(parentId, slotName);
 
     return children.map((node, idx) => {
       const matchesFilter = matches(node);
       const isSelected = selectedNodeId === node.id;
       const isBookmarked = bookmarkedNodeIds.includes(node.id);
       const unresolvedNotes = (node.localNotes || []).filter((n) => !n.resolved).length;
-      const subNodes = Object.values(doc.nodes).filter((c) => c.parentId === node.id);
+      const subNodes = nodes.filter((c) => c.parentId === node.id);
+      const expanded = subNodes.length > 0 && !isCollapsed(node.id);
+      const childGroupId = treeGroupPrefix + "-children-" + encodeURIComponent(node.id);
+      const toggleExpanded = () => setCollapsed(current => ({
+        ...current, [activeRouteId + ":" + node.id]: expanded,
+      }));
 
       return (
         <div key={node.id} className="space-y-0.5">
@@ -402,6 +453,11 @@ export function StudioOutlineTree({
               role="treeitem"
               data-tree-node-id={node.id}
               aria-selected={isSelected}
+              aria-expanded={!query && subNodes.length > 0 ? expanded : undefined}
+              aria-owns={!query && expanded ? childGroupId : undefined}
+              onFocus={(e) => {
+                if (e.target === e.currentTarget) setFocused({ route: activeRouteId, id: node.id });
+              }}
               aria-level={query ? 1 : depth + 1}
               aria-label={[node.name, node.kind, node.slotName, node.locked && "locked"].filter(Boolean).join(", ")}
               tabIndex={node.id === tabbableId ? 0 : -1}
@@ -435,6 +491,14 @@ export function StudioOutlineTree({
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onSelectNode(node.id);
+                } else if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !query &&
+                  (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+                  e.preventDefault();
+                  if (e.key === "ArrowRight") {
+                    if (subNodes.length && !expanded) toggleExpanded();
+                    else if (expanded) focusTreeItem(childrenOf(node.id, subNodes[0].slotName)[0]?.id);
+                  } else if (expanded) toggleExpanded();
+                  else focusTreeItem(parentId ?? undefined);
                 } else if (e.altKey && e.key === "ArrowUp" && idx > 0) {
                   e.preventDefault();
                   move(node.id, parentId, slotName, idx - 1, "keyboard");
@@ -457,13 +521,21 @@ export function StudioOutlineTree({
               }}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
               className={cn(
-                "group flex items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs cursor-pointer transition",
+                "group flex items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs cursor-pointer transition focus-visible:ring-2 focus-visible:ring-ring",
                 isSelected
                   ? "border-zinc-400 bg-zinc-800 text-white"
                   : "border-transparent bg-transparent text-zinc-300 hover:border-border hover:bg-zinc-900/70",
               )}
             >
               <div className="flex min-w-0 items-center gap-1.5">
+                {!query && subNodes.length > 0 && (
+                  <button type="button" tabIndex={-1}
+                    aria-label={expanded ? "Collapse " + node.name : "Expand " + node.name}
+                    className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded p-1 hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={event => { event.stopPropagation(); focusTreeItem(node.id); toggleExpanded(); }}>
+                    {expanded ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronRight className="h-3 w-3" aria-hidden />}
+                  </button>
+                )}
                 {depth > 0 && <CornerDownRight className="h-3 w-3 shrink-0 text-zinc-500" aria-hidden="true" />}
                 {depth > 0 && slotName !== "default" && (
                   <span className="text-[10px] text-zinc-400">{slotName}</span>
@@ -525,10 +597,13 @@ export function StudioOutlineTree({
             </div>
           )}
 
-          {subNodes.length > 0 &&
-            Array.from(new Set(subNodes.map((s) => s.slotName))).map((subSlot) => (
-              <div key={`${node.id}-${subSlot}`}>{renderTreeNodes(node.id, subSlot, depth + 1)}</div>
-            ))}
+          {expanded && (
+            <div id={query ? undefined : childGroupId} role={query ? undefined : "group"}>
+              {Array.from(new Set(subNodes.map((s) => s.slotName))).map((subSlot) => (
+                <div key={`${node.id}-${subSlot}`}>{renderTreeNodes(node.id, subSlot, depth + 1)}</div>
+              ))}
+            </div>
+          )}
         </div>
       );
     });
@@ -587,6 +662,7 @@ export function StudioOutlineTree({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
           <Input
+            ref={filterRef}
             aria-label="Filter outline nodes"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
@@ -673,7 +749,11 @@ export function StudioOutlineTree({
       <div role="status" className="text-xs text-muted-foreground empty:hidden">{notice}</div>
 
       {/* Tree */}
-      <div ref={treeRef} role="tree" aria-label="Document structure outline" className="min-w-0 space-y-0.5 pr-1">
+      <div ref={treeRef} role="tree" aria-label="Document structure outline"
+        onFocusCapture={() => { treeHadFocus.current = true; }}
+        onBlurCapture={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) treeHadFocus.current = false;
+        }} className="min-w-0 space-y-0.5 pr-1">
         {doc && doc.rootNodeIds.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
             Blank document (0 root elements). Add a primitive above.

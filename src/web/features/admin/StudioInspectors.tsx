@@ -1,3 +1,4 @@
+import { graphMediaFits, graphMediaFocalPositions, projectGraphMediaPlacement } from "../../../shared/graphMediaPlacement";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -399,6 +400,31 @@ export function StudioInspectors({
               </div>
             )}
 
+            {(node.kind === "image" || node.kind === "gallery") && applicability.general === "custom-published" && (
+              <fieldset className="space-y-2 rounded-md border border-border p-2">
+                <legend className="px-1 text-[11px]">Media framing</legend>
+                {([
+                  ["graphMediaFit", "Image fit", graphMediaFits, "Use original fit"],
+                  ["graphMediaFocalPosition", "Focal position", graphMediaFocalPositions, "Use original focus"],
+                ] as const).map(([prop, label, choices, inherit]) => {
+                  const id = `${uid}-${prop}`;
+                  return (
+                    <div key={prop} className="space-y-1">
+                      <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                      <Select value={projectGraphMediaPlacement(node)[prop] ?? "__inherit__"} disabled={node.locked}
+                        onValueChange={value => onUpdateNode({ nodeId: node.id, patchProps: { [prop]: value === "__inherit__" ? null : value } })}>
+                        <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__inherit__">{inherit}</SelectItem>
+                          {choices.map(choice => <SelectItem key={choice} value={choice}>{choice[0].toUpperCase() + choice.slice(1)}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  );
+                })}
+              </fieldset>
+            )}
+
             {/* Common text / heading props */}
             {!historyFieldNames.has("text") && typeof node.props.text === "string" && (
               <div className="space-y-1">
@@ -502,8 +528,8 @@ export function StudioInspectors({
                         }}>
                           <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value={inherited}>{prop === "historyGridGap" ? "Use original spacing (24 px)" : "Use original placement"}</SelectItem>
-                            {choices.map(choice => <SelectItem key={choice} value={choice}>{choiceLabels[choice] ?? choice}</SelectItem>)}
+                            <SelectItem value={inherited}>{spec.inheritedLabel ?? (prop === "historyGridGap" ? "Use original spacing (24 px)" : "Use original placement")}</SelectItem>
+                            {choices.map(choice => <SelectItem key={choice} value={choice}>{spec.choiceLabels?.[choice] ?? choiceLabels[choice] ?? choice}</SelectItem>)}
                           </SelectContent>
                         </Select>
                       </div>

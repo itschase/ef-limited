@@ -1,3 +1,4 @@
+import { homeReleaseMediaPositions } from "../../../shared/homeReleasePresentation";
 import { readNativeReleaseSlots, type NativeReleaseSlots } from "../../../shared/nativeReleaseSlots";
 import { ListingPrice } from "./ListingPrice";
 import { useNewDropBadge } from "./useNewDropBadge";
@@ -371,6 +372,7 @@ export function VehicleCard({
               "h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]",
               releaseStyle?.mediaFit === "contain" && "object-contain"
             )}
+            style={releaseStyle?.mediaFocus ? { objectPosition: homeReleaseMediaPositions[releaseStyle.mediaFocus] } : undefined}
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-zinc-900/70 text-muted-foreground">
