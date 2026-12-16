@@ -443,14 +443,17 @@ export function StudioInspectors({
               ["sectionBadge", "Section badge", "homeReleaseBadgeAuthored"],
               ["sectionTitle", "Section title", "homeReleaseTitleAuthored"],
               ["sectionSubtitle", "Section subtitle", "homeReleaseSubtitleAuthored"],
+              ["archiveEmptyTitle", "No vehicles title", "homeReleaseEmptyTitleAuthored"],
+              ["archiveEmptyDescription", "No vehicles description", "homeReleaseEmptyDescriptionAuthored"],
             ] as const).map(([field, label, homeIntent]) => {
+              if ((field === "archiveEmptyTitle" || field === "archiveEmptyDescription") && !applicability.homeReleaseHeading) return null;
               const value = node.props[field];
               if (typeof value !== "string") return null;
               const inputId = uid + "-" + field;
               return (
                 <div key={field} className="space-y-1">
                   <Label htmlFor={inputId} className="text-[11px]">{label}</Label>{applicability.homeReleaseHeading && <NativePublicationLabel />}
-                  <ComposedTextarea id={inputId} rows={field === "sectionSubtitle" ? 3 : 1}
+                  <ComposedTextarea id={inputId} rows={field === "sectionSubtitle" || field === "archiveEmptyDescription" ? 3 : 1}
                     value={value}
                     onCommit={(copy) => onUpdateNode({ nodeId: node.id, patchProps: isHomeReleaseSection ? { [field]: copy, [homeIntent]: true } : { [field]: copy } })}
                     className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"

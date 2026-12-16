@@ -222,3 +222,23 @@ test("Home card focus is projected independently from fit and can inherit center
   assert.deepEqual(get(edit(focus.graph, "homeReleaseMediaFocus", null).graph), { mediaFit: "contain" });
   assert.equal(get(graph), undefined);
 });
+
+test("Home archive empty text is published only when explicitly authored on its native section", () => {
+  const graph = makeGraph();
+  const section = graph.documents["doc-home"].nodes["home-listings-section"];
+  const project = () => projectVisitorGraph(graph, createDefaultPresentationConfig().pages!.home);
+  section.props.archiveEmptyTitle = "Fixture archive";
+  section.props.archiveEmptyDescription = "Wait for the next drop.";
+  assert.deepEqual(resolveHomeReleasePresentation("published", project())?.copy, {});
+  section.props.homeReleaseEmptyTitleAuthored = section.props.homeReleaseEmptyDescriptionAuthored = true;
+  assert.deepEqual(resolveHomeReleasePresentation("published", project())?.copy, {
+    archiveEmptyTitle: "Fixture archive",
+    archiveEmptyDescription: "Wait for the next drop.",
+  });
+  section.props.archiveEmptyTitle = "x".repeat(121);
+  section.props.archiveEmptyDescription = "Bad\u0000copy";
+  const projected = project();
+  assert.deepEqual(resolveHomeReleasePresentation("published", projected)?.copy, {});
+  assert.equal(projected.documents["doc-home"].nodes[section.id].props.archiveEmptyTitle, undefined);
+  assert.equal(projected.documents["doc-home"].nodes[section.id].props.archiveEmptyDescription, undefined);
+});
