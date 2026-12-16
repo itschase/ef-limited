@@ -55,6 +55,22 @@ function isBuiltInSpaPath(normalizedPath: string): boolean {
   return false;
 }
 
+/** The public graph drops hidden routes; do not let their legacy pages reappear as a fallback. */
+export function publicLegacyCustomPages(pages: SitePagesConfig, graph?: SiteGraphDocument) {
+  const claims = new Map<string, boolean>();
+  for (const route of Object.values(graph?.routes ?? {})) {
+    const path = normalizeRoutePath(route.path);
+    const visible = !claims.has(path) && route.enabled === true && !route.isSyntheticFixture &&
+      hasAudienceAccess("anonymous", route.minAudience);
+    claims.set(path, visible);
+  }
+  return pages.site.customPages.filter(page => {
+    const path = `/pages/${page.slug}`;
+    return page.enabled && claims.get(normalizeRoutePath(path)) !== false &&
+      resolveDocumentHttpPolicy(path, { pages, graph }, "anonymous").status === 200;
+  });
+}
+
 export function resolveDocumentHttpPolicy(
   rawPathname: string,
   publishedSite: {

@@ -78,7 +78,7 @@ import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExample";
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
-import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
+import { findStudioCustomPageReference, StudioCustomPageReference, StudioNativeCustomPage } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame, StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
@@ -659,7 +659,10 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     window.history.replaceState(window.history.state, "", path);
   }
   const { presentation: livePresentation, isLoading: isPublicPresentationLoading } = useSitePresentation();
-  const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
+  const savedLegacyCustom = standalonePreviewId !== null && !presentationRes?.bundle.graph &&
+    presentationRes?.bundle.pages?.site.customPages.some(page => page.enabled &&
+      `route-custom-${page.id}` === standalonePreviewId && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
+  const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home" || Boolean(savedLegacyCustom);
   const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
   const featuresListingsQuery = useQuery({
     ...publicFeaturesListingsQuery,
@@ -676,7 +679,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
           "/api/session", { credentials: "omit", cache: "no-store", signal });
       return { creatorProfile, publicOrigin, archiveFallback, botStatus, scheduledIntervalMs, monitorStatus };
     },
-    enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:home|about|terms|privacy)$/.test(standalonePreviewId)),
+    enabled: editorMode === "studio" || standalonePreviewId !== null,
     staleTime: 120_000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -1603,6 +1606,19 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     readOnlyShell={{ graph, creator: legalPreviewSession?.creatorProfile,
                       currentPath: detail && packageId ? "/history/" + packageId : "/history" }} />
                 </StudioHistoryFrame>;
+              }}
+              nativeCustomPreview={({ route, source, graph, frame, working, selectedNodeId, onSelectNode }) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                const legacySnapshot = !bundle.graph && (!working || !graphDirty);
+                const canReadPage = route.enabled && route.minAudience === "anonymous" && !route.isSyntheticFixture;
+                return <StudioNativeCustomPage site={bundle.pages.site} route={route} graph={graph}
+                  audience="anonymous" listings={canReadPage && !legacySnapshot ? listingsData?.listings : undefined}
+                  frame={frame} legacySnapshot={legacySnapshot}
+                  legacyReadState={canReadPage && legacySnapshot ? { listings: homeRead, heartbeat: heartbeatRead } : undefined}
+                  publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
+                  creator={publicPreviewVisitor?.creatorProfile}
+                  selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} />;
               }}
               legacyCustomPage={(route, source) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
