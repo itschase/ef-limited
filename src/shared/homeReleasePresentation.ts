@@ -46,6 +46,8 @@ const copyFields = [
   ["sectionBadge", "homeReleaseBadgeAuthored", 160],
   ["sectionTitle", "homeReleaseTitleAuthored", 250],
   ["sectionSubtitle", "homeReleaseSubtitleAuthored", 1000],
+  ["archiveEmptyTitle", "homeReleaseEmptyTitleAuthored", 120],
+  ["archiveEmptyDescription", "homeReleaseEmptyDescriptionAuthored", 340],
 ] as const;
 const cardFields = [
   { field: "media", id: "home-listings-card-media", kind: "image", slot: "media", marker: "homeReleaseHideMedia" },
@@ -193,7 +195,11 @@ export function projectHomeReleaseProps(node: GraphNode, nodes: Record<string, G
   const clean: GraphNode["props"] = {};
   if (section(node)) {
     const copy = readCopy(node);
-    for (const [key, marker] of copyFields) if (Object.hasOwn(copy, key)) clean[marker] = true;
+    for (const [key, marker] of copyFields) {
+      if (!Object.hasOwn(copy, key)) continue;
+      clean[marker] = true;
+      if (key === "archiveEmptyTitle" || key === "archiveEmptyDescription") clean[key] = copy[key]!;
+    }
   } else if (collection(node) && readLimit(node) !== undefined) {
     clean.homeReleaseCountAuthored = true;
   } else if (template(node)) {

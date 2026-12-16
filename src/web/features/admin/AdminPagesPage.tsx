@@ -79,7 +79,7 @@ import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExample";
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
-import { findStudioCustomPageReference, StudioCustomPageReference, StudioNativeCustomPage } from "./StudioCustomPageReference";
+import { findStudioCustomPageReference, StudioNativeCustomPage } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame, StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
@@ -670,7 +670,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   const legacyCustomModules = publicCustom && [presentationRes?.bundle,
     ...(standalonePreviewId === null ? [presentationRes?.activeBundle] : [])].some(bundle => {
       const page = activePreviewTarget && findStudioCustomPageReference(bundle?.pages?.site.customPages ?? [], activePreviewTarget);
-      return !bundle?.graph && Boolean(page?.enabled && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
+      return (!bundle?.graph || (activePreviewTarget?.legacyCustomSource === "active" && bundle === presentationRes?.activeBundle) ||
+        (activePreviewTarget?.legacyCustomSource === "saved" && bundle === presentationRes?.bundle)) && Boolean(page?.enabled && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
     });
   const shouldReadReleaseCatalog = !inStudio || shouldReadFeatures ||
     Boolean(activePreviewTarget?.releaseCatalog && (!publicCustom || !legacyCustomModules || activePreviewTarget.workingDraft ||
@@ -1717,15 +1718,17 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                   creator={publicPreviewVisitor?.creatorProfile}
                   selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} />;
               }}
-              legacyCustomPage={(route, source) => {
+              legacyCustomPage={(route, source, frame) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
-                const site = bundle?.pages?.site;
-                if (!site || !findStudioCustomPageReference(site.customPages, route)) return null;
-                return <WebsitePreviewContext.Provider value={site}>
-                  <WebsiteBoundary>
-                    <StudioCustomPageReference pages={site.customPages} route={route} />
-                  </WebsiteBoundary>
-                </WebsitePreviewContext.Provider>;
+                if (!route.enabled || route.minAudience !== "anonymous" || route.isSyntheticFixture || !bundle?.pages) return null;
+                const site = bundle.pages.site;
+                const original = findStudioCustomPageReference(site.customPages, route);
+                if (!original?.enabled) return null;
+                const originalRoute = { ...route, path: "/pages/" + original.slug };
+                return <StudioNativeCustomPage site={site} home={bundle.pages.home} route={originalRoute} frame={frame}
+                  audience="anonymous" legacySnapshot legacyReadState={{ listings: homeRead, heartbeat: heartbeatRead }}
+                  publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
+                  creator={publicPreviewVisitor?.creatorProfile} />;
               }}
               legacyPage={(page, source, audience, focusSection, viewportWidth, _nativeLayout, liveShapeGraph, frame) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;

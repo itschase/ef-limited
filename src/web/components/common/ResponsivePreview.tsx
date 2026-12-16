@@ -17,6 +17,18 @@ function viewportDimension(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.round(value)) : fallback;
 }
 
+// Copying a link starts an asynchronous load in each iframe. Keep a new
+// isolated viewport hidden while its styles and initially used faces settle.
+function waitForPreviewStyles(mount: Element, signal: AbortSignal) {
+  const pending = Array.from(mount.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"))
+    .filter(link => !link.disabled && !link.sheet &&
+      (!link.media || link.ownerDocument.defaultView?.matchMedia(link.media).matches !== false));
+  return Promise.all(pending.map(link => new Promise<boolean>(resolve => {
+    link.addEventListener("load", () => resolve(true), { once: true, signal });
+    link.addEventListener("error", () => resolve(false), { once: true, signal });
+  }))).then(results => results.every(Boolean));
+}
+
 export type ResponsivePreviewWidth = number | "fluid";
 
 // Render into a real viewport. CSS transforms only affect the visible scale;
@@ -51,6 +63,7 @@ export function ResponsivePreview({
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const [previewDocument, setPreviewDocument] = useState<Document | null>(null);
+  const [paintReady, setPaintReady] = useState<{ document: Document; fallback: boolean } | null>(null);
   const [available, setAvailable] = useState<number | null>(null);
 
   const connectDocument = useCallback((element: HTMLIFrameElement | null) => {
@@ -94,9 +107,18 @@ export function ResponsivePreview({
         .filter((node) => {
           if (!isolated || node.tagName !== "LINK") return true;
           return (node as HTMLLinkElement).href.startsWith(`${source.location.origin}/`);
-        })
-        .map((node) => node.cloneNode(true));
-      styleMount.replaceChildren(...styles);
+        });
+      // Titles, metadata, and other head changes do not invalidate CSS. Keeping
+      // unchanged nodes mounted also keeps loaded stylesheets and fonts ready
+      // when the second Compare frame attaches.
+      styles.forEach((node, index) => {
+        const mirrored = styleMount.children[index];
+        if (mirrored?.isEqualNode(node)) return;
+        const copy = node.cloneNode(true);
+        if (mirrored) styleMount.replaceChild(copy, mirrored);
+        else styleMount.append(copy);
+      });
+      while (styleMount.children.length > styles.length) styleMount.lastElementChild!.remove();
     };
     const syncScope = () => {
       const scope = source.documentElement;
@@ -106,11 +128,33 @@ export function ResponsivePreview({
     };
     syncStyles();
     syncScope();
+    const paint = new AbortController();
+    let timer: number | undefined;
+    if (isolated) {
+      const show = (fallback: boolean) => {
+        if (paint.signal.aborted) return;
+        if (timer !== undefined) window.clearTimeout(timer);
+        paint.abort();
+        setPaintReady({ document: doc, fallback });
+      };
+      timer = window.setTimeout(() => show(true), 4000);
+      void waitForPreviewStyles(styleMount, paint.signal).then(async stylesLoaded => {
+        if (paint.signal.aborted) return;
+        if (!stylesLoaded) return show(true);
+        // Force the initial layout before waiting; otherwise fonts.ready can
+        // resolve before the new document has asked for any of its faces.
+        doc.body.getBoundingClientRect();
+        await doc.fonts?.ready;
+        show(false);
+      }).catch(() => show(true));
+    }
     const stylesObserver = new MutationObserver(syncStyles);
     stylesObserver.observe(source.head, { childList: true, subtree: true, characterData: true, attributes: true });
     const scopeObserver = new MutationObserver(syncScope);
     scopeObserver.observe(source.documentElement, { attributes: true, attributeFilter: ["class", "lang", "dir"] });
     return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      paint.abort();
       stylesObserver.disconnect();
       scopeObserver.disconnect();
       styleMount.remove();
@@ -129,6 +173,7 @@ export function ResponsivePreview({
   const scale = !fluid && scaleMode === "fit"
     ? Math.min(1, (available && available > 0 ? available : viewportWidth) / viewportWidth)
     : 1;
+  const paintStatus = !isolated ? "ready" : paintReady?.document !== previewDocument || !paintReady ? "waiting" : paintReady.fallback ? "fallback" : "ready";
   return (
     <div ref={host} data-preview-width={fluid ? "fluid" : viewportWidth}
       className={fluid || scaleMode === "fit" ? "w-full min-w-0 overflow-hidden" : "w-full min-w-0 overflow-auto"}>
@@ -139,8 +184,9 @@ export function ResponsivePreview({
           srcDoc={isolated ? localPreview(allowDiscordPublicImages, discordPublicImagePaths) : undefined}
           sandbox={isolated ? "allow-same-origin" : undefined}
           title={title ?? (fluid ? "Public page preview at available width" : height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
+          data-preview-paint={paintStatus}
           className="absolute left-0 top-0 origin-top-left border-0"
-          style={{ width: fluid ? "100%" : viewportWidth, height: viewportHeight, transform: fluid ? undefined : `scale(${scale})` }}
+          style={{ width: fluid ? "100%" : viewportWidth, height: viewportHeight, transform: fluid ? undefined : `scale(${scale})`, visibility: paintStatus === "waiting" ? "hidden" : undefined }}
         />
       </div>
       {previewDocument && createPortal(children, previewDocument.body)}

@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+import { useViewPreferences } from "@/components/layout/InterfaceTools";
 import { useSiteContent } from "@/lib/useSiteContent";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -20,11 +22,21 @@ export function ChangelogStudioReference({ audience, site }: { audience: Audienc
   return <ChangelogSurface site={site} previewAudience={audience} />;
 }
 
+/** Mirror member workspace density and width without importing live account actions or navigation. */
+function ChangelogPreviewFrame(props: ComponentProps<typeof WorkspacePageBody>) {
+  const view = useViewPreferences();
+  return (
+    <div data-density={view.density} className="workspace-shell flex min-h-screen bg-background text-foreground">
+      <WorkspacePageBody {...props} width={view.width} />
+    </div>
+  );
+}
+
 function ChangelogSurface({ site, previewAudience }: { site: SiteContentConfig; previewAudience?: AudienceRole }) {
   const { data: session, isLoading: sessionLoading } = useSession();
   const preview = previewAudience !== undefined;
   const member = Boolean(session?.user) && (!preview || (session?.authenticated === true && previewAudience !== "anonymous"));
-  const Frame = preview ? WorkspacePageBody : AppShell;
+  const Frame = preview ? ChangelogPreviewFrame : AppShell;
   const notes = useQuery<{ entries: PublicReleaseNote[] }>({
     queryKey: preview ? ["studio-release-notes", member ? session?.user?.id : "anonymous"] : ["release-notes"],
     queryFn: () => apiFetch("/api/changelog"),

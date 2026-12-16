@@ -438,10 +438,10 @@ export function HomePageSections({
               ) : listingsFailed && !hasListingsData ? null : recentListings.length === 0 ? (
                 <Card className={cn("mt-8 p-10 text-center", surfaceCls)}>
                   <p className="text-sm font-semibold text-white">
-                    {homePageCopy.archiveEmptyTitle}
+                    {releasePresentation?.copy?.archiveEmptyTitle ?? homePageCopy.archiveEmptyTitle}
                   </p>
                   <p className="mt-1.5 text-sm text-muted-foreground">
-                    {homePageCopy.archiveEmptyDescription}
+                    {releasePresentation?.copy?.archiveEmptyDescription ?? homePageCopy.archiveEmptyDescription}
                   </p>
                 </Card>
               ) : (
