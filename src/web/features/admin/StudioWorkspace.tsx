@@ -1370,13 +1370,15 @@ export function StudioWorkspace({
               setClipboardNodes(collected);
               toast.success(`Copied ${collected.length} element(s) to studio clipboard.`);
             }}
-            onPasteFragment={(targetParentId) => {
+            onPasteFragment={(selected) => {
               if (!activeDocument || clipboardNodes.length === 0) return;
               applyCommand(
                 pasteFragmentWithRemap(workingGraph, {
                   targetDocumentId: activeDocument.id,
                   fragmentNodes: clipboardNodes,
-                  targetParentId,
+                  targetParentId: selected.parentId,
+                  targetSlotName: selected.slotName,
+                  afterSiblingId: selected.id,
                   idPrefix: `paste-${Date.now()}`,
                 }),
               );

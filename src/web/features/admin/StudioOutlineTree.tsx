@@ -143,7 +143,7 @@ export function StudioOutlineTree({
   onExtractDefinition: (nodeId: string) => void;
   onDetachInstance: (nodeId: string) => void;
   onCopyFragment: (nodeId: string) => void;
-  onPasteFragment: (targetParentId: string | null) => void;
+  onPasteFragment: (selected: Pick<GraphNode, "id" | "parentId" | "slotName">) => void;
   onRestoreSalvaged: (salvagedId: string) => void;
   onCrossDocMove: (nodeId: string, targetDocumentId: string) => void;
 }) {
@@ -755,7 +755,8 @@ export function StudioOutlineTree({
                 variant="outline"
                 size="sm"
                 className="h-6 px-2 text-[10px]"
-                onClick={() => onPasteFragment(selectedNode.parentId)}
+                onClick={() => onPasteFragment(selectedNode)}
+                aria-label="Paste after selected element"
               >
                 <ClipboardPaste className="mr-1 h-3 w-3" /> Paste
               </Button>

@@ -82,6 +82,19 @@ export function getChildIdsInSlot(
     .map((n) => n.id);
 }
 
+function placeSiblingBlock(
+  doc: PageGraphDocument, parentId: string | null, slotName: string, ids: string[], index?: number,
+) {
+  const inserted = new Set(ids);
+  const siblings = getChildIdsInSlot(doc, parentId, slotName).filter(id => !inserted.has(id));
+  const at = index !== undefined && Number.isFinite(index)
+    ? Math.max(0, Math.min(siblings.length, Math.trunc(index)))
+    : siblings.length;
+  siblings.splice(at, 0, ...ids);
+  siblings.forEach((id, order) => { doc.nodes[id].order = order; });
+  if (parentId === null) doc.rootNodeIds = siblings;
+}
+
 export function wouldCreateParentCycle(
   doc: PageGraphDocument,
   nodeId: string,
@@ -905,6 +918,9 @@ export function executeCrossDocumentMove(
   const dstSlot = params.targetParentId === null ? "root" : params.targetSlotName || "default";
   const subtree = collectSubtreeIds(srcDoc, params.nodeId);
   const subtreeNodes = subtree.map((id) => srcDoc.nodes[id]).filter(Boolean);
+  if (subtreeNodes.some(node => node.locked)) {
+    return { ok: false, graph, selectedNodeId: srcNode.id, error: "This subtree contains a locked element." };
+  }
   if (srcDoc === dstDoc || subtree.some((id) => id in dstDoc.nodes)) {
     return { ok: false, graph, selectedNodeId: srcNode.id, errorCode: "DUPLICATE_ID", error: "Destination already contains a moved ID." };
   }
@@ -942,17 +958,7 @@ export function executeCrossDocumentMove(
   }
   normalizeSiblingOrders(nextSrc, srcNode.parentId, srcNode.slotName);
   normalizeSiblingOrders(nextSrc, null, "root");
-  normalizeSiblingOrders(
-    nextDst,
-    params.targetParentId,
-    params.targetParentId === null ? "root" : params.targetSlotName || "default",
-  );
-  if (params.targetParentId === null) {
-    nextDst.rootNodeIds = Object.values(nextDst.nodes)
-      .filter((n) => n.parentId === null && n.slotName === "root")
-      .sort((a, b) => a.order - b.order)
-      .map((n) => n.id);
-  }
+  placeSiblingBlock(nextDst, params.targetParentId, dstSlot, [params.nodeId], params.targetIndex);
 
   return makeCommandResult(
     `Move ${srcNode.name} across pages`,
@@ -974,6 +980,7 @@ export function pasteFragmentWithRemap(
     targetParentId: string | null;
     targetSlotName?: string;
     idPrefix: string;
+    afterSiblingId?: string;
   },
 ): CommandResult & { remappedIds: Record<string, string>; unresolvedLinks: string[] } {
   const dstDoc = graph.documents[params.targetDocumentId];
@@ -1018,8 +1025,14 @@ export function pasteFragmentWithRemap(
   }
   const incomingRoots = params.fragmentNodes.filter(
     (n) => !n.parentId || !fragmentIdSet.has(n.parentId),
-  );
+  ).sort((a, b) => a.order - b.order);
   const slotName = params.targetParentId === null ? "root" : params.targetSlotName || "default";
+  const siblings = getChildIdsInSlot(dstDoc, params.targetParentId, slotName);
+  const anchorIndex = params.afterSiblingId === undefined ? -1 : siblings.indexOf(params.afterSiblingId);
+  if (params.afterSiblingId !== undefined && anchorIndex < 0) {
+    return { ok: false, graph, selectedNodeId: null, errorCode: "INVALID_FRAGMENT_DESTINATION",
+      error: "The selected paste position is no longer in that slot.", remappedIds: {}, unresolvedLinks: [] };
+  }
   const pasteCheck = validatePlacement({
     graph,
     documentId: params.targetDocumentId,
@@ -1044,12 +1057,12 @@ export function pasteFragmentWithRemap(
   const next = cloneGraph(graph);
   const nextDst = next.documents[params.targetDocumentId];
 
-  let firstPastedId: string | null = null;
+  const pastedRoots = incomingRoots.map(node => remappedIds[node.id]);
+  const firstPastedId = pastedRoots[0] ?? null;
   for (const original of params.fragmentNodes) {
     const copy = structuredClone(original);
     const newId = remappedIds[original.id];
     copy.id = newId;
-    if (!firstPastedId) firstPastedId = newId;
     if (original.parentId && fragmentIdSet.has(original.parentId)) {
       copy.parentId = remappedIds[original.parentId];
     } else {
@@ -1068,8 +1081,7 @@ export function pasteFragmentWithRemap(
     }
     nextDst.nodes[newId] = copy;
   }
-  normalizeSiblingOrders(nextDst, params.targetParentId, slotName);
-  normalizeSiblingOrders(nextDst, null, "root");
+  placeSiblingBlock(nextDst, params.targetParentId, slotName, pastedRoots, anchorIndex < 0 ? undefined : anchorIndex + 1);
 
   const res = makeCommandResult(
     `Paste ${params.fragmentNodes.length} element(s)`,

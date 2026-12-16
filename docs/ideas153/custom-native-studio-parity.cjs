@@ -230,7 +230,7 @@ async function containerRuntime(browser){
   }finally{await guest.ctx.close();await operator.ctx.close();}
 }
 async function catalogRuntime(browser){
- const operator=await fixture(browser,true,1440);
+ const operator=await fixture(browser,true,1440,undefined,true);
  const page=operator.page;
  const route='/admin/pages?mode=studio&studioRoute=';
  const picker=page.getByLabel('Element to insert',{exact:true});
@@ -260,6 +260,15 @@ async function catalogRuntime(browser){
    const graph=await page.evaluate(()=>JSON.parse(localStorage.getItem('ef-studio-recovery-v3:123456789012345678')).graph);
    const id=await divider.getAttribute('data-ef-node');
    assert.equal(graph.documents['doc-custom-fixture-public'].nodes[id].kind,'divider');
+   await page.getByRole('button',{name:'Copy',exact:true}).focus();
+   await page.keyboard.press('Enter');
+   const pasteAfter=page.getByRole('button',{name:'Paste after selected element'});
+   await pasteAfter.tap();
+   const copy=frame.locator('hr[data-ef-node^="paste-"]');
+   await copy.waitFor();
+   assert.equal(await copy.evaluate(el=>el.previousElementSibling?.getAttribute('data-ef-node')),id);
+   await page.getByRole('button',{name:/^Undo:.*Paste/i}).click();
+   await copy.waitFor({state:'detached'});
    await page.getByRole('button',{name:/^Undo:.*Divider/i}).click();
    await divider.waitFor({state:'detached'});
    for(const id of ['route-custom-fixture-member','route-custom-fixture-hidden']){
@@ -334,8 +343,8 @@ async function legacyRuntime(browser){
  }finally{await g.ctx.close();await o.ctx.close();}
 }
 
-async function fixture(browser,owner,width,runtime){
- const ctx=await browser.newContext({viewport:{width,height:930},serviceWorkers:'block'});
+async function fixture(browser,owner,width,runtime,hasTouch=false){
+ const ctx=await browser.newContext({viewport:{width,height:930},serviceWorkers:'block',hasTouch});
  if(owner)await ctx.addCookies([{name:'local-operator',value:'fixture',url:origin}]);
  await ctx.route('**/*',async r=>{
   const req=r.request(),u=new URL(req.url()),p=u.pathname;
