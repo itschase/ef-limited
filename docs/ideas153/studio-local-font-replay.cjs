@@ -1,0 +1,130 @@
+// Local real-font Browser witness for Page Studio R01.
+const assert=require('node:assert/strict');
+const { chromium }=require(process.env.PLAYWRIGHT_CORE||'D:/Caches/ef-links-browser/node_modules/playwright-core');
+const {createDefaultPresentationConfig}=require('../../src/shared/presentation.ts');
+const port=Number(process.env.EF_WITNESS_PORT||53969),origin='http://127.0.0.1:'+port;
+const bundle=createDefaultPresentationConfig();
+bundle.hero.autoRotate=false;
+// Do not conflate typography with the separately reported unconfigured
+// community CTA visibility discrepancy between live and preview.
+bundle.pages.home.showCommunity=false;
+const sample='Label Home 2026: quick WAVE and www';
+const paths={sans:'/assets/fonts/plus-jakarta-sans-latin.woff2',mono:'/assets/fonts/jetbrains-mono-latin.woff2'};
+const frames='iframe[title^="Public page preview at"],iframe[title="Native Home page preview"]';
+const width=375;
+const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
+(async()=>{
+ const {createServer}=await import('vite');
+ const server=await createServer({configLoader:'runner',envFile:false,logLevel:'error',cacheDir:'node_modules/.vite-browser-font-witness',server:{host:'127.0.0.1',port,strictPort:true,hmr:false}});
+ let browser;
+ try{
+  await server.listen();
+  for(const path of Object.values(paths)){
+    const rsp=await fetch(origin+path);
+    assert.equal(rsp.status,200,path);
+    assert.match(rsp.headers.get('content-type')??'',/(woff2?|font)/i);
+    const data=Buffer.from(await rsp.arrayBuffer());
+    assert.equal(data.toString('ascii',0,4),'wOF2','real WOFF2 binary, not HTML/placeholder');
+  }
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  const live=await open(browser,'/',width,{label:'public'}),owner=await open(browser,'/admin/pages?mode=studio&studioRoute=route-home',1440,{label:'editor',owner:true});
+  try{
+   await owner.page.getByTitle('Mobile 375px',{exact:true}).click();
+   const native=owner.page.frameLocator(frames);
+   await native.locator('main').waitFor();
+   const expected=await typography(live.page);
+   assertBaseline(expected);
+   assert.deepEqual(await typography(native),expected,'working-native matches exact real public metrics');
+   const saved=await owner.page.getByRole('link',{name:'Open saved draft preview in a new tab'}).getAttribute('href');
+   await owner.page.getByRole('button',{name:'Compare',exact:true}).click();
+   // Home Compare currently has outer-document HTML; compare real fonts,
+   // not viewport-dependent geometry, until true frame Compare lands.
+   const fontMetrics=({faces,family,widths,remoteLinks})=>({faces,family,widths,remoteLinks});
+   for(const name of ['Baseline native Home page','Draft native Home page']){
+     const pane=owner.page.locator('[aria-label="'+name+'"]');
+     assert.deepEqual(fontMetrics(await typography(pane)),fontMetrics(expected),'Compare pane uses the same loaded faces and glyph widths');
+   }
+   await owner.page.setViewportSize({width,height:950});
+   await owner.page.goto(origin+saved,{waitUntil:'domcontentloaded'});
+   await native.locator('main').waitFor();
+   assert.deepEqual(await typography(native),expected,'private saved snapshot matches public font and layout');
+   const broken=await open(browser,'/',width,{label:'missing face',dropSans:true});
+   try{
+     const missingFace=await typography(broken.page);
+     assert.ok(missingFace.faces.filter(f=>f[0]==='Plus Jakarta Sans').every(f=>f[2]===0&&f[3]===true),'negative control must observe unavailable local fonts even though computed CSS still lists the family');
+     assert.notDeepEqual(missingFace.widths.slice(0,3),expected.widths.slice(0,3),'browser font width detects silent system fallback');
+     assert.ok(blockedFont.length>0,'test intercepted an actual local font load');
+     assert.ok(missingFace.faces.filter(f=>f[0]==='JetBrains Mono').every(f=>f[2]===1&&f[3]===false),'negative control alters one face only');
+     assert.equal(missingFace.family,expected.family,'same computed CSS string is not proof of font parity');
+     console.log('Loaded widths:',expected.widths.join(', '),'negative widths:',missingFace.widths.join(', '));
+   }finally{await broken.ctx.close();}
+   assert.deepEqual(mutation,[]);
+   assert.deepEqual(externalFont,[]);
+   assert.deepEqual(errors,[]);
+   for(const label of ['public','editor'])for(const p of Object.values(paths))
+     assert.ok(asset.some(e=>e[0]===label&&e[1]===p),label+' requested '+p);
+   console.log('PASS local WOFF2 buffers and loaded variable faces. Guest, 375px native, Compare and private saved metrics exact; missing-face control visibly differs. No external font traffic or writes.');
+  }finally{await live.ctx.close();await owner.ctx.close();}
+ }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
+
+function assertBaseline(info){
+ assert.equal(info.width,width);
+ assert.match(info.family,/Plus Jakarta Sans/);
+ assert.equal(info.remoteLinks,0);
+ assert.equal(info.overflow,false);
+ assert.equal(info.faces.length,5);
+ assert.ok(info.faces.every(f=>f[2]===1&&!f[3]),JSON.stringify(info.faces));
+ assert.ok(info.widths[0]!==info.widths[2],'font fixture observes variable normal weights');
+}
+async function typography(scope){
+ const main=scope.locator('main');
+ await main.waitFor();
+ return main.evaluate(async (m,text)=>{
+  const d=m.ownerDocument,w=d.defaultView,faceSpecs=[['Plus Jakarta Sans',400],['Plus Jakarta Sans',600],['Plus Jakarta Sans',800],['JetBrains Mono',400],['JetBrains Mono',600]];
+  await d.fonts.ready;
+  const faces=await Promise.all(faceSpecs.map(async ([family,weight])=>{
+    const css=weight+' 32px "'+family+'"';
+    try{return [family,weight,(await d.fonts.load(css,text)).filter(f=>f.status==='loaded'&&f.family.replace(/["']/g,'')===family).length,false];}
+    catch{return [family,weight,0,true];}
+  }));
+  await d.fonts.ready;
+  const cvs=d.createElement('canvas'),ctx=cvs.getContext('2d');
+  const widths=faceSpecs.map(([family,weight])=>{ctx.font=weight+' 32px "'+family+'", '+(family.includes('Mono')?'monospace':'sans-serif');return Math.round(ctx.measureText(text).width*1000)/1000;});
+  const bounds=n=>{const r=n.getBoundingClientRect();return [r.x,r.y+w.scrollY,r.width,r.height].map(Math.round);};
+  return {
+   width:w.innerWidth,family:w.getComputedStyle(m).fontFamily,faces,widths,
+   headings:[...m.querySelectorAll('h1,h2,h3')].filter(n=>n.getClientRects().length).map(n=>[n.tagName,n.innerText,bounds(n)]),
+   remoteLinks:[...d.head.querySelectorAll('link[href]')].filter(l=>/fonts\.(?:googleapis\.com|gstatic\.com)/.test(l.href)).length,
+   overflow:d.documentElement.scrollWidth>w.innerWidth,
+  };
+ },sample);
+}
+async function open(browser,path,viewport,opt){
+ const ctx=await browser.newContext({viewport:{width:viewport,height:950},reducedMotion:'reduce',serviceWorkers:'block'});
+ if(opt.owner)await ctx.addCookies([{name:'ef-r01-owner',value:'fixture',url:origin}]);
+ await ctx.route('**/*',async r=>{
+  const q=r.request(),u=new URL(q.url()),p=u.pathname;
+  if(!['GET','HEAD'].includes(q.method())){mutation.push(q.method()+' '+p);return r.abort();}
+  if(u.origin!==origin){
+   if(q.resourceType()==='font'||/fonts\.(?:googleapis\.com|gstatic\.com)/.test(u.host))externalFont.push(q.url());
+   return r.abort();
+  }
+  if(p.startsWith('/assets/fonts/')){
+    asset.push([opt.label,p]);if(opt.dropSans&&p===paths.sans){blockedFont.push(p);return r.abort();}
+  }
+  if(p==='/api/session'){
+    const request=await q.allHeaders();
+    return r.fulfill({json:request.cookie?.includes('ef-r01-owner=fixture')?
+      {authenticated:true,user:{id:'123456789012345678',isAdmin:true,username:'Local editor'}}:{authenticated:false,user:null}});
+  }
+  if(p==='/api/admin/pages-editor')return r.fulfill({json:{bundle,activeBundle:bundle,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}});
+  if(p==='/api/public/presentation')return r.fulfill({json:{...bundle,source:'published',publicOrigin:origin}});
+  if(p.startsWith('/api/'))return r.fulfill({json:{listings:[]}});
+  return r.continue();
+ });
+ const page=await ctx.newPage();await page.clock.setFixedTime(new Date('2026-12-16T03:00:00Z'));
+ page.setDefaultTimeout(14000);page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(origin+path,{waitUntil:'domcontentloaded'});
+ return {ctx,page};
+}
