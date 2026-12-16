@@ -1,4 +1,5 @@
-import { useState, type ComponentProps, type MouseEvent } from "react";
+import { useState, type ComponentProps } from "react";
+import { StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { IsRestoringProvider, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ResponsivePreview, type ResponsivePreviewWidth } from "@/components/common/ResponsivePreview";
 import { WebsiteBoundary } from "@/components/layout/WebsiteBoundary";
@@ -37,15 +38,6 @@ export function scopeStudioFeaturesCopy(
     : copy.sectionOrder?.length ? copy.sectionOrder : DEFAULT_FEATURES_SECTION_ORDER;
   const visible = order.includes(focus) && copy[visibilityKey[focus]] !== false;
   return { ...copy, initializedBlank: true, sectionOrder: visible ? [focus] : [], extraSections: [] };
-}
-
-function suppressLink(event: MouseEvent<HTMLDivElement>) {
-  // The preview renders the actual labels. Keep links inert without also
-  // disabling native tabs and galleries or changing their authored copy.
-  const target = event.target as Element | null;
-  if (!target?.closest?.("a, area")) return;
-  event.preventDefault();
-  event.stopPropagation();
 }
 
 // Dedicated editor facade: use only input already loaded by Studio. Even
@@ -95,18 +87,13 @@ export function StudioFeaturesReference({
   return (
     <ResponsivePreview title="Native Features page preview" width={viewportWidth} height={viewportHeight}
       scaleMode={viewportScale} motion={viewportMotion} isolated>
-      <div
-        onClickCapture={suppressLink}
-        onAuxClickCapture={suppressLink}
-        onContextMenuCapture={suppressLink}
-        onSubmitCapture={(event) => { event.preventDefault(); event.stopPropagation(); }}
-      >
+      <StudioReadOnlyActions>
         <QueryClientProvider client={queryClient}><IsRestoringProvider value={true}>
           {shell ? <WebsiteBoundary>{!focusSection
             ? <PublicLayout readOnlyPreview={{ ...shell, currentPath: "/features" }}>{page}</PublicLayout>
             : page}</WebsiteBoundary> : page}
         </IsRestoringProvider></QueryClientProvider>
-      </div>
+      </StudioReadOnlyActions>
     </ResponsivePreview>
   );
 }

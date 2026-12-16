@@ -6,13 +6,13 @@ import { WebsitePreviewContext } from "@/components/layout/WebsiteBoundary";
 
 export function useSitePresentation() {
   const preview = useContext(WebsitePreviewContext);
-  const { data } = useQuery<PublicPresentationResponse>({
+  const { data, isLoading } = useQuery<PublicPresentationResponse>({
     queryKey: ["public-presentation"],
     queryFn: () => apiFetch<PublicPresentationResponse>("/api/public/presentation", { credentials: "omit", cache: "default" }),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
-  return { site: preview ?? data?.pages?.site ?? DEFAULT_SITE_CONTENT, presentation: preview ? undefined : data };
+  return { site: preview ?? data?.pages?.site ?? DEFAULT_SITE_CONTENT, presentation: preview ? undefined : data, isLoading };
 }
 
 export function useSiteContent() {
