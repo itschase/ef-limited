@@ -293,6 +293,9 @@ const routeTree = rootRoute.addChildren([
   adminMetadataRoute,
   adminPagesRoute,
   adminHeroRoute,
+  // Custom URLs are real routes, including nested paths. EditorialPage still
+  // verifies exact published ownership and audience, and renders 404 otherwise.
+  createRoute({ getParentRoute: () => rootRoute, path: "/$", component: EditorialPage }),
 ]);
 
 export const router = createRouter({

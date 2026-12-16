@@ -1,3 +1,4 @@
+import { canDuplicateStudioRoute } from "../../../shared/graphCommands";
 import type { RecoveryEntry } from "../../../shared/studioRecovery";
 import { StudioErrorLayouts } from "./StudioErrorLayouts";
 import { useId, useRef, useState } from "react";
@@ -135,12 +136,16 @@ export function StudioCommandFinderModal({
   );
 }
 
+
+
 export function StudioRoutesAndErrorsModal({
   open,
   onOpenChange,
   graph,
   onCreateCustomRoute,
   onRenameRoute,
+  activeRouteId,
+  onDuplicateRoute,
   onToggleRouteEnabled,
   onUpdateRouteMeta,
   onOpenErrorDocument,
@@ -150,6 +155,8 @@ export function StudioRoutesAndErrorsModal({
   graph: SiteGraphDocument;
   onCreateCustomRoute: (slug: string, title: string, shellId: string) => void;
   onRenameRoute: (routeId: string, newPath: string, keepOldPathAsAlias: boolean) => void;
+  activeRouteId: string;
+  onDuplicateRoute: (routeId: string, newPath: string, title: string) => string | void;
   onToggleRouteEnabled: (routeId: string, enabled: boolean) => void;
   onUpdateRouteMeta: (routeId: string, patch: Partial<RouteManifestEntry>) => void;
   onOpenErrorDocument?: (routeId: string) => void;
@@ -160,6 +167,13 @@ export function StudioRoutesAndErrorsModal({
   const [renameTargetId, setRenameTargetId] = useState("route-home");
   const [renamePath, setRenamePath] = useState("");
   const [keepAlias, setKeepAlias] = useState(true);
+  const [duplicateTarget, setDuplicateTarget] = useState("");
+  const [duplicatePath, setDuplicatePath] = useState("");
+  const [duplicateTitle, setDuplicateTitle] = useState("");
+  const [duplicateError, setDuplicateError] = useState("");
+  const copyableRoutes = Object.values(graph.routes).filter(route => canDuplicateStudioRoute(graph, route));
+  const copyTarget = copyableRoutes.find(route => route.id === duplicateTarget)?.id ??
+    copyableRoutes.find(route => route.id === activeRouteId)?.id ?? copyableRoutes[0]?.id;
 
   const issues = validateSiteGraph(graph);
 
@@ -230,6 +244,36 @@ export function StudioRoutesAndErrorsModal({
             </div>
           </div>
         </div>
+
+        <form className="space-y-2 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs"
+          onSubmit={event => {
+            event.preventDefault();
+            if (!copyTarget || !duplicatePath.trim() || !duplicateTitle.trim()) return;
+            const error = onDuplicateRoute(copyTarget, duplicatePath, duplicateTitle);
+            setDuplicateError(error || "");
+            if (!error) { setDuplicateTarget(""); setDuplicatePath(""); setDuplicateTitle(""); }
+          }}>
+          <div className="font-semibold text-white">Duplicate a page</div>
+          <p className="text-muted-foreground">Custom pages only. A copy keeps its layout, content, access and shared components. Saving creates a private preview; publication is separate.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="space-y-1">Source page
+              <select className="h-8 w-full rounded-md border border-border bg-background px-2"
+                value={copyTarget ?? ""} disabled={!copyTarget} onChange={event => setDuplicateTarget(event.target.value)}>
+                {!copyTarget && <option value="">No eligible custom pages</option>}
+                {copyableRoutes.map(route => <option key={route.id} value={route.id}>{route.path}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1">Copy name
+              <Input className="h-8 text-xs" value={duplicateTitle} onChange={event => setDuplicateTitle(event.target.value)} maxLength={150} />
+            </label>
+            <label className="space-y-1">Copy URL path
+              <Input className="h-8 text-xs font-mono" placeholder="/showcase/spring/drop-one"
+                value={duplicatePath} onChange={event => setDuplicatePath(event.target.value)} maxLength={180} />
+            </label>
+          </div>
+          {duplicateError && <p role="alert">{duplicateError}</p>}
+          <Button type="submit" size="sm" disabled={!copyTarget || !duplicatePath.trim() || !duplicateTitle.trim()}>Duplicate page</Button>
+        </form>
 
         {/* Rename Route + Alias */}
         <div className="space-y-2 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs">

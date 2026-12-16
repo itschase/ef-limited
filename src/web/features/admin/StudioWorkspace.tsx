@@ -52,6 +52,9 @@ import {
   executeInsertNode,
   executeMoveNode,
   executeRenameRoute,
+  executeDuplicateStudioRoute,
+  canDuplicateStudioRoute,
+  isStudioCustomPagePath,
   executeScopedFindReplace,
   executeSetSlotOverride,
   executeSetInstanceVariant,
@@ -835,7 +838,7 @@ export function StudioWorkspace({
       return activeRoute.path;
     if (!builtInKey && hasPublishedBaseline && activeRoute.enabled && activeRoute.minAudience === "anonymous" &&
         publicRoute?.enabled && publicRoute.minAudience === "anonymous" &&
-        publicRoute.path === activeRoute.path && /^\/(?:pages\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(publicRoute.path))
+        publicRoute.path === activeRoute.path && isStudioCustomPagePath(publicRoute.path))
       return publicRoute.path;
     return undefined;
   })();
@@ -1241,6 +1244,11 @@ export function StudioWorkspace({
             <Globe className="h-3.5 w-3.5" />
             <span>Routes &amp; Errors</span>
           </Button>
+          {canDuplicateStudioRoute(workingGraph, activeRoute) && <Button
+            type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+            onClick={() => setRoutesModalOpen(true)} aria-label="Duplicate current page">
+            Duplicate
+          </Button>}
           <Button
             type="button"
             variant="outline"
@@ -2312,6 +2320,14 @@ export function StudioWorkspace({
           });
           setActiveRouteId(routeId);
           setSelectedNodeId(null);
+        }}
+        activeRouteId={activeRouteId}
+        onDuplicateRoute={(routeId, newPath, title) => {
+          const result = executeDuplicateStudioRoute(workingGraph, { routeId, newPath, title, selectedNodeId });
+          if (!result.ok || !result.newRouteId) return result.error || "Could not duplicate the page.";
+          applyCommand(result, "Page copied to Working Draft. Save to open its private preview.");
+          setActiveRouteId(result.newRouteId);
+          setRoutesModalOpen(false);
         }}
         onRenameRoute={(routeId, newPath, keepOldPathAsAlias) => {
           const normalized = newPath.startsWith("/") ? newPath : `/pages/${newPath}`;

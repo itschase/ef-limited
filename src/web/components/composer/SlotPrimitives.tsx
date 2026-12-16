@@ -380,15 +380,14 @@ export function PrimitiveSlotView({
         | { title?: string; body?: string; buttonLabel?: string; buttonUrl?: string }
         | undefined;
       const children = ctx.renderChildren(node.id, "default");
-      const editorial = ctx.previewMode && node.id.startsWith("custom-") && Boolean(legacySec);
-      // Existing migrated custom sections already carry the native section
-      // payload. No migration/version bump is needed to restore its whitespace.
-      const hasNativeParagraphs = Boolean(legacySec) && node.parentId === null && node.slotName === "root" &&
-        node.id.startsWith("custom-") && Object.values(ctx.graph.documents).some(doc =>
-          doc.id.startsWith("doc-custom-") && doc.routeId === "route-" + doc.id.slice(4) &&
-          node.id.startsWith(doc.id.slice(4) + "-extra-") && doc.rootNodeIds.includes(node.id) &&
-          Boolean(doc.nodes[node.id]),
-        );
+      const sourceDoc = ctx.sourceDocumentId ? ctx.graph.documents[ctx.sourceDocumentId] : undefined;
+      const sourceRoute = sourceDoc ? ctx.graph.routes[sourceDoc.routeId] : undefined;
+      const editorial = Boolean(legacySec && sourceDoc && sourceRoute && !sourceRoute.builtInKey &&
+        sourceRoute.documentId === sourceDoc.id && sourceDoc.nodes[node.id] === node &&
+        node.parentId === null && node.slotName === "root" && sourceDoc.rootNodeIds.includes(node.id));
+      // A copied page has a new document ID, not new nested field IDs. Use the
+      // same live custom-section fields and paragraph markup in either renderer.
+      const hasNativeParagraphs = editorial;
       const heading = editorial && typeof node.props.heading === "string" ? node.props.heading
         : asString(node.props.sectionTitle) || asString(node.props.heading) || legacySec?.title || "";
       const subtitle = editorial && typeof node.props.body === "string" ? node.props.body

@@ -19,7 +19,7 @@ import type {
   SlotOverrideMode,
   ValueDisposition,
 } from "./pageGraph";
-import { hasDefinitionCycle, validatePlacement } from "./pageGraphValidation";
+import { BUILTIN_FIXED_PATHS, hasDefinitionCycle, isReservedSystemPath, normalizeRoutePath, validatePlacement, validateSiteGraph } from "./pageGraphValidation";
 import { materializeDetachedSubtree, resolveComponentDefinition } from "./graphResolution";
 
 export interface CommandReceipt {
@@ -1611,6 +1611,54 @@ export function executeScopedFindReplace(
     affected[0],
     affected[0],
   );
+}
+
+/** Same-origin directory path, with no ambiguous encodings, query, or fragment. */
+export function isStudioCustomPagePath(path: string): boolean {
+  return path.length <= 180 && /^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path) &&
+    !isReservedSystemPath(path) && !BUILTIN_FIXED_PATHS.includes(path) &&
+    !/^\/(?:history|dashboard|_errors|assets)(?:\/|$)/.test(path) && path !== "/pages";
+}
+
+export function canDuplicateStudioRoute(graph: SiteGraphDocument, route: RouteManifestEntry | undefined): boolean {
+  const document = route && graph.documents[route.documentId];
+  return Boolean(!graph.isSyntheticSandbox && route && !route.builtInKey && !route.dynamicKey &&
+    !route.isSyntheticFixture && route.enabled && document?.routeId === route.id &&
+    Object.hasOwn(graph.shells, route.shellId));
+}
+
+export function executeDuplicateStudioRoute(graph: SiteGraphDocument, params: {
+  routeId: string; newPath: string; title: string; selectedNodeId?: string | null;
+}): CommandResult & { newRouteId?: string } {
+  const fail = (error: string) => ({ ok: false, graph, selectedNodeId: params.selectedNodeId ?? null, error });
+  const source = Object.hasOwn(graph.routes, params.routeId) ? graph.routes[params.routeId] : undefined;
+  if (!source || !canDuplicateStudioRoute(graph, source)) return fail("Only a rendered custom page can be duplicated here.");
+  const raw = params.newPath.trim();
+  const path = raw.startsWith("/") ? raw : "/" + raw;
+  if (!isStudioCustomPagePath(path)) return fail("Enter an unused path such as /showcase/spring/drop-one, using lowercase letters, digits, and hyphens.");
+  const title = params.title.trim();
+  if (!title || title.length > 150 || /[\x00-\x1f\x7f]/.test(title)) return fail("Enter a page name up to 150 characters.");
+  if (Object.values(graph.routes).some(route => [route.path, ...(route.aliases ?? [])].some(value => normalizeRoutePath(value) === path)))
+    return fail("That path is already used by a page or redirect.");
+  const next = cloneGraph(graph);
+  const seed = "copy-" + crypto.randomUUID();
+  const newRouteId = "route-custom-" + seed;
+  const newDocId = "doc-custom-" + seed;
+  if (Object.hasOwn(next.routes, newRouteId) || Object.hasOwn(next.documents, newDocId)) return fail("Could not allocate a unique page. Try again.");
+  const {
+    canonicalCustom: _canonical, ...routeTemplate
+  } = next.routes[source.id];
+  // Node IDs are local to their document. Keeping them preserves all within-page
+  // references, state branch order, and pinned definitions without mutating the source.
+  next.documents[newDocId] = { ...structuredClone(graph.documents[source.documentId]), id: newDocId, routeId: newRouteId, salvagedNodes: {} };
+  next.routes[newRouteId] = { ...routeTemplate, id: newRouteId, documentId: newDocId, path,
+    slug: path.split("/").at(-1)!, aliases: [], title, canonicalMode: "self", robots: "noindex,nofollow",
+    order: Math.max(...Object.values(next.routes).map(route => route.order), 0) + 1 };
+  if (validateSiteGraph(next).some(issue => issue.severity === "error" &&
+      (issue.routeId === newRouteId || issue.documentId === newDocId)))
+    return fail("The copy would contain invalid page structure.");
+  return { ...makeCommandResult("Duplicate page", path, graph, next, [], [newDocId],
+    params.selectedNodeId ?? null, null), newRouteId };
 }
 
 export function executeRenameRoute(
