@@ -44,6 +44,8 @@ import {
   executeUnwrapNode,
   executeUpdateNode,
   executeSetNativeEditorialLayout,
+  executeSetNativeHomePresentation,
+  getStudioNativeHomeAnchor,
   executeSetNativeErrorLayout,
   executeWrapNodes,
   pasteFragmentWithRemap,
@@ -58,6 +60,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StudioOutlineTree } from "./StudioOutlineTree";
 import { StudioEditorialLayoutControls, StudioNativeLayoutControls } from "./StudioEditorialLayoutControls";
+import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
+import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
+import { sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { RouteState } from "@/components/common/RouteState";
 import { getNativeErrorLayoutAnchor, resolveNativeErrorLayout, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { getNativeEditorialLayoutAnchor, resolveNativeEditorialLayout, type NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
@@ -966,7 +971,7 @@ export function StudioWorkspace({
                   : activeRoute.builtInKey.startsWith("error_")
                     ? "Fallback page: the native preview shows what visitors see. Generic canvas edits are not applied to the native fallback."
                     : activeRoute.builtInKey === "home"
-                      ? "Published Home release settings cover the section copy, card count, and selected card fields. The carousel and archive behavior stay native."
+                      ? "Home uses the native hero, monitoring display, and release cards. Appearance controls do not change actions, status, or release data."
                       : activeRoute.builtInKey === "features"
                         ? "Published Features settings cover the three preview tabs and the standalone widget. Other Features layout stays native."
                         : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
@@ -1060,8 +1065,11 @@ export function StudioWorkspace({
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showHomeComposition}
                   onChange={event => setShowHomeComposition(event.currentTarget.checked)} />
-                Show Home composition instead of the native page
+                Show experimental Home composition
               </label>
+            )}
+            {builtInKey === "home" && showHomeComposition && !workingGraph.isSyntheticSandbox && (
+              <p role="status" className="mb-2 text-xs text-amber-300">Composition is for testing structure. It does not match or replace the native Home layout.</p>
             )}
             {!candidateGraph && errorAnchor && (
               <label className="mb-2 flex items-center gap-2 text-xs">
@@ -1273,6 +1281,17 @@ export function StudioWorkspace({
               </ol>
             </nav>
           )}
+          {builtInKey === "home" && !workingGraph.isSyntheticSandbox && (["hero", "monitoring", "cards"] as const).map(group => {
+            const anchor = getStudioNativeHomeAnchor(workingGraph, group);
+            if (!anchor) return null;
+            const values = group === "hero" ? sanitizeNativeHomeHero(anchor.props[nativeHomePresentationAnchors.hero.prop])
+              : group === "monitoring" ? sanitizeNativeHomeMonitoring(anchor.props[nativeHomePresentationAnchors.monitoring.prop])
+                : sanitizeHomeReleaseCardStyleProps(anchor.props);
+            return <StudioNativeHomeControls key={group} group={group} values={{ ...values }}
+              onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
+                group, field, value, selectedNodeId,
+              }))} />;
+          })}
           {errorKind && errorAnchor && activeDocument && (
             <StudioNativeLayoutControls title={"HTTP " + workingGraph.errorVariants[errorKind].httpStatus} fallback
               layout={sanitizeNativeErrorLayout(errorAnchor.props.nativeErrorLayout)}

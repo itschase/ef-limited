@@ -17,6 +17,29 @@ const cardFields = [
   { field: "summary", id: "home-listings-card-desc", kind: "text", slot: "default", marker: "homeReleaseHideSummary" },
 ] as const;
 
+export type HomeReleaseCardStyle = {
+  mediaFit?: "cover" | "contain";
+  density?: "compact" | "comfortable";
+  surface?: "outline" | "muted";
+};
+
+export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): GraphNode["props"] {
+  const style = readCardStyle(input);
+  const clean: GraphNode["props"] = {};
+  if (style.mediaFit !== undefined) clean.homeReleaseMediaFit = style.mediaFit;
+  if (style.density !== undefined) clean.homeReleaseCardDensity = style.density;
+  if (style.surface !== undefined) clean.homeReleaseCardSurface = style.surface;
+  return clean;
+}
+
+function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
+  const { homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseCardSurface } = input ?? {};
+  const style: HomeReleaseCardStyle = {};
+  if (homeReleaseMediaFit === "cover" || homeReleaseMediaFit === "contain") style.mediaFit = homeReleaseMediaFit;
+  if (homeReleaseCardDensity === "compact" || homeReleaseCardDensity === "comfortable") style.density = homeReleaseCardDensity;
+  if (homeReleaseCardSurface === "outline" || homeReleaseCardSurface === "muted") style.surface = homeReleaseCardSurface;
+  return style;
+}
 export type HomeReleaseCardFields = Partial<Record<typeof cardFields[number]["field"], false>>;
 export interface HomeReleasePresentation {
   hideSection?: true;
@@ -24,6 +47,7 @@ export interface HomeReleasePresentation {
   copy?: Partial<Record<typeof copyFields[number][0], string>>;
   limit?: number;
   cardFields?: HomeReleaseCardFields;
+  cardStyle?: HomeReleaseCardStyle;
 }
 
 const blank = (node: GraphNode) => node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted";
@@ -60,6 +84,21 @@ function readLimit(node: GraphNode) {
     node.binding.requiredAudience === "anonymous" && typeof limit === "number" && Number.isInteger(limit) &&
     limit >= 1 && limit <= 10 ? limit : undefined;
 }
+export function getHomeReleaseCardTemplate(graph: SiteGraphDocument): GraphNode | undefined {
+  const route = graph.routes?.["route-home"];
+  if (graph.isSyntheticSandbox || route?.id !== "route-home" || route.path !== "/" ||
+      route.builtInKey !== "home" || route.enabled !== true || route.documentId !== HOME_RELEASE_DOCUMENT ||
+      route.minAudience !== "anonymous") return;
+  const doc = graph.documents?.[HOME_RELEASE_DOCUMENT];
+  if (doc?.routeId !== route.id || !doc.rootNodeIds.includes(HOME_RELEASE_SECTION)) return;
+  const heading = doc.nodes[HOME_RELEASE_SECTION];
+  const feed = doc.nodes[HOME_RELEASE_COLLECTION];
+  const card = doc.nodes[HOME_RELEASE_TEMPLATE];
+  if (!section(heading) || !collection(feed) || !template(card) ||
+      [heading, feed, card].some(node => blank(node) || !publicAudience(node)) ||
+      heading.slotOverrides?.default?.mode === "blank" || feed.slotOverrides?.itemTemplate?.mode === "blank") return;
+  return card;
+}
 export function homeReleaseDeletionMarker(node: GraphNode, owner: GraphNode | undefined) {
   return template(owner) ? fieldRule(node)?.marker : undefined;
 }
@@ -71,6 +110,7 @@ export function projectHomeReleaseProps(node: GraphNode, nodes: Record<string, G
   } else if (collection(node) && readLimit(node) !== undefined) {
     clean.homeReleaseCountAuthored = true;
   } else if (template(node)) {
+    Object.assign(clean, sanitizeHomeReleaseCardStyleProps(node.props));
     for (const rule of cardFields) {
       if (node.props?.[rule.marker] === true && !Object.hasOwn(nodes, rule.id)) clean[rule.marker] = true;
     }
@@ -114,5 +154,7 @@ export function resolveHomeReleasePresentation(
         (fieldRule(node) === rule && publicAudience(node) && blank(node))) fields[rule.field] = false;
   }
   view.cardFields = fields;
+  const style = readCardStyle(card.props);
+  if (Object.keys(style).length) view.cardStyle = style;
   return view;
 }

@@ -1069,3 +1069,46 @@ test("native error appearance stays scoped and public only after publish and rol
   assert.deepEqual(current.pages, baseline.pages);
   assert.deepEqual(resolveNativeErrorLayout("published", restored.draft.graph, "denied"), { surface: "subtle" });
 });
+
+test("native Home hero, monitoring, and cards publish only explicit settings and roll back together", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeSetNativeHomePresentation } = await import("../graphCommands");
+  const { resolveNativeHomePresentation } = await import("../nativeHomePresentation");
+  const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
+  const wrong = executeSetNativeHomePresentation(draftGraph, { group: "monitoring", field: "intervalMs", value: 30 });
+  assert.equal(wrong.ok, false);
+  assert.equal(executeSetNativeHomePresentation(draftGraph, { group: "hero", field: "gradientStart", value: "url(/a)" }).ok, false);
+  assert.equal(executeSetNativeHomePresentation(draftGraph, { group: "cards", field: "homeReleaseMediaFit", value: "stretch" }).ok, false);
+  const hero = executeSetNativeHomePresentation(draftGraph, { group: "hero", field: "fontSizePreset", value: "display" });
+  assert.ok(hero.ok && hero.historyEntry);
+  assert.deepEqual(hero.historyEntry.beforeGraph, draftGraph);
+  const monitoring = executeSetNativeHomePresentation(hero.graph, { group: "monitoring", field: "scheduledLabel", value: "Fixture next check" });
+  assert.ok(monitoring.ok);
+  const cards = executeSetNativeHomePresentation(monitoring.graph, { group: "cards", field: "homeReleaseMediaFit", value: "contain" });
+  assert.ok(cards.ok);
+  assert.deepEqual(cards.graph.routes, draftGraph.routes);
+  const cleared = executeSetNativeHomePresentation(cards.graph, { group: "cards", field: "homeReleaseMediaFit", value: null });
+  assert.ok(cleared.ok);
+  assert.deepEqual(resolveHomeReleasePresentation("published", cleared.graph)?.cardStyle, undefined);
+  const saved = await saveSiteDraft(env, state.revision, { graph: cards.graph });
+
+  const publicRead = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages; hero: typeof state.published.hero };
+  };
+  const before = await publicRead();
+  assert.equal(resolveNativeHomePresentation(before.source, before.graph), undefined);
+  assert.equal(resolveHomeReleasePresentation(before.source, before.graph)?.cardStyle, undefined);
+  const activated = await publishSite(env, saved.revision);
+  const after = await publicRead();
+  assert.deepEqual(resolveNativeHomePresentation(after.source, after.graph), {
+    hero: {fontSizePreset:"display"}, monitoring: {scheduledLabel:"Fixture next check"},
+  });
+  assert.deepEqual(resolveHomeReleasePresentation(after.source, after.graph)?.cardStyle, {mediaFit:"contain"});
+  assert.deepEqual(after.pages, before.pages);
+  assert.deepEqual(after.hero, before.hero);
+  await publishSite(env, activated.revision, state.active.id);
+  assert.deepEqual((await publicRead()).graph, before.graph);
+});
