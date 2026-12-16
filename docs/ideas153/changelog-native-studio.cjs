@@ -21,6 +21,8 @@ const cardSignature=(scope)=>scope.locator('main [data-slot="card"]').evaluateAl
    const ctx=await browser.newContext({viewport:{width,height:950},serviceWorkers:'block',timezoneId:'UTC'});
    await ctx.route('**/*',async r=>{
     const req=r.request(),u=new URL(req.url()),p=u.pathname;
+    // Stub the known global font stylesheet without real external traffic.
+    if(u.origin==='https://fonts.googleapis.com'&&p==='/css2'&&req.method()==='GET')return r.fulfill({contentType:'text/css',body:''});
     if(u.origin!==origin||!['GET','HEAD'].includes(req.method())){blocked.push(req.method()+' '+p);return r.abort();}
     if(p==='/api/session')return r.fulfill({json:roleSession(kind)});
     if(p==='/api/public/presentation')return r.fulfill({json:{...bundle,source:'published'}});
