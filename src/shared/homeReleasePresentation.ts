@@ -90,6 +90,24 @@ function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
   if (homeReleaseCardSurface === "outline" || homeReleaseCardSurface === "muted") style.surface = homeReleaseCardSurface;
   return style;
 }
+export function describeHomeReleaseCardStyle(input: Readonly<Record<string, unknown>>) {
+  const style = readCardStyle(input as GraphNode["props"]);
+  const spacing = (value: HomeReleaseCardStyle["density"]) =>
+    value === "compact" ? "Compact (12px)" : value === "comfortable" ? "Comfortable (24px)" : "Standard (20px)";
+  const desktop = spanning(spacing(style.density), style.density ? "Authored base" : "Native default");
+  const mobile = spanning(spacing(style.mobileDensity ?? style.density),
+    style.mobileDensity ? "Authored mobile override" : style.density ? "Inherited from authored base" : "Inherited native default");
+  return {
+    homeReleaseMediaFit: spanning(style.mediaFit === "contain" ? "Contain" : "Cover", style.mediaFit ? "Authored" : "Native default"),
+    homeReleaseCardDensity: `Desktop (640px and up): ${desktop}. Below 640px: ${mobile}.`,
+    homeReleaseMobileCardDensity: `Below 640px: ${mobile}.`,
+    homeReleaseCardSurface: spanning(style.surface === "outline" ? "Outline (transparent background)" :
+      style.surface === "muted" ? "Muted surface" : "Standard card surface", style.surface ? "Authored" : "Native default"),
+  } satisfies Record<string, string>;
+
+  function spanning(value: string, source: string) { return `${value} · ${source}`; }
+}
+
 export type HomeReleaseCardFields = Partial<Record<typeof cardFields[number]["field"], false>>;
 export interface HomeReleasePresentation {
   hideSection?: true;

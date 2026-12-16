@@ -4,7 +4,7 @@ import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
 import { executeDeleteNode, executeMoveNode, executeInsertNode, executeCrossDocumentMove, executeSetNativeHomePresentation } from "../graphCommands";
 import { projectVisitorGraph } from "../publicGraphProjection";
-import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, resolveHomeReleasePresentation, projectHomeReleaseProps } from "../homeReleasePresentation";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, resolveHomeReleasePresentation, projectHomeReleaseProps, describeHomeReleaseCardStyle } from "../homeReleasePresentation";
 
 const makeGraph = () => migratePresentationToGraph(createDefaultPresentationConfig());
 
@@ -193,4 +193,16 @@ test("Home release mobile density projects independently and clearing restores i
   assert.deepEqual(resolveHomeReleasePresentation("published", projectVisitorGraph(cleared.graph, createDefaultPresentationConfig().pages!.home))?.cardStyle,
     { density: "comfortable", surface: "muted" });
   assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
+});
+
+test("Native Home release appearance describes exact viewport winners without accepting malformed fields", () => {
+  const defaults = describeHomeReleaseCardStyle({ homeReleaseMobileCardDensity:"p-0", homeReleaseMediaFit:"url(x)" });
+  assert.equal(defaults.homeReleaseMediaFit, "Cover · Native default");
+  assert.equal(defaults.homeReleaseCardSurface, "Standard card surface · Native default");
+  assert.match(defaults.homeReleaseCardDensity, /Standard \(20px\).*Inherited native default/);
+  const authored = describeHomeReleaseCardStyle({ homeReleaseCardDensity:"comfortable", homeReleaseMobileCardDensity:"compact", homeReleaseMediaFit:"contain", homeReleaseCardSurface:"outline" });
+  assert.equal(authored.homeReleaseCardDensity, "Desktop (640px and up): Comfortable (24px) · Authored base. Below 640px: Compact (12px) · Authored mobile override.");
+  assert.equal(authored.homeReleaseMediaFit, "Contain · Authored");
+  assert.equal(authored.homeReleaseCardSurface, "Outline (transparent background) · Authored");
+  assert.equal(describeHomeReleaseCardStyle({homeReleaseCardDensity:"comfortable"}).homeReleaseMobileCardDensity, "Below 640px: Comfortable (24px) · Inherited from authored base.");
 });

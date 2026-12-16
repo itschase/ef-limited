@@ -237,7 +237,7 @@ Candidate evidence update: real keyboard witness at 1850 and 375 CSS px separate
 
 **Evidence / gap to investigate first:** Existing shadcn/Radix/CVA-backed controls, semantic CSS variables and preset controls are useful but a literal utility, variant, named container or portal can win against saved inspector values. This is a correctness gap, not a reason to redesign the site or let arbitrary styles escape into the admin shell.
 
-Candidate evidence update: existing native Home release cards now accept an allowlisted, independently resettable mobile padding override. A native Studio edit changed only that property; the isolated visitor projection changed at 639 CSS px but not 640 CSS px, and clearing inherited unchanged base spacing. This is evidence for one repeated-card property, not generic Graph style authority or R05 acceptance.
+Candidate evidence update: existing native Home release cards now accept an allowlisted, independently resettable mobile padding override. A native Studio edit changed only that property; the isolated visitor projection changed at 639 CSS px but not 640 CSS px, and clearing inherited unchanged base spacing. The inspector now identifies authored base, authored mobile override and inherited defaults alongside measured padding; image fit and surface origins use the same validated native options. This is evidence for one repeated-card family, not generic Graph style authority or R05 acceptance.
 
 **Implementation prompt:**
 
@@ -262,6 +262,8 @@ Candidate evidence update: existing native Home release cards now accept an allo
 **Depends on:** R01–R03; shared dependents and route policies must be inventoried before changes.
 
 **Evidence / gap to investigate first:** Native public shell adapters already apply selected markers and stable link-label edits. A shell recipe, public header/footer and signed-in/admin layouts are not automatically one editable owner. Blank/minimal/custom differ intentionally; a fixed duplicate navbar would be a regression.
+
+Candidate slice: eligible public links can be hidden in the native footer without modifying the source link or its header/mobile placements. Required legal links and protected actions cannot be hidden; stale destination markers are not applied. Route-wide impact allocation, whole-region authority, and authenticated/blank/mobile-drawer edge cases still need separate evidence.
 
 **Implementation prompt:**
 

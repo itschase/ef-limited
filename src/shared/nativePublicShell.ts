@@ -7,6 +7,7 @@ export const PUBLIC_SHELL_MOBILE = "shell-public-mobile-menu";
 export const PUBLIC_SHELL_FOOTER = "shell-public-footer";
 export const PUBLIC_SHELL_LABEL_EDITS = "publicShellLabelEdits";
 export const PUBLIC_SHELL_ORDER_AUTHORED = "publicShellOrderAuthored";
+export const PUBLIC_SHELL_FOOTER_HIDDEN = "publicShellFooterHidden";
 const settings = ["publicShellWidthAuthored", "publicShellStickyAuthored",
   "publicShellNavigationAuthored", "publicShellMobileAuthored"] as const;
 
@@ -40,6 +41,23 @@ function protectedUrl(url: string) {
   return local !== undefined && /^\/(?:admin|dashboard|server-manager|settings|account|login|logout|auth|api)(?:\/|$)/i.test(local);
 }
 
+export function isNativeFooterVisibilityCandidate(value: unknown): value is WebsiteLink {
+  if (!value || typeof value !== "object") return false;
+  const link = value as Record<string, unknown>;
+  // These are required footer destinations, not ordinary hideable copies.
+  const legal = typeof link.url === "string" &&
+    /^(?:https?:\/\/[^/]+)?\/(?:terms-of-service|privacy-policy)(?:\/)?(?:[?#].*)?$/i.test(link.url);
+  return safeId(link.id) && link.id !== "terms" && link.id !== "privacy" &&
+    typeof link.url === "string" && link.url.trim().length > 0 && !legal && !protectedUrl(link.url) &&
+    link.audience === "everyone" && link.enabled === true && !link.action && !link.locked && !link.lockedByPolicy &&
+    Array.isArray(link.placements) && link.placements.includes("footer");
+}
+
+function footerHiddenIds(node: GraphNode | undefined): string[] {
+  const ids = node?.props?.[PUBLIC_SHELL_FOOTER_HIDDEN];
+  return Array.isArray(ids) ? [...new Set(ids.filter(safeId))].slice(0,80) : [];
+}
+
 function markers(node: GraphNode) {
   return Array.isArray(node.props?.[PUBLIC_SHELL_LABEL_EDITS])
     ? node.props[PUBLIC_SHELL_LABEL_EDITS].filter(safeId).slice(0, 80) : [];
@@ -56,8 +74,13 @@ export function projectPublicNativeShellProps(shell: ShellTemplate | undefined, 
   const edits = markers(node);
   if (edits.length) out[PUBLIC_SHELL_LABEL_EDITS] = [...new Set(edits)];
   if (node.props?.[PUBLIC_SHELL_ORDER_AUTHORED] === true) out[PUBLIC_SHELL_ORDER_AUTHORED] = true;
-  if (edits.length || out[PUBLIC_SHELL_ORDER_AUTHORED] === true) {
-    const rows = Array.isArray(node.props?.links) ? node.props.links : [];
+  const rows = Array.isArray(node.props?.links) ? node.props.links : [];
+  const hidden = region.id === PUBLIC_SHELL_FOOTER ? footerHiddenIds(node).filter(id => {
+    const matches = rows.filter(row => row?.id === id);
+    return matches.length === 1 && isNativeFooterVisibilityCandidate(matches[0]);
+  }) : [];
+  if (hidden.length) out[PUBLIC_SHELL_FOOTER_HIDDEN] = hidden;
+  if (edits.length || hidden.length || out[PUBLIC_SHELL_ORDER_AUTHORED] === true) {
     // Native resolver sees only unique, publicly actionable link candidates.
     // It must still verify each identity against the legacy site link.
     out.publicShellLinkCandidates = rows.filter(entry =>
@@ -76,7 +99,8 @@ function applyLinks(base: WebsiteLink[], node: GraphNode | undefined, placement:
   if (!node || !Array.isArray(rows)) return base;
   const editIds = new Set(markers(node));
   const order = node.props?.[PUBLIC_SHELL_ORDER_AUTHORED] === true;
-  if (!editIds.size && !order) return base;
+  const hidden = new Set(placement === "footer" ? footerHiddenIds(node) : []);
+  if (!editIds.size && !order && !hidden.size) return base;
   const candidates = base.filter(link => publicLink(link) && !protectedUrl(link.url) && link.placements.includes(placement));
   const possible = new Map(candidates.filter(link =>
     base.filter(other => other.id === link.id).length === 1
@@ -94,7 +118,9 @@ function applyLinks(base: WebsiteLink[], node: GraphNode | undefined, placement:
   const byId = new Map(accepted.map(link => [link.id,link]));
   let index = 0;
   const next = base.map(link => byId.has(link.id) ? (order ? accepted[index++] : byId.get(link.id)!) : link);
-  return next.every((link, i) => link === base[i]) ? base : next;
+  const visible = hidden.size ? next.filter(link => !hidden.has(link.id) || byId.get(link.id) !== link ||
+    !isNativeFooterVisibilityCandidate(link)) : next;
+  return visible.length === base.length && visible.every((link, i) => link === base[i]) ? base : visible;
 }
 
 export interface NativePublicShellPresentation {

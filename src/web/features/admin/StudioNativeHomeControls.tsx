@@ -1,4 +1,5 @@
 import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
+import { describeHomeReleaseCardStyle } from "../../../shared/homeReleasePresentation";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 
@@ -43,8 +44,8 @@ const panels = {
   cards: { title: "Home release card appearance", fields: cards, help: "Styles the existing release cards. The carousel, gallery, inspection, and prices keep their native behavior." },
 } as const;
 
-function OverrideField({ id, field, current, onCommit }: {
-  id: string; field: Field; current: unknown; onCommit: (value: string | number | null) => void;
+function OverrideField({ id, field, current, effective, onCommit }: {
+  id: string; field: Field; current: unknown; effective?: string; onCommit: (value: string | number | null) => void;
 }) {
   const stored = typeof current === "string" || typeof current === "number" ? String(current) : "";
   const [pending, setPending] = useState(stored);
@@ -57,9 +58,9 @@ function OverrideField({ id, field, current, onCommit }: {
     <div className="grid gap-1 text-xs">
       <label htmlFor={id}>{field.label}</label>
       {field.options ? (
-        <select id={id} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
+        <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5">
-          <option value="">Use current page setting</option>
+          <option value="">{effective ? "Inherit" : "Use current page setting"}</option>
           {field.options.map(option => <option key={option} value={option}>{option.replace("-", " ")}</option>)}
         </select>
       ) : (
@@ -69,6 +70,7 @@ function OverrideField({ id, field, current, onCommit }: {
           value={pending} onChange={e => setPending(e.currentTarget.value)} onBlur={commit}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
       )}
+      {effective && <p id={id + "-effective"} className="text-muted-foreground">Effective: {effective}</p>}
     </div>
   );
 }
@@ -79,6 +81,7 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
 }) {
   const uid = useId();
   const { title, fields, help } = panels[group];
+  const effective: Readonly<Record<string, string>> | undefined = group === "cards" ? describeHomeReleaseCardStyle(values) : undefined;
   return (
     <StudioInspectorDisclosure disclosureId={`home-${group}`} className="min-w-0 rounded-lg border border-border bg-card p-2.5">
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{title}</summary>
@@ -88,7 +91,7 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
         <p className="text-xs text-muted-foreground">{help}</p>
         {fields.map(field => (
           <OverrideField key={field.key + ":" + String(values[field.key] ?? "")} id={uid + "-" + field.key}
-            field={field} current={values[field.key]} onCommit={value => onEdit(field.key, value)} />
+            field={field} current={values[field.key]} effective={effective?.[field.key]} onCommit={value => onEdit(field.key, value)} />
         ))}
       </fieldset>
     </StudioInspectorDisclosure>
