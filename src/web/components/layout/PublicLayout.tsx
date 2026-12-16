@@ -2,6 +2,8 @@ import { type ReactNode, useContext, useRef } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { Menu } from "lucide-react";
+import type { SiteGraphDocument } from "../../../shared/pageGraph";
+import type { SessionResponse } from "@/lib/api";
 import { resolveNativePublicShell } from "../../../shared/nativePublicShell";
 import {
   useAuthActions,
@@ -15,9 +17,13 @@ import { CreatorProfileCard } from "./CreatorProfileCard";
 import { WebsiteNavigation } from "./WebsiteNavigation";
 import { WebsitePreviewContext } from "./WebsiteBoundary";
 
-export function PublicLayout({ children }: { children: ReactNode }) {
+export function PublicLayout({ children, readOnlyPreview }: {
+  children: ReactNode;
+  readOnlyPreview?: { graph?: SiteGraphDocument; creator?: SessionResponse["creatorProfile"]; currentPath?: string };
+}) {
   const { site, presentation } = useSitePresentation();
-  const chrome = resolveNativePublicShell(presentation?.source, presentation?.graph, site.navigation);
+  const chrome = resolveNativePublicShell(readOnlyPreview ? "published" : presentation?.source,
+    readOnlyPreview ? readOnlyPreview.graph : presentation?.graph, site.navigation);
   const shellWidth = chrome.width === "full" ? "max-w-none" : chrome.width === "wide" ? "max-w-[100rem]" : "max-w-7xl";
   const sticky = chrome.sticky ?? site.appearance.header === "sticky";
   const pills = (chrome.style ?? site.appearance.navigation) === "pills";
@@ -31,10 +37,10 @@ export function PublicLayout({ children }: { children: ReactNode }) {
   const { startLogin, logout, isLoggingIn } = useAuthActions((dest) => {
     if (dest) void navigate({ to: dest as any });
   });
-  const user = session?.user;
+  const user = readOnlyPreview ? null : session?.user;
   const hasMobileLinks = chrome.mobileLinks.some(link => link.enabled && !link.action && link.url && link.placements.includes("header") &&
     (link.audience === "everyone" || (Boolean(user) && (link.audience !== "admin" || user?.isAdmin))));
-  const profile = session?.creatorProfile;
+  const profile = readOnlyPreview ? readOnlyPreview.creator : session?.creatorProfile;
   const creator =
     profile && user?.id === profile.id
       ? {
@@ -64,6 +70,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           <div className="contents sm:ml-auto sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:justify-end sm:gap-2">
             <WebsiteNavigation
               links={chrome.headerLinks}
+              previewPath={readOnlyPreview?.currentPath}
               placement="header"
               user={user}
               pills={pills}
@@ -79,16 +86,16 @@ export function PublicLayout({ children }: { children: ReactNode }) {
                 <summary className="grid size-11 cursor-pointer list-none place-items-center rounded-md hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring marker:hidden">
                   <Menu className="size-5" aria-hidden="true" /><span className="sr-only">Menu</span>
                 </summary>
-                <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills} mobileLabels
+                <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills} mobileLabels previewPath={readOnlyPreview?.currentPath}
                   className="absolute left-1/2 top-full mt-2 flex w-56 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-1 rounded-lg border border-border bg-background p-2 shadow-lg"
                   onNavigate={() => { if (drawerRef.current) drawerRef.current.open = false; }} />
               </details>
             ) : (
-              <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills}
+              <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills} previewPath={readOnlyPreview?.currentPath}
                 className={navClasses + " sm:hidden"} />
             ))}
             <div className="flex justify-self-end sm:contents">
-            {isLoading ? (
+            {isLoading && !readOnlyPreview ? (
               <span className="text-xs text-muted-foreground max-sm:sr-only">
                 Loading account…
               </span>
@@ -104,8 +111,9 @@ export function PublicLayout({ children }: { children: ReactNode }) {
                 className="max-sm:size-11 max-sm:px-0"
                 aria-label={isLoggingIn ? "Connecting to Discord" : "Sign in with Discord"}
                 title="Sign in with Discord"
-                disabled={isLoggingIn || Boolean(preview)}
-                onClick={() => void startLogin()}
+                disabled={isLoggingIn || (Boolean(preview) && !readOnlyPreview)}
+                aria-disabled={readOnlyPreview ? true : undefined}
+                onClick={readOnlyPreview ? undefined : () => void startLogin()}
               >
                 <DiscordMark className="size-5 sm:hidden" />
                 <span className="max-sm:sr-only">{isLoggingIn ? "Connecting…" : "Sign in with Discord"}</span>
@@ -133,6 +141,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           )}
           <WebsiteNavigation
             links={chrome.footerLinks}
+            previewPath={readOnlyPreview?.currentPath}
             placement="footer"
             user={user}
             className="flex flex-wrap items-center gap-x-4 gap-y-1"

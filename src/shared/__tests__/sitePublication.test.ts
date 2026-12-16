@@ -1112,3 +1112,40 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   await publishSite(env, activated.revision, state.active.id);
   assert.deepEqual((await publicRead()).graph, before.graph);
 });
+
+test("Features appearance remains private until publication, preserves core content, and rolls back", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeSetNativeFeaturesAppearance: edit } = await import("../graphCommands");
+  const { resolveNativeFeaturesPresentation: resolve } = await import("../nativeFeaturesPresentation");
+
+  assert.equal(edit(draftGraph, { section: "metadata_demo", field: "surface", value: "url(/hidden)" }).ok, false);
+  const width = edit(draftGraph, { section: "metadata_demo", field: "width", value: "narrow" });
+  assert.ok(width.ok && width.historyEntry);
+  assert.deepEqual(width.historyEntry.beforeGraph, draftGraph);
+  const spacing = edit(width.graph, { section: "galleries", field: "spacing", value: "spacious" });
+  assert.ok(spacing.ok);
+  assert.deepEqual(spacing.graph.routes, draftGraph.routes);
+  assert.deepEqual(spacing.graph.documents["doc-features"].rootNodeIds, draftGraph.documents["doc-features"].rootNodeIds);
+  assert.deepEqual(resolve("published", edit(spacing.graph, { section: "metadata_demo", field: "width", value: null }).graph),
+    { galleries: { spacing: "spacious" } });
+  const saved = await saveSiteDraft(env, state.revision, { graph: spacing.graph });
+  const publicRead = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages; hero: typeof state.published.hero };
+  };
+  const before = await publicRead();
+  assert.equal(resolve(before.source, before.graph), undefined);
+  const activated = await publishSite(env, saved.revision);
+  const after = await publicRead();
+  assert.deepEqual(resolve(after.source, after.graph), { metadata_demo: { width: "narrow" }, galleries: { spacing: "spacious" } });
+  assert.deepEqual(after.pages, before.pages);
+  assert.deepEqual(after.hero, before.hero);
+  await publishSite(env, activated.revision, state.active.id);
+  const restored = await publicRead();
+  assert.deepEqual(restored.graph, before.graph);
+  assert.deepEqual(restored.pages, before.pages);
+  assert.deepEqual(restored.hero, before.hero);
+  assert.equal(restored.source, before.source);
+});

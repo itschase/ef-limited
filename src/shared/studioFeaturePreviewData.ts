@@ -74,6 +74,7 @@ export function projectStudioFeatureListings(
     if (presentation) {
       const { extracted } = presentation.source;
       const effective = presentation.effective;
+      const override = presentation.override;
       projected.presentation = {
         listingId: id,
         source: {
@@ -86,8 +87,17 @@ export function projectStudioFeatureListings(
             shortSummary: extracted.shortSummary, features: extracted.features.map(projectFeature),
           },
         },
-        // Normalized effective copy is retained, but storage/author metadata is unnecessary.
-        override: null,
+        // Discord builders reapply the visible per-surface edits. Retain those
+        // without forwarding any author identity or storage timestamps.
+        override: override ? {
+          listingId: id,
+          displayName: override.displayName,
+          shortDescription: override.shortDescription,
+          fullDescription: override.fullDescription,
+          featuresOverride: override.featuresOverride?.map(projectFeature) ?? override.featuresOverride,
+          hiddenFeatureKeys: override.hiddenFeatureKeys ? [...override.hiddenFeatureKeys] : undefined,
+          updatedAt: 0,
+        } : null,
         effective: {
           name: effective.name, shortDescription: effective.shortDescription, fullDescription: effective.fullDescription,
           tradingRestriction: effective.tradingRestriction, deliveryInfo: effective.deliveryInfo,
