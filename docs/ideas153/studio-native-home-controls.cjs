@@ -19,7 +19,7 @@ bundle.hero.autoRotate=false;
     const phone=process.env.EF_HOME_STUDIO_PHONE === '1';
     const page = await browser.newPage({ viewport:phone?{width:375,height:812}:{width:1850,height:1000},hasTouch:phone,serviceWorkers:'block' });
     page.setDefaultTimeout(25000);
-    const blocked=[], errors=[]; let visitorProjection;
+    const blocked=[], errors=[]; let visitorProjection, savedFixture;
     page.on('pageerror',e=>errors.push(e.message));
     await page.context().route('**/*',async route => {
       const request=route.request(), url = new URL(request.url());
@@ -27,7 +27,7 @@ bundle.hero.autoRotate=false;
       if (!['GET','HEAD'].includes(request.method())) { blocked.push(url.pathname); return route.abort(); }
       if (url.pathname==='/api/session' && visitorProjection) return route.fulfill({json:{authenticated:false,user:null}});
       if (url.pathname==='/api/session') return route.fulfill({json:{authenticated:true,user:{id:'123456789012345678',isAdmin:true,username:'Fixture'}}});
-      if (url.pathname==='/api/admin/pages-editor') return route.fulfill({json:{bundle,activeBundle:bundle,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}});
+      if (url.pathname==='/api/admin/pages-editor') return route.fulfill({json:{bundle:savedFixture??bundle,activeBundle:bundle,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}});
       if (url.pathname==='/api/public/presentation') return route.fulfill({json:visitorProjection || bundle});
       if (url.pathname === '/api/public/home-listings' || url.pathname === '/api/public/listings') return route.fulfill({json:{listings:[listing]}});
       if (url.pathname === '/api/public/heartbeat') return route.fulfill({json:{
@@ -54,6 +54,34 @@ bundle.hero.autoRotate=false;
     await page.getByLabel('Hero heading size',{exact:true}).selectOption('display');
     await home.getByRole('heading',{level:1}).waitFor();
     assert.equal(await home.getByRole('heading',{level:1}).textContent(),headingCopy);
+    const labels = [bundle.pages.home.primaryCtaLabel ?? 'Add to Discord', bundle.pages.home.featuresCtaLabel];
+    const heroActions = scope => scope.locator('main section:has(h1)').first();
+    const actionDetails = scope => heroActions(scope).evaluate((section, names) => {
+      const nodes = Array.from(section.querySelectorAll('a, span')).filter(el => names.includes(el.textContent.trim()));
+      return nodes.map(el => ({ label:el.textContent.trim(), href:el.getAttribute('href'), rel:el.getAttribute('rel'),
+        target:el.getAttribute('target'), bounded:el.getBoundingClientRect().left >= 0 &&
+          el.getBoundingClientRect().right <= el.ownerDocument.defaultView.innerWidth }));
+    }, labels);
+    const expectActions = async (scope, expected) => {
+      for(let i=0;i<30;i++){
+        const result=await actionDetails(scope);
+        if(JSON.stringify(result.map(a=>a.label))===JSON.stringify(expected)){
+          assert.ok(result.every(a=>a.bounded)); return result;
+        }
+        await new Promise(r=>setTimeout(r,100));
+      }
+      assert.deepEqual((await actionDetails(scope)).map(a=>a.label),expected);
+    };
+    const defaultPreview = await expectActions(home,labels);
+    assert.ok(defaultPreview.every(a=>a.href === null && a.target === null));
+    if (phone) await page.getByTitle('Mobile 375px',{exact:true}).click();
+    const heroOrder = page.getByLabel('Hero action order',{exact:true});
+    await heroOrder.selectOption('features-first');
+    assert.deepEqual(await expectActions(home,[...labels].reverse()), [...defaultPreview].reverse());
+    await page.waitForFunction(()=>localStorage.getItem("ef-studio-recovery-v3:123456789012345678")?.includes("features-first"));
+    const orderedHeroGraph=await page.evaluate(()=>JSON.parse(localStorage.getItem('ef-studio-recovery-v3:123456789012345678')).graph);
+    await page.getByRole('button',{name:'Undo: Edit Home hero appearance',exact:true}).click();
+    assert.deepEqual(await expectActions(home,labels),defaultPreview);
     await page.locator('summary').filter({hasText:/^Home monitoring$/}).click();
     const monitor = page.getByLabel('Scheduled check label',{exact:true});
     await monitor.fill('Fixture next check');
@@ -191,6 +219,38 @@ bundle.hero.autoRotate=false;
       assert.equal(await page.getByRole('heading',{level:1}).textContent(),headingCopy);
       console.log('PASS real Home card padding, independent mobile override at 639/640px, Studio reset and preserved native page copy.');
     }
+    const publicBundle=(graph, override={})=>({...publicSiteView(projectPublicSite({
+      ...bundle, graph, pages:{...bundle.pages, home:{...bundle.pages.home,...override}},
+    })),source:'published',publicOrigin:origin});
+    visitorProjection=undefined;
+    savedFixture={...bundle,graph:orderedHeroGraph};
+    await go('/admin/pages?savedPreview=route-home');
+    const saved=page.frameLocator('iframe[title^="Public page preview at"]');
+    assert.deepEqual(await expectActions(saved,[...labels].reverse()),[...defaultPreview].reverse());
+    savedFixture=undefined;
+    const community=()=>page.locator('#home-community-heading');
+    const visibleCommunity={showCommunity:true,communityCtaUrl:''};
+    visitorProjection={...publicBundle(undefined,visibleCommunity),joinUrl:null};
+    await go('/');
+    const activeLinks=await expectActions(page,labels);
+    assert.ok(activeLinks.every(a=>a.href));
+    assert.equal(activeLinks[0].target,'_blank');
+    assert.equal(activeLinks[0].rel,'noopener noreferrer');
+    assert.equal(await community().count(),0);
+    const approvedInvite='https://discord.gg/fixture-join';
+    visitorProjection={...publicBundle(orderedHeroGraph,visibleCommunity),joinUrl:approvedInvite};
+    await go('/');
+    assert.deepEqual(await expectActions(page,[...labels].reverse()),[...activeLinks].reverse());
+    await community().waitFor();
+    assert.equal(await page.locator('section[aria-labelledby="home-community-heading"] a').getAttribute('href'),approvedInvite);
+    visitorProjection={...publicBundle(orderedHeroGraph,visibleCommunity),joinUrl:null};
+    await go('/');
+    await expectActions(page,[...labels].reverse());
+    assert.equal(await community().count(),0);
+    visitorProjection=publicBundle(orderedHeroGraph,{primaryCtaLabel:''});
+    await go('/');
+    assert.deepEqual(await expectActions(page,[labels[1]]),[activeLinks[1]]);
+    console.log('PASS native Hero action order, preview Undo, isolated visitor links and suppressed empty labels.');
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errors,[]);
     console.log('PASS native Home hero, monitoring control, card image fit and Undo, exact default copy, no mutations.');

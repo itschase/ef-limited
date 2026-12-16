@@ -13,6 +13,7 @@ export const nativeHomePresentationAnchors = {
 export type NativeHomePresentationKind = keyof typeof nativeHomePresentationAnchors;
 export interface NativeHomeHero extends Partial<Pick<HeroAppearance, "gradientStart" | "gradientEnd" | "gradientAngle" | "textWeight" | "highlightColor">> {
   badgeText?: string;
+  actionOrder?: "features-first";
   badgeStyle?: "subtle" | "outline" | "solid";
   fontSizePreset?: HeroConfig["fontSizePreset"];
   alignment?: PageSectionAlignment;
@@ -41,6 +42,7 @@ export function sanitizeNativeHomeHero(input: unknown): NativeHomeHero | undefin
   if (!props) return;
   const clean: NativeHomeHero = {};
   const badgeText = field(props,"badgeText");
+  if (field(props,"actionOrder") === "features-first") clean.actionOrder = "features-first";
   if (label(badgeText,120)) clean.badgeText = badgeText;
   const badgeStyle = field(props,"badgeStyle");
   if (badgeStyle === "subtle" || badgeStyle === "outline" || badgeStyle === "solid") clean.badgeStyle = badgeStyle;

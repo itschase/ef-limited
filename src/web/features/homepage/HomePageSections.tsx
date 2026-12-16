@@ -167,6 +167,8 @@ export function HomePageSections({
   const showListings = homePageCopy.showListingsSection !== false;
   const showFeatures = homePageCopy.showFeaturesSection !== false;
   const showSlashCommands = homePageCopy.showSlashCommands !== false;
+  const heroActions = nativePresentation?.hero?.actionOrder === "features-first"
+    ? ["features", "install"] as const : ["install", "features"] as const;
   const monitoringOnline = monitorHealth.state === "verification_successful";
   const monitoringUnavailable = monitorHealth.state === "data_stale" || monitorHealth.state === "verification_blocked";
 
@@ -258,45 +260,43 @@ export function HomePageSections({
                 />
 
                 <div className={cn("mt-8 flex flex-wrap items-center gap-3", heroAlignment.ctaRow)}>
-                  {previewMode ? (
-                    <>
-                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
-                        <span className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
+                  {heroActions.map(action => {
+                    const installLabel = homePageCopy.primaryCtaLabel ?? "Add to Discord";
+                    if (action === "install") {
+                      if (!installLabel) return null;
+                      return previewMode ? (
+                        <span key={action} className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
                           <Plus className="h-4 w-4" />
-                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                          {installLabel}
                         </span>
-                      )}
-                      {homePageCopy.featuresCtaLabel !== "" && (
-                        <span className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
-                          {homePageCopy.featuresCtaLabel}
-                          <ArrowRight className="h-4 w-4" />
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
-                        <a
+                      ) : (
+                        <a key={action}
                           href={botInstallUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition-all duration-150 hover:bg-zinc-200 hover:shadow-white/10"
                         >
                           <Plus className="h-4 w-4" />
-                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                          {installLabel}
                         </a>
-                      )}
-                      {homePageCopy.featuresCtaLabel !== "" && (
-                        <Link
+                      );
+                    }
+                    if (homePageCopy.featuresCtaLabel === "") return null;
+                    return previewMode ? (
+                      <span key={action} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
+                        {homePageCopy.featuresCtaLabel}
+                        <ArrowRight className="h-4 w-4" />
+                      </span>
+                    ) : (
+                        <Link key={action}
                           to={(homePageCopy.secondaryCtaUrl || "/features") as any}
                           className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-white"
                         >
                           {homePageCopy.featuresCtaLabel}
                           <ArrowRight className="h-4 w-4" />
                         </Link>
-                      )}
-                    </>
-                  )}
+                    );
+                  })}
                 </div>
 
                 {combineHeroAndTelemetry && renderTelemetryGrid(true)}

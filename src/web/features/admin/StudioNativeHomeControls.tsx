@@ -9,6 +9,7 @@ type Field = {
   numeric?: boolean; maxLength?: number; placeholder?: string;
 };
 const hero: readonly Field[] = [
+  { key: "actionOrder", label: "Hero action order", options: ["features-first"] },
   { key: "badgeText", label: "Existing hero badge text", maxLength: 120 },
   { key: "badgeStyle", label: "Hero badge style", options: ["subtle", "outline", "solid"] },
   { key: "fontSizePreset", label: "Hero heading size", options: ["compact", "standard", "display"] },
@@ -61,7 +62,7 @@ function OverrideField({ id, field, current, effective, onCommit }: {
         <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5">
           <option value="">{effective ? "Inherit" : "Use current page setting"}</option>
-          {field.options.map(option => <option key={option} value={option}>{option.replace("-", " ")}</option>)}
+          {field.options.map(option => <option key={option} value={option}>{field.key === "actionOrder" ? "Features action first" : option.replace("-", " ")}</option>)}
         </select>
       ) : (
         <Input id={id} type={field.numeric ? "number" : "text"} min={field.numeric ? 0 : undefined}
