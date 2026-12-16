@@ -1072,7 +1072,7 @@ test("native error appearance stays scoped and public only after publish and rol
 
 test("native Home hero, monitoring, and cards publish only explicit settings and roll back together", async () => {
   const { state, env, draftGraph } = await graphFixture();
-  const { executeSetNativeHomePresentation } = await import("../graphCommands");
+  const { executeSetNativeHomePresentation, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
   const { resolveNativeHomePresentation } = await import("../nativeHomePresentation");
   const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
   const wrong = executeSetNativeHomePresentation(draftGraph, { group: "monitoring", field: "intervalMs", value: 30 });
@@ -1090,7 +1090,20 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   const cleared = executeSetNativeHomePresentation(cards.graph, { group: "cards", field: "homeReleaseMediaFit", value: null });
   assert.ok(cleared.ok);
   assert.deepEqual(resolveHomeReleasePresentation("published", cleared.graph)?.cardStyle, undefined);
-  const saved = await saveSiteDraft(env, state.revision, { graph: cards.graph });
+  const { defaultMonitoringInstances } = await import("../nativeMonitoring");
+  const [schedule, status] = defaultMonitoringInstances();
+  const instances = [
+    { ...schedule, placement: "afterListings" as const, timeZone: "UTC" as const },
+    { ...status, showLastVerified: false },
+  ];
+  const placed = executeSetNativeHomeMonitoringInstances(cards.graph, { instances });
+  assert.ok(placed.ok && placed.historyEntry);
+  assert.deepEqual(placed.historyEntry.beforeGraph, cards.graph);
+  const count = executeSetNativeHomePresentation(placed.graph, { group: "cards", field: "homeReleaseCount", value: 6 });
+  assert.ok(count.ok);
+  const badge = executeSetNativeHomePresentation(count.graph, { group: "cards", field: "homeReleaseBadgePlacement", value: "after-title" });
+  assert.ok(badge.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: badge.graph });
 
   const publicRead = async () => {
     const url = new URL("https://example.test/api/public/presentation");
@@ -1104,9 +1117,12 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   const activated = await publishSite(env, saved.revision);
   const after = await publicRead();
   assert.deepEqual(resolveNativeHomePresentation(after.source, after.graph), {
-    hero: {fontSizePreset:"display"}, monitoring: {scheduledLabel:"Fixture next check"},
+    hero: {fontSizePreset:"display"}, monitoring: {scheduledLabel:"Fixture next check", instances},
   });
-  assert.deepEqual(resolveHomeReleasePresentation(after.source, after.graph)?.cardStyle, {mediaFit:"contain"});
+  const publishedRelease = resolveHomeReleasePresentation(after.source, after.graph);
+  assert.deepEqual(publishedRelease?.cardStyle, {mediaFit:"contain"});
+  assert.deepEqual(publishedRelease?.cardSlots, {badge:"after-title"});
+  assert.equal(publishedRelease?.limit, 6);
   assert.deepEqual(after.pages, before.pages);
   assert.deepEqual(after.hero, before.hero);
   await publishSite(env, activated.revision, state.active.id);
