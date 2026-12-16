@@ -32,6 +32,20 @@ const draft=structuredClone(live);
 const draftText=Object.values(draft.graph.documents['doc-custom-fixture-public'].nodes).find(n=>Object.values(n.props).some(v=>typeof v==='string'&&v.includes(liveCopy)));
 assert.ok(draftText,'migrated text field found to form private draft');
 for(const k in draftText.props)if(typeof draftText.props[k]==='string')draftText.props[k]=draftText.props[k].replace(liveCopy,draftCopy);
+const editorOnlyNodes=[
+ {id:'fixture-editor-only-synthetic',text:'Studio synthetic content must never reach Visitor.',originTag:'synthetic_fixture'},
+ {id:'fixture-editor-only-member',text:'Studio protected content must never reach Visitor.',originTag:'authored',visibleAudiences:['member']},
+ {id:'fixture-editor-only-action',text:'Studio unsupported content must never reach Visitor.',originTag:'authored',action:{actionId:'send_test_alert',label:'Editor only',minimumAudience:'anonymous'}},
+];
+const draftDoc=draft.graph.documents['doc-custom-fixture-public'];
+for(const {id,text,...other} of editorOnlyNodes){
+ draftDoc.nodes[id]={id,kind:'text',name:id,parentId:null,slotName:'root',order:draftDoc.rootNodeIds.length,
+  disposition:'visible',props:{text},...other};
+ draftDoc.rootNodeIds.push(id);
+}
+const projectedDraft=publicSiteView(projectPublicSite(draft));
+for(const {id} of editorOnlyNodes)assert.equal(projectedDraft.graph.documents[draftDoc.id].nodes[id],undefined);
+assert.ok(projectedDraft.graph.documents[draftDoc.id].nodes[draftText.id]);
 const snapshot={...publicSiteView(projectPublicSite(live)),source:'published',publicOrigin:origin};
 assert.equal(snapshot.pages.site.customPages.some(page=>page.slug==='fixture-member'||page.slug==='fixture-hidden'),false,'public API must omit protected/disabled legacy fallback payloads');
 const cssRoot='iframe[title="Native custom page preview"]';
@@ -58,10 +72,14 @@ const faults=[],writes=[],offOrigin=[];
     await viewport(operator.page,width);
     const preview=operator.page.frameLocator(cssRoot);
     await preview.getByText(vehicle,{exact:true}).first().waitFor();
+    assert.equal(await preview.getByText(/Studio (synthetic|protected|unsupported) content must never reach Visitor/).count(),0);
+    for(const {id} of editorOnlyNodes)assert.equal(await operator.page.locator('[data-tree-node-id="'+id+'"]').count(),1);
     const edited=await signature(preview);
     const projected={...edited,copy:edited.copy.replace(draftCopy,liveCopy)};
     assert.deepEqual(projected,baseline,'custom native frame and true public route apart from private copy');
     assert.equal(await preview.getByText(liveCopy,{exact:true}).count(),0);
+    await preview.locator('[data-ef-node="'+draftText.id+'"]').first().click();
+    await operator.page.locator('[data-tree-node-id="'+draftText.id+'"][aria-selected="true"]').waitFor();
     assert.equal(await preview.getByText(/\$987\.65/).count(),0);
     const saved=operator.page.getByRole('link',{name:'Open saved draft preview in a new tab'});
     assert.equal(await saved.getAttribute('href'),'/admin/pages?savedPreview=route-custom-fixture-public');
@@ -71,11 +89,13 @@ const faults=[],writes=[],offOrigin=[];
     const first=pair.nth(0).contentFrame(),last=pair.nth(1).contentFrame();
     await first.getByText(liveCopy,{exact:true}).waitFor();await last.getByText(draftCopy,{exact:true}).waitFor();
     assert.deepEqual(await signature(first),baseline,'published comparison uses native shared route');
+    assert.equal(await last.getByText(/Studio (synthetic|protected|unsupported) content must never reach Visitor/).count(),0);
     assert.deepEqual(await signature(last),edited,'draft comparison retains bound public data and draft text');
     await go(operator.page,await saved.getAttribute('href'));
     await preview.getByText(draftCopy,{exact:true}).waitFor();
     assert.equal(await operator.page.locator(cssRoot).count(),1);
     assert.equal(await preview.locator('iframe').count(),0);
+    assert.equal(await preview.getByText(/Studio (synthetic|protected|unsupported) content must never reach Visitor/).count(),0);
     assert.equal(await preview.getByText(vehicle,{exact:true}).first().isVisible(),true);
     await operator.page.getByRole('link',{name:'Back to Studio',exact:true}).click();
     await preview.getByText(draftCopy,{exact:true}).waitFor();

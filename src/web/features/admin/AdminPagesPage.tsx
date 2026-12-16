@@ -1613,7 +1613,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 if (!bundle?.pages) return null;
                 const legacySnapshot = !bundle.graph && (!working || !graphDirty);
                 const canReadPage = route.enabled && route.minAudience === "anonymous" && !route.isSyntheticFixture;
-                return <StudioNativeCustomPage site={bundle.pages.site} route={route} graph={graph}
+                return <StudioNativeCustomPage site={bundle.pages.site} home={bundle.pages.home} route={route} graph={graph}
                   audience="anonymous" listings={canReadPage && !legacySnapshot ? listingsData?.listings : undefined}
                   frame={frame} legacySnapshot={legacySnapshot}
                   legacyReadState={canReadPage && legacySnapshot ? { listings: homeRead, heartbeat: heartbeatRead } : undefined}
