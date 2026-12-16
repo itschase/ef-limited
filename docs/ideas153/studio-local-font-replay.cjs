@@ -50,6 +50,29 @@ const mutation=[],externalFont=[],errors=[],asset=[],blockedFont=[];
      const pane=owner.page.locator('[aria-label="'+name+'"]').locator('iframe').contentFrame();
      assert.deepEqual(await typography(pane),expected,name+' loads the same font and uses the same measured viewport and geometry');
      assert.deepEqual(await cardGeometry(pane),expectedCards,name+' matches release-card geometry');
+     if(width===375){
+       const styles='ef-preview-styles > style, ef-preview-styles > link[rel=stylesheet]';
+       const count=await pane.locator(styles).count();
+       assert.ok(count>0,'Compare frame has real mirrored styles');
+       await pane.locator('main').evaluate((main,selector)=>{
+         const doc=main.ownerDocument;
+         doc.__efPreviewStyleStabilityWitness=[...doc.querySelectorAll(selector)];
+       },styles);
+       await owner.page.evaluate(()=>new Promise(resolve=>{
+         const note=document.createElement('meta');
+         note.setAttribute('name','ef-preview-style-stability-witness');
+         document.head.append(note);
+         requestAnimationFrame(()=>{note.remove();requestAnimationFrame(resolve);});
+       }));
+       const reused=await pane.locator('main').evaluate((main,selector)=>{
+         const doc=main.ownerDocument, nodes=[...doc.querySelectorAll(selector)];
+         const previous=doc.__efPreviewStyleStabilityWitness;
+         delete doc.__efPreviewStyleStabilityWitness;
+         return nodes.length===previous.length && nodes.every((node,i)=>node===previous[i]);
+       },styles);
+       assert.ok(reused,name+' keeps its stylesheet nodes across unrelated parent head changes');
+       assert.deepEqual(await typography(pane),expected,name+' stays matched after parent metadata churn');
+     }
    }
    await owner.page.setViewportSize({width,height:950});
    await owner.page.goto(origin+saved,{waitUntil:'domcontentloaded'});

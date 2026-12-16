@@ -94,9 +94,18 @@ export function ResponsivePreview({
         .filter((node) => {
           if (!isolated || node.tagName !== "LINK") return true;
           return (node as HTMLLinkElement).href.startsWith(`${source.location.origin}/`);
-        })
-        .map((node) => node.cloneNode(true));
-      styleMount.replaceChildren(...styles);
+        });
+      // Titles, metadata, and other head changes do not invalidate CSS. Keeping
+      // unchanged nodes mounted also keeps loaded stylesheets and fonts ready
+      // when the second Compare frame attaches.
+      styles.forEach((node, index) => {
+        const mirrored = styleMount.children[index];
+        if (mirrored?.isEqualNode(node)) return;
+        const copy = node.cloneNode(true);
+        if (mirrored) styleMount.replaceChild(copy, mirrored);
+        else styleMount.append(copy);
+      });
+      while (styleMount.children.length > styles.length) styleMount.lastElementChild!.remove();
     };
     const syncScope = () => {
       const scope = source.documentElement;
