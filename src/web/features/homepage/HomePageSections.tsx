@@ -11,7 +11,7 @@ import { MonitoringCardLayout, websiteTime, type MonitoringSnapshot } from "@/co
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "../../../shared/nativeHomeSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { Fragment, useContext, useRef } from "react";
-import { NativeCanvasSelectionContext } from "@/components/common/nativeCanvasHit";
+import { nativeCanvasAnchor, NativeCanvasSelectionContext } from "@/components/common/nativeCanvasHit";
 import { hasMonitoringAt, monitoringPlacements, type MonitoringPlacement } from "../../../shared/nativeMonitoring";
 import { Link } from "@tanstack/react-router";
 import {
@@ -252,14 +252,7 @@ export function HomePageSections({
   ) : null;
 
   const selectHomeMarker = (marker: string) =>
-    previewMode && canvasSelection
-      ? {
-          "data-ef-native-selection": marker,
-          onClick: (event: React.MouseEvent) => {
-            if (!event.defaultPrevented && event.button === 0 && canvasSelection(marker)) event.stopPropagation();
-          },
-        }
-      : undefined;
+    previewMode && canvasSelection ? nativeCanvasAnchor(marker, canvasSelection) : undefined;
 
   const cardStyle = releasePresentation?.cardStyle;
   const mobileStacked = cardStyle?.mobileLayout === "stack" || cardStyle?.mobileLayout === "2col";
