@@ -65,7 +65,7 @@ function publicProps(props: GraphNode["props"]) {
   return out;
 }
 
-export function projectVisitorGraph(graph: SiteGraphDocument, home: HomePageContentConfig): SiteGraphDocument {
+export function projectVisitorGraph(graph: SiteGraphDocument, home: HomePageContentConfig, options?: { routeId?: string }): SiteGraphDocument {
   const error = (key: keyof SiteGraphDocument["errorVariants"]) =>
     pick(graph.errorVariants[key], "kind", "httpStatus", "heading", "body", "primaryActionLabel",
       "primaryActionHref", "secondaryActionLabel", "documentId");
@@ -227,6 +227,7 @@ export function projectVisitorGraph(graph: SiteGraphDocument, home: HomePageCont
   }
 
   for (const [id, route] of Object.entries(graph.routes)) {
+    if (options?.routeId !== undefined && options.routeId !== id) continue;
     if (!route.enabled || route.isSyntheticFixture || route.minAudience !== "anonymous") continue;
     const doc = graph.documents[route.documentId];
     const shell = graph.shells[route.shellId];

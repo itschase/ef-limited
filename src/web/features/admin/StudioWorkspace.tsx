@@ -72,8 +72,8 @@ import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHo
 import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
 import type { HomePageContentConfig } from "../../../shared/presentation";
-import { RouteState } from "@/components/common/RouteState";
-import { getNativeErrorLayoutAnchor, resolveNativeErrorLayout, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { StudioNativeErrorPreview } from "./StudioErrorLayouts";
+import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { getNativeEditorialLayoutAnchor, resolveNativeEditorialLayout, type NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { StudioShellControls } from "./StudioShellControls";
 import { StudioInspectors } from "./StudioInspectors";
@@ -397,10 +397,11 @@ export function StudioWorkspace({
   const errorKind = activePageKey === "error_not_found" ? "not_found"
     : activePageKey === "error_denied" ? "denied"
       : activePageKey === "error_unavailable" ? "unavailable" : undefined;
-  const errorAnchor = errorKind && activeDocument?.id === workingGraph.errorVariants[errorKind]?.documentId
+  const nativeErrorAvailable = Boolean(errorKind && activeDocument && activeDocument.id === workingGraph.errorVariants[errorKind]?.documentId && !workingGraph.isSyntheticSandbox);
+  const errorAnchor = errorKind && nativeErrorAvailable
     ? getNativeErrorLayoutAnchor(workingGraph, errorKind) : undefined;
   const [showErrorDocumentByRoute, setShowErrorDocumentByRoute] = useState<Record<string, boolean>>({});
-  const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId] && previewState === "default");
+  const showNativeError = Boolean(nativeErrorAvailable && !showErrorDocumentByRoute[activeRouteId] && previewState === "default");
   const [detailId, setDetailId] = useState(() => typeof window === "undefined" ? ""
     : historyPackageId(new URLSearchParams(window.location.search).get("vehicle")) ?? "");
   const [enteredHistoryId, setEnteredHistoryId] = useState("");
@@ -653,7 +654,7 @@ export function StudioWorkspace({
   const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
   const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
-    nativeChangelog || editorialPage || errorAnchor || nativeCustom);
+    nativeChangelog || editorialPage || nativeErrorAvailable || nativeCustom);
   const previewMode = resolveStudioPreviewMode({
     componentComparison: Boolean(candidateGraph), sandbox: Boolean(workingGraph.isSyntheticSandbox),
     native: nativeCanvas, nativeAvailable: canReturnToNative, builtIn: Boolean(builtInKey),
@@ -662,7 +663,7 @@ export function StudioWorkspace({
       (Boolean(nativeHistoryRoute) && showHistoryComposition) ||
       (builtInKey === "changelog" && showChangelogComposition) ||
       Boolean(editorialPage && editorialCompositionByRoute[activeRouteId]) ||
-      Boolean(errorAnchor && showErrorDocumentByRoute[activeRouteId]),
+      Boolean(nativeErrorAvailable && showErrorDocumentByRoute[activeRouteId]),
     runtimeState: previewState,
   });
   const previewModeLabel = {
@@ -710,10 +711,26 @@ export function StudioWorkspace({
       ...(working ? { selectedNodeId, onSelectNode: setSelectedNodeId } : {}),
     });
 
+  const savedPreviewToolbar = useRef<HTMLElement>(null);
+  const [savedFrameHeight, setSavedFrameHeight] = useState(780);
+  useEffect(() => {
+    const toolbar = savedPreviewToolbar.current;
+    if (standalonePreviewId === null || !toolbar) return;
+    const measure = () => setSavedFrameHeight(Math.max(1, Math.floor(window.innerHeight - toolbar.getBoundingClientRect().height)));
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(toolbar);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [standalonePreviewId]);
+
   if (standalonePreviewId !== null) {
     return (
       <div className="min-h-dvh min-w-0 bg-background text-foreground">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-sm">
+        <header ref={savedPreviewToolbar} className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-sm">
           <div><strong>Saved draft preview</strong> <span className="text-muted-foreground">· Private, read only</span></div>
           <div className="flex gap-3">
             {livePath && <a className="underline" href={livePath} target="_blank" rel="noopener noreferrer">Open live page</a>}
@@ -727,21 +744,21 @@ export function StudioWorkspace({
           No saved preview is available for this page.
         </main> : nativeHistoryRoute ? (
           renderHistory("saved", workingGraph, "anonymous",
-            { width: "fluid", height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { width: "fluid", height: savedFrameHeight })
         ) : nativeChangelog ? (
           legacyPage("changelog", "saved", "member", undefined, "fluid", undefined, workingGraph,
-            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { height: savedFrameHeight })
         ) : nativeCustom ? (
           renderCustom(activeRoute, "saved", workingGraph, { width: "fluid",
-            height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            height: savedFrameHeight })
         ) : builtInKey === "features" || editorialPage ? (
           legacyPage(editorialPage ?? "features", "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph,
-            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { height: savedFrameHeight })
         ) : (
-          <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
+          <ResponsivePreview width="fluid" height={savedFrameHeight} isolated>
             <div className="min-w-0" inert={builtInKey !== "home"}>
               {builtInKey === "home" ? legacyPage("home", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
-                : errorKind ? <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                : errorKind ? <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
                 : <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
                     renderShellChrome audience="anonymous" previewMode />}
             </div>
@@ -1317,7 +1334,7 @@ export function StudioWorkspace({
                 Show experimental Changelog composition
               </label>
             )}
-            {!candidateGraph && errorAnchor && (
+            {!candidateGraph && nativeErrorAvailable && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showNativeError} onChange={event => {
                   const showDocument = !event.currentTarget.checked;
@@ -1413,10 +1430,10 @@ export function StudioWorkspace({
                   baselineLabel={useSaved ? "Saved draft" : "Published"}
                   pageLabel="native error preview"
                   baseline={<div inert>
-                    <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
+                    <StudioNativeErrorPreview kind={errorKind} graph={baseline} />
                   </div>}
                   draft={<div inert>
-                    <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                    <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
                   </div>}
                 />
               ) : comparePane && activePublishedDocument ? (
@@ -1532,8 +1549,8 @@ export function StudioWorkspace({
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
                     {showNativeHome ? <div aria-label="Native Home page preview">
                       {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
-                    </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
-                      <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                    </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview">
+                      <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
                     </div> : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}

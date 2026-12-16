@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { useMemo, useState } from "react";
+import { nativeErrorLayoutVariants, resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
+import { projectVisitorGraph } from "../../../shared/publicGraphProjection";
 import { RouteState } from "@/components/common/RouteState";
 import type { ErrorDocVariant, SiteGraphDocument } from "../../../shared/pageGraph";
 
@@ -17,6 +19,18 @@ export function resolveStudioErrorDocument(graph: SiteGraphDocument, kind: Error
   const route = document && graph.routes[document.routeId];
   return document && route && route.enabled && route.documentId === document.id &&
     route.builtInKey === "error_" + kind ? { document, route } : null;
+}
+
+export function StudioNativeErrorPreview({ graph, kind }: {
+  graph: SiteGraphDocument;
+  kind: ErrorDocVariant["kind"];
+}) {
+  // Preview the selected revision through the same visitor filter as publication.
+  // Keep raw nodes available to the inspector, not the native fallback renderer.
+  const visitorGraph = useMemo(() => graph.isSyntheticSandbox ? undefined :
+    projectVisitorGraph(graph, DEFAULT_SITE_PAGES_CONFIG.home, { routeId: nativeErrorLayoutVariants[kind].routeId }),
+    [graph, kind]);
+  return <RouteState kind={kind} graph={visitorGraph} nativeLayout={resolveNativeErrorLayout("published", visitorGraph, kind)} />;
 }
 
 export function StudioErrorLayouts({ graph, onOpen }: {
@@ -52,7 +66,7 @@ export function StudioErrorLayouts({ graph, onOpen }: {
           <h4 className="px-2 py-1 font-medium">Working layout</h4>
           {entry ? (
             <div inert className="relative isolate max-h-64 overflow-auto [&>main]:min-h-0">
-              <RouteState kind={kind} graph={graph} nativeLayout={resolveNativeErrorLayout("published", graph, kind)} />
+              <StudioNativeErrorPreview kind={kind} graph={graph} />
             </div>
           ) : (
             <p role="status" className="px-2 py-3 text-muted-foreground">No compatible working layout is registered for HTTP {spec.status}. The original fallback remains available for reference.</p>
