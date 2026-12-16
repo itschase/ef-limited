@@ -30,6 +30,9 @@ Whenever modifying Discord OAuth scopes, collected user/server data, cookies, lo
 - Before pushing dependency changes, run `npm run check:lockfiles`, `npm ci`, `npm run lint`, `npm test`, `bun run build`, and `npm run check:worker`. A passing npm install alone does not validate Cloudflare's Bun frozen install.
 - Preserve both CI verification jobs. GitHub Actions deployments require the npm and frozen-Bun checks; connected Cloudflare Builds runs independently and must receive synchronized lockfiles in the pushed commit.
 
+- For AI Studio or any external code handoff, use a review branch and a pull request. Both GitHub verification jobs must pass against the current production base before merging; never route unverified imports to the production branch.
+- If the dependency manifest is unchanged, keep the last verified lockfiles unless the change intentionally refreshes resolved dependencies. Regenerate both lockfiles from a clean workspace when necessary; generating an npm lockfile atop an existing node_modules directory can drop native packages for other platforms.
+
 ## Commit attribution
 
 - Use the maintainer’s configured `itschase` Git identity for maintainer-authored commits. Do not add Copilot or other automated tooling as a `Co-authored-by` trailer.
