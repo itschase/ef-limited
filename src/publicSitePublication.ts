@@ -1,11 +1,13 @@
-import { projectNativeFeaturesPresentationProps } from "./shared/nativeFeaturesPresentation";
-import { projectNativeHomePresentationProps } from "./shared/nativeHomePresentation";
-import { projectNativeErrorLayoutProps } from "./shared/nativeErrorLayout";
-import { projectNativeEditorialLayoutProps } from "./shared/nativeEditorialLayout";
+import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
+import { migratePresentationToGraph } from "./shared/graphMigration";
+import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
+import { projectNativeHomePresentationProps, resolveNativeHomePresentation } from "./shared/nativeHomePresentation";
+import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
+import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
 import { PUBLIC_SHELL_ID, projectPublicNativeShellProps } from "./shared/nativePublicShell";
-import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps } from "./shared/historyNativePresentation";
-import { HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, projectHomeReleaseProps } from "./shared/homeReleasePresentation";
-import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps } from "./shared/featuresWidgetPresentation";
+import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps, resolveHistoryNativePresentation, historyNativeFields } from "./shared/historyNativePresentation";
+import { HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
+import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps, resolveFeaturesWidgetPresentation, resolveFeaturesTabsPresentation } from "./shared/featuresWidgetPresentation";
 import {
   createDefaultPresentationConfig,
   normalizeHeroConfig,
@@ -19,7 +21,7 @@ import {
   websiteDraftErrors,
   websitePublicationErrors,
 } from "./shared/websiteValidation";
-import { getStateOnlyRootState, hasAudienceAccess, STATE_ONLY_ROOT_SLOT, type GraphNode, type SiteGraphDocument } from "./shared/pageGraph";
+import { getStateOnlyRootState, hasAudienceAccess, STATE_ONLY_ROOT_SLOT, type GraphNode, type SiteGraphDocument, type RouteManifestEntry } from "./shared/pageGraph";
 import { PROVIDER_CAPABILITY_REGISTRY } from "./shared/dataBindings";
 import { collectChildSlotNames, resolveComponentDefinition, resolveSlotChildren } from "./shared/graphResolution";
 import { validateSiteGraph } from "./shared/pageGraphValidation";
@@ -370,6 +372,196 @@ export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
   };
 }
 
+const IMPACT_ROUTE_LIMIT = 40;
+const IMPACT_FIELD_LIMIT = 600;
+const ignoredNativeFields = new Set(["styles", "responsiveStyles", "containerRules", "interactionStyles", "sharedClassIds",
+  "variantId", "definitionRef", "tokenContextId", "name", "headingLevel", "altText", "decorative"]);
+
+const asImpactRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value)
+  ? value as Record<string, unknown> : {};
+const impactValue = (value: unknown, path: string[]) => path.reduce((entry, key) =>
+  Object.hasOwn(asImpactRecord(entry), key) ? asImpactRecord(entry)[key] : undefined, value);
+const sameImpactValue = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, content: PublicSiteContent): unknown {
+  switch (route.builtInKey) {
+    case "home": return [
+      resolveNativeHomePresentation("published", graph), resolveHomeReleasePresentation("published", graph),
+    ];
+    case "features": return [
+      resolveNativeFeaturesPresentation("published", graph),
+      resolveFeaturesWidgetPresentation("published", graph, content.widgetDefault),
+      resolveFeaturesTabsPresentation("published", graph, content.announcements.inStock, content.announcements.soldOut, content.widgetDefault),
+    ];
+    case "about":
+    case "terms":
+    case "privacy": return resolveNativeEditorialLayout("published", graph, route.builtInKey);
+    case "error_not_found":
+    case "error_denied":
+    case "error_unavailable": {
+      const kind = route.builtInKey === "error_not_found" ? "not_found" : route.builtInKey === "error_denied" ? "denied" : "unavailable";
+      return resolveNativeErrorLayout("published", graph, kind);
+    }
+    case "history":
+    case "history_detail": {
+      const history = resolveHistoryNativePresentation("published", graph);
+      const detail = route.builtInKey === "history_detail";
+      const docId = detail ? HISTORY_DETAIL_DOC : HISTORY_BROWSE_DOC;
+      const read = detail ? history.detail : history.browse;
+      return [
+        detail ? [history.hideGallery, history.hideTimeline, history.hideDescription] : null,
+        Object.keys(graph?.documents[docId]?.nodes ?? {}).sort().flatMap(id =>
+          historyNativeFields(docId, id).flatMap(spec => {
+            const value = read(id, spec.prop);
+            return value === undefined ? [] : [[id, spec.prop, value]];
+          })),
+      ];
+    }
+    case "changelog": return null; // Its native body has no graph-driven editor properties.
+    default: return undefined;
+  }
+}
+
+function knownNativeImpact(route: RouteManifestEntry) {
+  return ["home", "features", "history", "history_detail", "about", "terms", "privacy", "changelog",
+    "error_not_found", "error_denied", "error_unavailable"].includes(route.builtInKey ?? "");
+}
+
+/** Intersect the specific native publisher projections with the already sanitized graph.
+ * Generic GraphRenderer fields may be serialized for tooling and are not proof that a
+ * native route actually renders them. */
+function nativeImpactProps(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, id: string): GraphNode["props"] {
+  const publicRoute = graph?.routes[route.id];
+  if (!graph || publicRoute?.documentId !== route.documentId) return {};
+  const nodes = graph.documents[route.documentId]?.nodes;
+  const node = nodes?.[id];
+  if (!nodes || !node) return {};
+  switch (route.builtInKey) {
+    case "home": {
+      const release = resolveHomeReleasePresentation("published", graph);
+      return {
+        ...projectNativeHomePresentationProps(graph, node),
+        ...projectHomeReleaseProps(node, nodes),
+        ...(node.id === HOME_RELEASE_SECTION ? release?.copy : {}),
+      };
+    }
+    case "features": return { ...projectNativeFeaturesPresentationProps(graph, node), ...projectFeaturesPreviewNodeProps(node, nodes) };
+    case "history":
+    case "history_detail": return projectHistoryNativeProps(route.documentId, node, nodes);
+    case "about":
+    case "terms":
+    case "privacy": return projectNativeEditorialLayoutProps(graph, node);
+    case "error_not_found":
+    case "error_denied":
+    case "error_unavailable": return projectNativeErrorLayoutProps(graph, node);
+    default: return {};
+  }
+}
+
+export function reviewPublicationGraphImpact(state: SiteEditorState): PublicationGraphImpact | undefined {
+  const saved = state.draft.graph;
+  if (!saved || saved.isSyntheticSandbox || sameImpactValue(state.published.graph, saved)) return undefined;
+  // Migration is pure. Comparing to the migrated native baseline prevents a first
+  // Save from falsely reporting every scaffold property as an author edit.
+  const before = state.published.graph ?? migratePresentationToGraph(state.published);
+  if (sameImpactValue(before, saved)) return { routes: [], truncated: false };
+  const publicBefore = publicSiteView({ ...state.published, graph: before });
+  const publicAfter = publicSiteView({ ...state.published, ...state.draft, graph: saved });
+  const output: PublicationGraphImpact = { routes: [], truncated: false };
+  let measured = 0;
+  const routeIds = new Set([...Object.keys(before.routes), ...Object.keys(saved.routes)]);
+  for (const routeId of routeIds) {
+    const oldRoute = before.routes[routeId], newRoute = saved.routes[routeId];
+    const route = newRoute ?? oldRoute;
+    if (!route || route.isSyntheticFixture) continue;
+    const oldDoc = oldRoute && before.documents[oldRoute.documentId];
+    const newDoc = newRoute && saved.documents[newRoute.documentId];
+    if (sameImpactValue(oldRoute, newRoute) && sameImpactValue(oldDoc, newDoc)) continue;
+    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured >= IMPACT_FIELD_LIMIT) {
+      output.truncated = true;
+      break;
+    }
+    const entry: PublicationGraphImpactRoute = {
+      routeId, path: route.path, projectedChanges: 0, nonPublishedChanges: 0, unverifiedChanges: 0, examples: [],
+    };
+    const isNative = knownNativeImpact(route);
+    const nativeChanged = isNative && !sameImpactValue(
+      nativeImpactFingerprint(oldRoute ?? route, publicBefore.graph, publicBefore),
+      nativeImpactFingerprint(newRoute ?? route, publicAfter.graph, publicAfter),
+    );
+    const oldPublicDoc = oldRoute && publicBefore.graph?.documents[oldRoute.documentId];
+    const newPublicDoc = newRoute && publicAfter.graph?.documents[newRoute.documentId];
+    const baselineNativeAnchored = Boolean(oldRoute && newRoute && oldRoute.builtInKey === newRoute.builtInKey &&
+      oldRoute.path === newRoute.path && oldRoute.minAudience === newRoute.minAudience &&
+      oldRoute.documentId === newRoute.documentId && oldRoute.enabled === newRoute.enabled);
+    const note = (field: "projectedChanges" | "nonPublishedChanges" | "unverifiedChanges", location: string) => {
+      if (measured >= IMPACT_FIELD_LIMIT) {
+        output.truncated = true;
+        return;
+      }
+      measured++;
+      entry[field]++;
+      if (field !== "projectedChanges" && entry.examples.length < 5)
+        entry.examples.push(location.replace(/[^a-zA-Z0-9_.-]/g, "?").slice(0, 160));
+    };
+    if (!sameImpactValue(oldRoute,newRoute)) note("unverifiedChanges","route");
+    if (!sameImpactValue(oldDoc?.rootNodeIds,newDoc?.rootNodeIds)) note("unverifiedChanges","document.rootNodeIds");
+    if (!sameImpactValue(oldDoc?.stateBranches,newDoc?.stateBranches)) note("unverifiedChanges","document.stateBranches");
+    for (const id of new Set([...Object.keys(oldDoc?.nodes ?? {}), ...Object.keys(newDoc?.nodes ?? {})])) {
+      if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; break; }
+      const oldNode = oldDoc?.nodes[id], newNode = newDoc?.nodes[id];
+      if (sameImpactValue(oldNode,newNode)) continue;
+      const pubOld = oldPublicDoc?.nodes[id], pubNew = newPublicDoc?.nodes[id];
+      if (!oldNode || !newNode) { note("unverifiedChanges", "nodes." + id); continue; }
+      const oldProps = isNative ? nativeImpactProps(oldRoute ?? route,publicBefore.graph,id) : pubOld?.props;
+      const newProps = isNative ? nativeImpactProps(newRoute ?? route,publicAfter.graph,id) : pubNew?.props;
+      const walk = (left: unknown,right: unknown,path: string[]) => {
+        if (sameImpactValue(left,right)) return;
+        if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; return; }
+        const leftObj = asImpactRecord(left), rightObj = asImpactRecord(right);
+        const keys = new Set([...Object.keys(leftObj), ...Object.keys(rightObj)]);
+        if (path.length <= 2 && keys.size && (path.length === 0 || path[0] === "props") &&
+            !Array.isArray(left) && !Array.isArray(right)) {
+          for (const key of keys) walk(leftObj[key], rightObj[key], [...path,key]);
+          return;
+        }
+        const label = ["nodes", id, ...path].join(".");
+        const key = path[0];
+        // Pure editor metadata is not a saved rendering edit.
+        if (["originTag", "legacySourceKey", "locked", "schemaVersion"].includes(key)) return;
+        const projected = key === "props" ? !sameImpactValue(impactValue(oldProps,path.slice(1)), impactValue(newProps,path.slice(1))) :
+          !sameImpactValue(impactValue(pubOld,path),impactValue(pubNew,path));
+        if (isNative) {
+          if (key === "props" && projected && nativeChanged && baselineNativeAnchored) note("projectedChanges",label);
+          else if (key === "props" && !projected && baselineNativeAnchored &&
+            !["kind", "httpStatus", "anchorId"].includes(path[1] ?? "") &&
+            /^([A-Za-z0-9_-]+)$/.test(path[1] ?? "")) note("nonPublishedChanges",label);
+          else if (ignoredNativeFields.has(key) && baselineNativeAnchored) note("nonPublishedChanges",label);
+          else if (route.builtInKey === "home" && id === HOME_RELEASE_COLLECTION && key === "binding" &&
+            !sameImpactValue(resolveHomeReleasePresentation("published",publicBefore.graph)?.limit,
+              resolveHomeReleasePresentation("published",publicAfter.graph)?.limit)) note("projectedChanges",label);
+          else note("unverifiedChanges",label);
+        } else if (!route.builtInKey && (pubOld || pubNew)) {
+          note(projected ? "projectedChanges" : "nonPublishedChanges",label);
+        } else note("unverifiedChanges",label);
+      };
+      walk(oldNode,newNode,[]);
+    }
+    if (entry.projectedChanges + entry.nonPublishedChanges + entry.unverifiedChanges) output.routes.push(entry);
+  }
+
+  // A shared definition or shell can affect many pages. Without a route-local
+  // witness, report that it changed but never guess its distribution or impact.
+  const shared = ["definitions", "shells", "tokenSets", "sharedClasses", "collections", "errorVariants", "curatedAnnotations", "activeTokenSetId"] as const;
+  const changedShared = shared.filter(key => !sameImpactValue(before[key], saved[key]));
+  if (changedShared.length) {
+    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured + changedShared.length > IMPACT_FIELD_LIMIT) output.truncated = true;
+    else output.routes.push({ routeId: "shared", path: "Shared site graph", projectedChanges: 0,
+      nonPublishedChanges: 0, unverifiedChanges: changedShared.length, examples: changedShared.slice(0,5) });
+  }
+  return output;
+}
+
 async function digest(value: unknown) {
   return Array.from(
     new Uint8Array(
@@ -554,8 +746,12 @@ export function publicationSummary(state: SiteEditorState, detailed = true) {
       [],
     );
   }
+  let graphImpact: PublicationGraphImpact | undefined;
+  if (detailed) {
+    try { graphImpact = reviewPublicationGraphImpact(state); } catch { /* impact review is optional, not a publication gate */ }
+  }
   return {
-    ...(detailed ? { changes } : {}),
+    ...(detailed ? { changes, ...(graphImpact ? { graphImpact } : {}) } : {}),
     revision: state.revision,
     active: state.active,
     draftUpdatedAt: state.draftUpdatedAt,

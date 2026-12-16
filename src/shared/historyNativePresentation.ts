@@ -112,6 +112,11 @@ function visibleNode(doc: PageGraphDocument | undefined, id: string): GraphNode 
   return (node.parentId ? visibleNode(doc,node.parentId) : doc.rootNodeIds.includes(id)) ? node : undefined;
 }
 
+export function isHistoryNativeInspectorTarget(graph: SiteGraphDocument, document: PageGraphDocument, nodeId: string): boolean {
+  if (document.id !== HISTORY_BROWSE_DOC && document.id !== HISTORY_DETAIL_DOC) return false;
+  const eligible = findDocument("published", graph, document.id);
+  return Boolean(eligible?.id === document.id && visibleNode(eligible, nodeId));
+}
 export function resolveHistoryNativePresentation(source: string | undefined, graph: SiteGraphDocument | undefined) {
   const bind = (doc: PageGraphDocument | undefined) => (id: string, field: string): string | undefined => {
     const node = visibleNode(doc,id);
