@@ -1,6 +1,7 @@
 import { homeReleaseMediaPositions } from "../../../shared/homeReleasePresentation";
 import { readNativeReleaseSlots, type NativeReleaseSlots } from "../../../shared/nativeReleaseSlots";
 import { ListingPrice } from "./ListingPrice";
+import { nativeCanvasAnchor } from "@/components/common/nativeCanvasHit";
 import { useNewDropBadge } from "./useNewDropBadge";
 import { useState } from "react";
 import {
@@ -256,14 +257,7 @@ export function VehicleCard({
     : slots?.badge ?? "media";
   const metadataSlot = slots?.metadata ?? "after-summary";
   const selectSub = (marker: string) =>
-    previewMode && onCanvasSelect
-      ? {
-          "data-ef-native-selection": marker,
-          onClick: (e: React.MouseEvent) => {
-            if (!e.defaultPrevented && e.button === 0 && onCanvasSelect(marker)) e.stopPropagation();
-          },
-        }
-      : undefined;
+    previewMode && onCanvasSelect ? nativeCanvasAnchor(marker, id => id !== null && onCanvasSelect(id)) : undefined;
 
   const badge = (
     <div
