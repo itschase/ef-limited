@@ -21,6 +21,7 @@ import type {
   SiteGraphDocument,
 } from "../../../shared/pageGraph";
 import { validateSiteGraph } from "../../../shared/pageGraphValidation";
+import { STUDIO_STARTER_TEMPLATES, type StudioStarterTemplateId } from "../../../shared/studioStarters";
 import { buildSyntheticSandboxFixtures } from "../../../shared/syntheticFixtures";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -162,7 +163,13 @@ export function StudioRoutesAndErrorsModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   graph: SiteGraphDocument;
-  onCreateCustomRoute: (slug: string, title: string, shellId: string) => void;
+  onCreateCustomRoute: (params: {
+    rawPath: string;
+    title: string;
+    shellId: string;
+    templateId: StudioStarterTemplateId;
+    startPrivateDraft: boolean;
+  }) => string | void;
   onRenameRoute: (routeId: string, newPath: string, keepOldPathAsAlias: boolean) => void;
   activeRouteId: string;
   onDuplicateRoute: (routeId: string, newPath: string, title: string) => string | void;
@@ -173,6 +180,9 @@ export function StudioRoutesAndErrorsModal({
   const [newSlug, setNewSlug] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newShell, setNewShell] = useState("shell-public");
+  const [newTemplateId, setNewTemplateId] = useState<StudioStarterTemplateId>("blank");
+  const [startPrivateDraft, setStartPrivateDraft] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [renameTargetId, setRenameTargetId] = useState("route-home");
   const [renamePath, setRenamePath] = useState("");
   const [keepAlias, setKeepAlias] = useState(true);
@@ -180,6 +190,7 @@ export function StudioRoutesAndErrorsModal({
   const [duplicatePath, setDuplicatePath] = useState("");
   const [duplicateTitle, setDuplicateTitle] = useState("");
   const [duplicateError, setDuplicateError] = useState("");
+  const activeStarterMeta = STUDIO_STARTER_TEMPLATES.find((t) => t.id === newTemplateId) ?? STUDIO_STARTER_TEMPLATES[0];
   const copyableRoutes = Object.values(graph.routes).filter(route => canDuplicateStudioRoute(graph, route));
   const copyTarget = copyableRoutes.find(route => route.id === duplicateTarget)?.id ??
     copyableRoutes.find(route => route.id === activeRouteId)?.id ?? copyableRoutes[0]?.id;
@@ -212,20 +223,62 @@ export function StudioRoutesAndErrorsModal({
         )}
 
         {/* Create New Custom Route */}
-        <div className="space-y-2 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs">
-          <div className="font-semibold text-white">Add Standalone Page Route</div>
+        <form
+          className="space-y-2.5 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newSlug.trim() || !newTitle.trim()) return;
+            const err = onCreateCustomRoute({
+              rawPath: newSlug.trim(),
+              title: newTitle.trim(),
+              shellId: newShell,
+              templateId: newTemplateId,
+              startPrivateDraft,
+            });
+            if (err) {
+              setCreateError(err);
+              return;
+            }
+            setCreateError("");
+            setNewSlug("");
+            setNewTitle("");
+          }}
+        >
+          <div className="font-semibold text-white">Create New Custom Page</div>
+          <div className="space-y-1">
+            <label className="block text-[11px] text-zinc-400">Starting structure</label>
+            <select
+              aria-label="Starting page template"
+              value={newTemplateId}
+              onChange={(e) => setNewTemplateId(e.target.value as StudioStarterTemplateId)}
+              className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+            >
+              {STUDIO_STARTER_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>{tpl.label}</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground">{activeStarterMeta.description}</p>
+          </div>
           <div className="grid gap-2 sm:grid-cols-3">
             <Input
+              aria-label="Page URL path or slug"
               className="h-8 text-xs font-mono"
-              placeholder="campaign-drop"
+              placeholder={activeStarterMeta.defaultPathHint}
               value={newSlug}
-              onChange={(e) => setNewSlug(e.target.value)}
+              onChange={(e) => {
+                setNewSlug(e.target.value);
+                if (createError) setCreateError("");
+              }}
             />
             <Input
+              aria-label="Page title"
               className="h-8 text-xs"
-              placeholder="Page title"
+              placeholder={activeStarterMeta.defaultTitle}
               value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
+              onChange={(e) => {
+                setNewTitle(e.target.value);
+                if (createError) setCreateError("");
+              }}
             />
             <div className="flex gap-1.5">
               <Select value={newShell} onValueChange={setNewShell}>
@@ -237,22 +290,29 @@ export function StudioRoutesAndErrorsModal({
                 </SelectContent>
               </Select>
               <Button
-                type="button"
+                type="submit"
                 size="sm"
                 className="h-8"
                 disabled={!newSlug.trim() || !newTitle.trim()}
-                onClick={() => {
-                  onCreateCustomRoute(newSlug.trim(), newTitle.trim(), newShell);
-                  setNewSlug("");
-                  setNewTitle("");
-                }}
               >
                 <Plus className="h-3.5 w-3.5" />
                 Create
               </Button>
             </div>
           </div>
-        </div>
+          <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={startPrivateDraft}
+              onChange={(e) => setStartPrivateDraft(e.target.checked)}
+              className="rounded border-border"
+            />
+            Start as private draft (disable public route until ready to publish)
+          </label>
+          {createError && (
+            <p role="alert" className="text-[11px] text-red-400">{createError}</p>
+          )}
+        </form>
 
         <form className="space-y-2 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs"
           onSubmit={event => {

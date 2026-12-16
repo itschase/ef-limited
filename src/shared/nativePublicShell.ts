@@ -31,6 +31,9 @@ function regionNode(shell: ShellTemplate, { id, kind, slot }: NativeRegion) {
 
 const isPublicShell = (shell: ShellTemplate | undefined): shell is ShellTemplate =>
   shell?.id === PUBLIC_SHELL_ID && shell.kind === "public";
+export function hasNativePublicHeader(shell: ShellTemplate | undefined): boolean {
+  return isPublicShell(shell) && Boolean(regionNode(shell, navbar));
+}
 export function hasNativePublicFooter(shell: ShellTemplate | undefined): boolean {
   return isPublicShell(shell) && Boolean(regionNode(shell, footer));
 }

@@ -57,7 +57,7 @@ test("public Home adapter ignores malformed roots, unsupported fields and draft/
   const nodes = graph.documents["doc-home"].nodes;
   const card = nodes["home-listings-item-template"];
   card.props.homeReleaseHideMedia = true;
-  card.props.homeReleaseHidePrice = true;
+  card.props.homeReleaseHideUnknownField = true;
   card.props.homeReleaseHideTitle = true;
   nodes["home-listings-card-media"].visibleAudiences = ["admin"];
   delete nodes["home-listings-card-title"];

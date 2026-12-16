@@ -8,13 +8,17 @@ import {
   Layers,
   MessageSquarePlus,
   Paintbrush,
+  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import type {
   AudienceRole,
   GraphNode,
+  NodeStyleDeclaration,
   PageGraphDocument,
+  PaintLayer,
   RuntimeViewState,
+  ShadowLayer,
   SiteGraphDocument,
   SlotOverrideMode,
   ValueDisposition,
@@ -25,6 +29,7 @@ import { historyNativeFields, historyNativeMarker } from "../../../shared/histor
 import { classifyStudioInspector } from "../../../shared/studioInspectorApplicability";
 import { projectFeaturesWidgetProps } from "../../../shared/featuresWidgetPresentation";
 import { collectChildSlotNames, resolveComponentDefinition } from "../../../shared/graphResolution";
+import { countDefinitionImpact, countSharedClassImpact, resolveStylePropertyOrigin } from "../../../shared/studioSharedImpact";
 import { planStudioComponentUpgrade } from "../../../shared/studioComponentUpgrade";
 import { compileNodeStyles } from "../../../shared/styleCompiler";
 import { evaluateCalculation, formatBoundValue, PROVIDER_CAPABILITY_REGISTRY } from "../../../shared/dataBindings";
@@ -127,6 +132,8 @@ export function StudioInspectors({
   onPreviewInstanceUpgrade,
   onUpgradeInstance,
   upgradingPreviewNodeId,
+  interactionState: controlledInteractionState,
+  onChangeInteractionState,
   onUpdateCuratedAnnotation,
 }: {
   graph: SiteGraphDocument;
@@ -152,6 +159,8 @@ export function StudioInspectors({
   onPreviewInstanceUpgrade?: (nodeId: string | null) => void;
   onUpgradeInstance?: (nodeId: string, expectedFromVersion: number, expectedToVersion: number, expectedReceipt: string) => void;
   upgradingPreviewNodeId?: string | null;
+  interactionState?: "default" | "hover" | "focusVisible";
+  onChangeInteractionState?: (state: "default" | "hover" | "focusVisible") => void;
   onUpdateCuratedAnnotation: (listingId: string, patch: { editorialBadge?: string; ownerNote?: string; attribution?: string }) => void;
 }) {
   const uid = useId();
@@ -163,6 +172,12 @@ export function StudioInspectors({
   const isHomeReleaseSection = document?.routeId === "route-home" && node?.id === "home-listings-section";
   const isHomeReleaseCollection = document?.routeId === "route-home" && node?.id === "home-listings-collection";
   const [responsive, setResponsive] = useState(false);
+  const [localInteractionState, setLocalInteractionState] = useState<"default" | "hover" | "focusVisible">("default");
+  const activeInteractionState = controlledInteractionState ?? localInteractionState;
+  const setActiveInteractionState = (next: "default" | "hover" | "focusVisible") => {
+    if (onChangeInteractionState) onChangeInteractionState(next);
+    else setLocalInteractionState(next);
+  };
   const variantDefinition = resolveComponentDefinition(graph, node?.definitionRef).definition;
   const [reviewedUpgrade, setReviewedUpgrade] = useState<string | null>(null);
   const reviewUpgradeButton = useRef<HTMLButtonElement>(null);
@@ -181,9 +196,28 @@ export function StudioInspectors({
   const variantDraftLabel = variantDraft && variantDraft.nodeId === node?.id &&
     variantDraft.documentId === document?.id ? variantDraft.label : "";
   const hasLocalStyles = Boolean(node?.styles && Object.values(node.styles).some((value) => value !== undefined));
-  const styles = responsive ? node?.responsiveStyles?.[breakpoint] : node?.styles;
-  function changeStyle(patch: NonNullable<GraphNode["styles"]>) {
+  const styles: NodeStyleDeclaration | undefined =
+    activeInteractionState !== "default"
+      ? node?.interactionStyles?.[activeInteractionState]
+      : responsive
+        ? node?.responsiveStyles?.[breakpoint]
+        : node?.styles;
+
+  function changeStyle(patch: Partial<NodeStyleDeclaration>) {
     if (!node) return;
+    if (activeInteractionState !== "default") {
+      onUpdateNode({
+        nodeId: node.id,
+        label: `Edit :${activeInteractionState === "hover" ? "hover" : "focus-visible"} styles`,
+        patchFields: {
+          interactionStyles: {
+            ...node.interactionStyles,
+            [activeInteractionState]: { ...styles, ...patch },
+          },
+        },
+      });
+      return;
+    }
     if (!responsive) {
       onUpdateNode({ nodeId: node.id, patchStyles: patch });
       return;
@@ -191,14 +225,48 @@ export function StudioInspectors({
     onUpdateNode({
       nodeId: node.id,
       label: "Edit " + breakpoint + " styles",
-      patchFields: { responsiveStyles: {
-        ...node.responsiveStyles,
-        [breakpoint]: { ...styles, ...patch },
-      } },
+      patchFields: {
+        responsiveStyles: {
+          ...node.responsiveStyles,
+          [breakpoint]: { ...styles, ...patch },
+        },
+      },
     });
   }
+
+  function clearStyleProp(prop: keyof NodeStyleDeclaration) {
+    if (!node || !styles || !Object.hasOwn(styles, prop)) return;
+    const copy = { ...styles };
+    delete copy[prop];
+    if (activeInteractionState !== "default") {
+      onUpdateNode({
+        nodeId: node.id,
+        label: `Reset ${String(prop)} (${activeInteractionState})`,
+        patchFields: {
+          interactionStyles: { ...node.interactionStyles, [activeInteractionState]: copy },
+        },
+      });
+      return;
+    }
+    if (responsive) {
+      onUpdateNode({
+        nodeId: node.id,
+        label: `Reset ${String(prop)} (${breakpoint})`,
+        patchFields: {
+          responsiveStyles: { ...node.responsiveStyles, [breakpoint]: copy },
+        },
+      });
+      return;
+    }
+    onUpdateNode({ nodeId: node.id, label: `Reset ${String(prop)}`, patchFields: { styles: copy } });
+  }
+
   const [noteText, setNoteText] = useState("");
   const [annotationListingId, setAnnotationListingId] = useState("7815813");
+  const [gradAngle, setGradAngle] = useState(135);
+  const [gradStart, setGradStart] = useState("#18181b");
+  const [gradEnd, setGradEnd] = useState("#09090b");
+  const [solidBgColor, setSolidBgColor] = useState("#121215");
 
   const slotNames =
     node && document
@@ -212,6 +280,7 @@ export function StudioInspectors({
   const compiled = node
     ? compileNodeStyles(node, {
         breakpoint,
+        interactionState: activeInteractionState,
         tokens: graph.tokenSets,
         activeTokenSetId: graph.activeTokenSetId,
         sharedClasses: graph.sharedClasses,
@@ -771,7 +840,24 @@ export function StudioInspectors({
 
           {/* TAB 2: STYLES & CASCADE TRACE */}
           <TabsContent value="styles" className="mt-3 space-y-3 text-xs">
-            <p className="text-muted-foreground">{applicability.general === "custom-published" ? "Custom page: these settings apply on publish where supported by the selected component." : "Unmarked controls apply to the Studio composition only."}</p>
+            <div className="rounded-md border border-border bg-zinc-950/60 px-2.5 py-2 text-[11px] text-zinc-300">
+              {applicability.general === "custom-published"
+                ? "Custom page: every CSS style, background, radius, margin, and :hover rule below compiles and publishes live."
+                : "Native built-in route: publishable appearance controls are in the section's native appearance panel above; CSS styles below update the Studio draft."}
+            </div>
+            {node.definitionRef && (() => {
+              const defImpact = countDefinitionImpact(graph, node.definitionRef.definitionId);
+              return (
+                <div className="rounded-md border border-border bg-zinc-950/60 px-2.5 py-1.5 text-[11px] text-zinc-300">
+                  Linked Component <strong>{defImpact.name}</strong> (v{node.definitionRef.version}): used in{" "}
+                  <strong className="text-white">{defImpact.instanceCount}</strong>{" "}
+                  {defImpact.instanceCount === 1 ? "instance" : "instances"} across{" "}
+                  <strong className="text-white">{defImpact.routes.length}</strong>{" "}
+                  {defImpact.routes.length === 1 ? "route" : "routes"}
+                  {defImpact.routes.length > 0 ? ` (${defImpact.routes.map((r) => r.path).slice(0, 3).join(", ")}${defImpact.routes.length > 3 ? ", …" : ""})` : ""}.
+                </div>
+              );
+            })()}
             {canReviewUpgrade && node.definitionRef && (
               <section className="space-y-2 rounded-lg border border-border p-2.5" aria-labelledby={uid + "-component-upgrade-title"}>
                 <h3 id={uid + "-component-upgrade-title"} className="font-semibold">Component library revision</h3>
@@ -891,72 +977,322 @@ export function StudioInspectors({
                   </p>
                 </form>
               )}
+
+            {/* Interaction State & Breakpoint Scope Bar */}
             <div className="space-y-2 border-y border-border py-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor={uid + "-responsive"}>Edit only {breakpoint} styles</Label>
-                <Switch id={uid + "-responsive"} checked={responsive} onCheckedChange={setResponsive} />
+              <div className="space-y-1">
+                <Label className="text-[11px]">Interaction state (live preview + edit)</Label>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    ["default", "Default"],
+                    ["hover", ":hover"],
+                    ["focusVisible", ":focus-visible"],
+                  ] as const).map(([stateKey, label]) => (
+                    <Button
+                      key={stateKey}
+                      type="button"
+                      size="sm"
+                      variant={activeInteractionState === stateKey ? "secondary" : "outline"}
+                      className="h-7 text-[11px]"
+                      onClick={() => setActiveInteractionState(stateKey)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </div>
-              {responsive && node.responsiveStyles?.[breakpoint] && (
-                <Button type="button" variant="outline" size="sm" onClick={() => {
+              {activeInteractionState === "default" && (
+                <div className="flex items-center justify-between pt-1">
+                  <Label htmlFor={uid + "-responsive"}>Edit only {breakpoint} styles</Label>
+                  <Switch id={uid + "-responsive"} checked={responsive} onCheckedChange={setResponsive} />
+                </div>
+              )}
+              {activeInteractionState !== "default" && node.interactionStyles?.[activeInteractionState] && (
+                <Button type="button" variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => {
+                  const nextStates = { ...node.interactionStyles };
+                  delete nextStates[activeInteractionState];
+                  onUpdateNode({ nodeId: node.id, label: `Reset :${activeInteractionState} styles`, patchFields: { interactionStyles: nextStates } });
+                }}>
+                  <RotateCcw className="mr-1 h-3 w-3" /> Reset :{activeInteractionState}
+                </Button>
+              )}
+              {activeInteractionState === "default" && responsive && node.responsiveStyles?.[breakpoint] && (
+                <Button type="button" variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => {
                   const remaining = { ...node.responsiveStyles };
                   delete remaining[breakpoint];
                   onUpdateNode({ nodeId: node.id, label: "Reset " + breakpoint + " styles", patchFields: { responsiveStyles: remaining } });
-                }}>Reset {breakpoint} overrides</Button>
+                }}>
+                  <RotateCcw className="mr-1 h-3 w-3" /> Reset {breakpoint} overrides
+                </Button>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor={`${uid}-display`} className="text-[11px]">Display</Label>
-                <Select
-                  value={styles?.display || ""}
-                  onValueChange={(v) => changeStyle({ display: v as NonNullable<GraphNode["styles"]>["display"] })}
-                >
-                  <SelectTrigger id={`${uid}-display`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="block">Block</SelectItem>
-                    <SelectItem value="flex">Flex</SelectItem>
-                    <SelectItem value="grid">Grid</SelectItem>
-                    <SelectItem value="inline-flex">Inline Flex</SelectItem>
-                    <SelectItem value="none">None</SelectItem>
-                  </SelectContent>
-                </Select>
+
+            {/* Layout Presets & Flex/Grid Alignment */}
+            <div className="space-y-2 rounded-lg border border-border bg-zinc-950/50 p-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-zinc-200">Layout &amp; Alignment</span>
+                <div className="flex gap-1">
+                  <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-zinc-800 cursor-pointer"
+                    title="Set responsive equal-height card grid"
+                    onClick={() => changeStyle({ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "1.25rem", alignItems: "stretch" })}>
+                    Card Grid
+                  </button>
+                  <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-zinc-800 cursor-pointer"
+                    title="Stack card contents full-height pushing last CTA to bottom"
+                    onClick={() => changeStyle({ display: "flex", flexDirection: "column", justifyContent: "between", gap: "0.75rem" })}>
+                    Card Stack
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-display`} className="text-[11px]">Display</Label>
+                  <Select value={styles?.display || ""} onValueChange={(v) => changeStyle({ display: v as NodeStyleDeclaration["display"] })}>
+                    <SelectTrigger id={`${uid}-display`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="block">Block</SelectItem>
+                      <SelectItem value="flex">Flex</SelectItem>
+                      <SelectItem value="grid">Grid</SelectItem>
+                      <SelectItem value="inline-flex">Inline Flex</SelectItem>
+                      <SelectItem value="none">None (Hidden)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-flex-dir`} className="text-[11px]">Direction</Label>
+                  <Select value={styles?.flexDirection || ""} onValueChange={(v) => changeStyle({ flexDirection: v as NodeStyleDeclaration["flexDirection"] })}>
+                    <SelectTrigger id={`${uid}-flex-dir`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="row">Horizontal Row</SelectItem>
+                      <SelectItem value="column">Vertical Column</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-align-items`} className="text-[11px]">Align Items</Label>
+                  <Select value={styles?.alignItems || ""} onValueChange={(v) => changeStyle({ alignItems: v as NodeStyleDeclaration["alignItems"] })}>
+                    <SelectTrigger id={`${uid}-align-items`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="stretch">Stretch (Equal Height)</SelectItem>
+                      <SelectItem value="start">Start</SelectItem>
+                      <SelectItem value="center">Center</SelectItem>
+                      <SelectItem value="end">End</SelectItem>
+                      <SelectItem value="baseline">Baseline</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-justify-content`} className="text-[11px]">Justify</Label>
+                  <Select value={styles?.justifyContent || ""} onValueChange={(v) => changeStyle({ justifyContent: v as NodeStyleDeclaration["justifyContent"] })}>
+                    <SelectTrigger id={`${uid}-justify-content`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="start">Start</SelectItem>
+                      <SelectItem value="center">Center</SelectItem>
+                      <SelectItem value="end">End</SelectItem>
+                      <SelectItem value="between">Space Between</SelectItem>
+                      <SelectItem value="around">Space Around</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-flex-wrap`} className="text-[11px]">Flex Wrap</Label>
+                  <Select value={styles?.flexWrap || ""} onValueChange={(v) => changeStyle({ flexWrap: v as NodeStyleDeclaration["flexWrap"] })}>
+                    <SelectTrigger id={`${uid}-flex-wrap`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="nowrap">No Wrap</SelectItem>
+                      <SelectItem value="wrap">Wrap</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-text-align`} className="text-[11px]">Text Align</Label>
+                  <Select value={styles?.textAlign || ""} onValueChange={(v) => changeStyle({ textAlign: v as NodeStyleDeclaration["textAlign"] })}>
+                    <SelectTrigger id={`${uid}-text-align`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="start">Logical Start</SelectItem>
+                      <SelectItem value="center">Center</SelectItem>
+                      <SelectItem value="end">Logical End</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-gap`} className="text-[11px]">Gap</Label>
+                  <ComposedInput id={`${uid}-gap`} className="h-7 text-[11px] font-mono" placeholder="1rem" value={styles?.gap || ""}
+                    onCommit={(next) => changeStyle({ gap: next || undefined })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-col-span`} className="text-[11px]">Grid Column Span</Label>
+                  <Input id={`${uid}-col-span`} type="number" min={1} max={12} className="h-7 text-[11px] font-mono" placeholder="auto"
+                    value={styles?.gridColumnSpan ?? ""} onChange={(e) => changeStyle({ gridColumnSpan: e.target.value ? Number(e.target.value) : undefined })} />
+                </div>
+              </div>
+            </div>
+
+            {/* Border & Corner Radius + Crop */}
+            <div className="space-y-2 rounded-lg border border-border bg-zinc-950/50 p-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-zinc-200">Media Crop, Borders &amp; Corners</span>
+                <button type="button" className="rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-zinc-800 cursor-pointer"
+                  onClick={() => changeStyle({ borderWidth: "0px", borderRadius: "12px", overflow: "hidden" })}>
+                  Borderless Rounded
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-object-fit`} className="text-[11px]">Object Fit</Label>
+                  <Select value={styles?.objectFit || ""} onValueChange={(v) => changeStyle({ objectFit: v as NodeStyleDeclaration["objectFit"] })}>
+                    <SelectTrigger id={`${uid}-object-fit`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cover">Cover (Crop fill)</SelectItem>
+                      <SelectItem value="contain">Contain</SelectItem>
+                      <SelectItem value="fill">Fill stretch</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-object-pos`} className="text-[11px]">Image Focus</Label>
+                  <ComposedInput id={`${uid}-object-pos`} className="h-7 text-[11px] font-mono" placeholder="50% 50%"
+                    value={styles?.objectPosition || ""} onCommit={(next) => changeStyle({ objectPosition: next || undefined })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-radius`} className="text-[11px]">Border Radius</Label>
+                  <ComposedInput id={`${uid}-radius`} className="h-7 text-[11px] font-mono" placeholder="12px"
+                    value={styles?.borderRadius || ""} onCommit={(next) => changeStyle({ borderRadius: next || undefined })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-overflow`} className="text-[11px]">Overflow</Label>
+                  <Select value={styles?.overflow || ""} onValueChange={(v) => changeStyle({ overflow: v as NodeStyleDeclaration["overflow"] })}>
+                    <SelectTrigger id={`${uid}-overflow`} className="h-7 text-[11px]"><SelectValue placeholder="Inherit" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="visible">Visible</SelectItem>
+                      <SelectItem value="hidden">Hidden (Clip corners)</SelectItem>
+                      <SelectItem value="clip">Clip</SelectItem>
+                      <SelectItem value="auto">Auto Scroll</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-opacity`} className="text-[11px]">Opacity (0–1)</Label>
+                  <Input id={`${uid}-opacity`} type="number" min={0} max={1} step={0.05} className="h-7 text-[11px] font-mono" placeholder="1"
+                    value={styles?.opacity ?? ""} onChange={(e) => changeStyle({ opacity: e.target.value !== "" ? Number(e.target.value) : undefined })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${uid}-transition`} className="text-[11px]">Transition (ms)</Label>
+                  <Input id={`${uid}-transition`} type="number" min={0} max={2000} step={50} className="h-7 text-[11px] font-mono" placeholder="150"
+                    value={styles?.transitionMs ?? ""} onChange={(e) => changeStyle({ transitionMs: e.target.value !== "" ? Number(e.target.value) : undefined })} />
+                </div>
               </div>
               <div className="space-y-1">
-                <Label htmlFor={`${uid}-text-align`} className="text-[11px]">Text Align</Label>
+                <Label htmlFor={`${uid}-shadow-preset`} className="text-[11px]">Elevation Shadow</Label>
                 <Select
-                  value={styles?.textAlign || ""}
-                  onValueChange={(v) => changeStyle({ textAlign: v as NonNullable<GraphNode["styles"]>["textAlign"] })}
+                  value={styles?.shadows?.length ? styles.shadows[0]?.id || "custom" : "none"}
+                  onValueChange={(v) => {
+                    const presets: Record<string, ShadowLayer[]> = {
+                      subtle: [{ id: "subtle", x: "0px", y: "2px", blur: "8px", color: "rgba(0,0,0,0.35)" }],
+                      card: [{ id: "card", x: "0px", y: "6px", blur: "20px", color: "rgba(0,0,0,0.45)" }],
+                      elevated: [{ id: "elevated", x: "0px", y: "14px", blur: "32px", color: "rgba(0,0,0,0.6)" }],
+                    };
+                    changeStyle({ shadows: v === "none" ? undefined : presets[v] });
+                  }}
                 >
-                  <SelectTrigger id={`${uid}-text-align`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id={`${uid}-shadow-preset`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="start">Logical Start</SelectItem>
-                    <SelectItem value="center">Center</SelectItem>
-                    <SelectItem value="end">Logical End</SelectItem>
+                    <SelectItem value="none">None / Inherit</SelectItem>
+                    <SelectItem value="subtle">Subtle Shadow</SelectItem>
+                    <SelectItem value="card">Card Shadow</SelectItem>
+                    <SelectItem value="elevated">Elevated Glow/Shadow</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor={`${uid}-radius`} className="text-[11px]">Border Radius</Label>
-                <Input
-                  id={`${uid}-radius`}
-                  className="h-7 text-[11px] font-mono"
-                  placeholder="0.75rem"
-                  value={styles?.borderRadius || ""}
-                  onChange={(e) => changeStyle({ borderRadius: e.target.value || undefined })}
-                />
+            {/* Colors & Background Layer Builder */}
+            <div className="space-y-2 rounded-lg border border-border bg-zinc-950/50 p-2">
+              <span className="text-[11px] font-semibold text-zinc-200">Colors &amp; Backgrounds</span>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  ["color", "Text Color", "#fafafa"],
+                  ["borderColor", "Border Color", "#27272a"],
+                ] as const).map(([key, label, fallbackHex]) => {
+                  const val = typeof styles?.[key] === "string" ? styles[key] : "";
+                  const originInfo = resolveStylePropertyOrigin(node, key, {
+                    breakpoint,
+                    interactionState: activeInteractionState,
+                    compiled: compiled ?? undefined,
+                    graph,
+                  });
+                  const hexPickerVal = /^#[0-9a-fA-F]{6}$/.test(val) ? val : fallbackHex;
+                  return (
+                    <div key={key} className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <Label htmlFor={`${uid}-${key}`} className="text-[11px]">{label}</Label>
+                        {originInfo.origin !== "default" && (
+                          <button type="button" onClick={() => clearStyleProp(key)} title={`Reset (${originInfo.sourceLabel})`}
+                            className="inline-flex items-center gap-0.5 text-[9px] text-zinc-400 hover:text-white cursor-pointer">
+                            <span>{originInfo.origin === "inherited" ? "Inh" : "Ovr"}</span>
+                            {originInfo.origin !== "inherited" && <RotateCcw className="h-2.5 w-2.5" />}
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="color"
+                          aria-label={`${label} picker`}
+                          value={hexPickerVal}
+                          onChange={(e) => changeStyle({ [key]: e.target.value })}
+                          className="h-7 w-7 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5"
+                        />
+                        <ComposedInput id={`${uid}-${key}`} value={val} placeholder={originInfo.origin === "inherited" ? "Inherited" : "Inherit"}
+                          className="h-7 font-mono text-[11px]" onCommit={(next) => changeStyle({ [key]: next || undefined })} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="space-y-1">
-                <Label htmlFor={`${uid}-gap`} className="text-[11px]">Gap</Label>
-                <Input
-                  id={`${uid}-gap`}
-                  className="h-7 text-[11px] font-mono"
-                  placeholder="1rem"
-                  value={styles?.gap || ""}
-                  onChange={(e) => changeStyle({ gap: e.target.value || undefined })}
-                />
+
+              {/* Background Layers */}
+              <div className="space-y-1.5 border-t border-border/60 pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-zinc-300">Background ({styles?.backgroundLayers?.length ?? 0} layers)</span>
+                  {styles?.backgroundLayers?.length ? (
+                    <button type="button" onClick={() => clearStyleProp("backgroundLayers")} className="text-[10px] text-zinc-400 hover:text-white cursor-pointer">
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input type="color" aria-label="Solid background color" value={solidBgColor} onChange={(e) => setSolidBgColor(e.target.value)}
+                    className="h-7 w-7 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" />
+                  <Button type="button" size="sm" variant="outline" className="h-7 flex-1 text-[10px]"
+                    onClick={() => {
+                      const layer: PaintLayer = { id: "solid-" + Date.now(), kind: "solid", color: solidBgColor };
+                      changeStyle({ backgroundLayers: [layer] });
+                    }}>
+                    Apply Solid Fill
+                  </Button>
+                </div>
+                <div className="flex items-center gap-1">
+                  <input type="color" aria-label="Gradient start" value={gradStart} onChange={(e) => setGradStart(e.target.value)}
+                    className="h-7 w-7 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" />
+                  <input type="color" aria-label="Gradient end" value={gradEnd} onChange={(e) => setGradEnd(e.target.value)}
+                    className="h-7 w-7 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" />
+                  <Input type="number" min={0} max={360} value={gradAngle} aria-label="Gradient angle"
+                    onChange={(e) => setGradAngle(Number(e.target.value) || 0)} className="h-7 w-14 font-mono text-[11px]" />
+                  <Button type="button" size="sm" variant="outline" className="h-7 flex-1 text-[10px]"
+                    onClick={() => {
+                      const layer: PaintLayer = {
+                        id: "grad-" + Date.now(),
+                        kind: "linear_gradient",
+                        angleDeg: gradAngle,
+                        stops: [{ color: gradStart, offsetPct: 0 }, { color: gradEnd, offsetPct: 100 }],
+                      };
+                      changeStyle({ backgroundLayers: [layer] });
+                    }}>
+                    Apply Gradient
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -967,43 +1303,82 @@ export function StudioInspectors({
                 ["maxInlineSize", "Max width"], ["minBlockSize", "Min height"],
                 ["rowGap", "Row gap"], ["columnGap", "Column gap"],
                 ["gridTemplateColumns", "Grid columns"], ["aspectRatio", "Aspect ratio"],
-                ["borderWidth", "Border width"], ["borderColor", "Border color"],
-                ["color", "Text color"], ["outline", "Outline"],
+                ["borderWidth", "Border width"], ["outline", "Outline"],
               ] as const).map(([key, label]) => {
                 const value = styles?.[key];
                 if (typeof value === "object") return null;
+                const originInfo = resolveStylePropertyOrigin(node, key, {
+                  breakpoint,
+                  interactionState: activeInteractionState,
+                  compiled: compiled ?? undefined,
+                  graph,
+                });
                 return (
                   <div className="space-y-1" key={key}>
-                    <Label className="text-[11px]" htmlFor={uid + "-" + key}>{label}</Label>
-                    <ComposedInput id={uid + "-" + key} value={value ?? ""} placeholder="Inherit"
-                      className="h-8 font-mono text-xs" onCommit={(next) => changeStyle({ [key]: next || undefined })} />
+                    <div className="flex items-center justify-between gap-1">
+                      <Label className="text-[11px]" htmlFor={uid + "-" + key}>{label}</Label>
+                      {originInfo.origin !== "default" && (
+                        <button type="button" onClick={() => clearStyleProp(key)} title={originInfo.sourceLabel}
+                          className="text-[9px] text-zinc-400 hover:text-white cursor-pointer">
+                          {originInfo.origin === "inherited" ? "Inh" : "×"}
+                        </button>
+                      )}
+                    </div>
+                    <ComposedInput id={uid + "-" + key} value={value ?? ""} placeholder={originInfo.origin === "inherited" ? "Inherited" : "Inherit"}
+                      className="h-7 font-mono text-[11px]" onCommit={(next) => changeStyle({ [key]: next || undefined })} />
                   </div>
                 );
               })}
             </div>
+
+            {/* Independent Logical Margin Controls */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-300">Logical Margin (4 sides)</span>
+                {styles?.margin && (
+                  <button type="button" onClick={() => clearStyleProp("margin")} className="text-[10px] text-zinc-400 hover:text-white cursor-pointer">Reset</button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  ["blockStart", "Margin Top"],
+                  ["blockEnd", "Margin Bottom"],
+                  ["inlineStart", "Margin Start"],
+                  ["inlineEnd", "Margin End"],
+                ] as const).map(([edge, label]) => (
+                  <div key={edge} className="space-y-0.5">
+                    <Label htmlFor={`${uid}-mar-${edge}`} className="text-[10px] text-zinc-400">{label}</Label>
+                    <ComposedInput id={`${uid}-mar-${edge}`} className="h-7 text-[11px] font-mono" placeholder="0px"
+                      value={styles?.margin?.[edge] || ""}
+                      onCommit={(next) => changeStyle({ margin: { ...styles?.margin, [edge]: next || undefined } })} />
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Independent Logical Padding Controls */}
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["blockStart", "Padding Block Start"],
-                  ["blockEnd", "Padding Block End"],
-                  ["inlineStart", "Padding Inline Start"],
-                  ["inlineEnd", "Padding Inline End"],
-                ] as const
-              ).map(([edge, label]) => (
-                <div key={edge} className="space-y-1">
-                  <Label htmlFor={`${uid}-pad-${edge}`} className="text-[11px]">{label}</Label>
-                  <Input
-                    id={`${uid}-pad-${edge}`}
-                    className="h-7 text-[11px] font-mono"
-                    placeholder="1rem"
-                    value={styles?.padding?.[edge] || ""}
-                    onChange={(e) =>
-                      changeStyle({ padding: { ...styles?.padding, [edge]: e.target.value || undefined } })
-                    }
-                  />
-                </div>
-              ))}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-zinc-300">Logical Padding (4 sides)</span>
+                {styles?.padding && (
+                  <button type="button" onClick={() => clearStyleProp("padding")} className="text-[10px] text-zinc-400 hover:text-white cursor-pointer">Reset</button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  ["blockStart", "Padding Top"],
+                  ["blockEnd", "Padding Bottom"],
+                  ["inlineStart", "Padding Start"],
+                  ["inlineEnd", "Padding End"],
+                ] as const).map(([edge, label]) => (
+                  <div key={edge} className="space-y-0.5">
+                    <Label htmlFor={`${uid}-pad-${edge}`} className="text-[10px] text-zinc-400">{label}</Label>
+                    <ComposedInput id={`${uid}-pad-${edge}`} className="h-7 text-[11px] font-mono" placeholder="0px"
+                      value={styles?.padding?.[edge] || ""}
+                      onCommit={(next) => changeStyle({ padding: { ...styles?.padding, [edge]: next || undefined } })} />
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -1035,24 +1410,32 @@ export function StudioInspectors({
             </div>
 
             <fieldset className="space-y-2">
-              <legend className="font-medium">Shared styles</legend>
-              {Object.values(graph.sharedClasses).map((style) => (
-                <div key={style.id} className="flex items-center justify-between gap-2">
-                  <Label htmlFor={uid + "-class-" + style.id}>{style.name}</Label>
-                  <Switch id={uid + "-class-" + style.id} checked={node.sharedClassIds?.includes(style.id) ?? false}
-                    onCheckedChange={(enabled) => {
-                      const ids = (node.sharedClassIds || []).filter((id) => id !== style.id);
-                      onUpdateNode({ nodeId: node.id, patchFields: { sharedClassIds: enabled ? [...ids, style.id] : ids } });
-                    }} />
-                </div>
-              ))}
+              <legend className="font-medium">Shared styles (Multi-route impact)</legend>
+              {Object.values(graph.sharedClasses).map((style) => {
+                const impact = countSharedClassImpact(graph, style.id);
+                return (
+                  <div key={style.id} className="space-y-0.5 rounded border border-border/60 bg-zinc-950/40 px-2 py-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor={uid + "-class-" + style.id}>{style.name}</Label>
+                      <Switch id={uid + "-class-" + style.id} checked={node.sharedClassIds?.includes(style.id) ?? false}
+                        onCheckedChange={(enabled) => {
+                          const ids = (node.sharedClassIds || []).filter((id) => id !== style.id);
+                          onUpdateNode({ nodeId: node.id, patchFields: { sharedClassIds: enabled ? [...ids, style.id] : ids } });
+                        }} />
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      Applies to {impact.instanceCount} {impact.instanceCount === 1 ? "node" : "nodes"} across {impact.routes.length} {impact.routes.length === 1 ? "route" : "routes"}
+                    </p>
+                  </div>
+                );
+              })}
             </fieldset>
             {/* Cascade Winner Trace (B14) */}
             {compiled && (
               <div className="space-y-1.5 border-t border-border pt-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
                   <Paintbrush className="h-3 w-3 text-zinc-400" aria-hidden="true" />
-                  Cascade Trace ({breakpoint})
+                  Cascade Trace ({breakpoint}{activeInteractionState !== "default" ? ` · :${activeInteractionState}` : ""})
                 </div>
                 {compiled.warnings.map((w, i) => (
                   <div key={i} className="flex items-start gap-1 rounded border border-amber-500/30 bg-amber-950/20 p-1.5 text-[10px] text-amber-200">

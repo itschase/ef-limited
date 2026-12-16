@@ -86,7 +86,7 @@ export function StudioFeaturesReference({
   />;
   return (
     <ResponsivePreview title="Native Features page preview" width={viewportWidth} height={viewportHeight}
-      scaleMode={viewportScale} motion={viewportMotion} isolated>
+      scaleMode={viewportScale} motion={viewportMotion} isolated showSelectionStyles={!focusSection}>
       <StudioReadOnlyActions>
         <QueryClientProvider client={queryClient}><IsRestoringProvider value={true}>
           {shell ? <WebsiteBoundary>{!focusSection

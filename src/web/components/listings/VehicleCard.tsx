@@ -48,27 +48,40 @@ interface VehicleCardProps {
   editMetadataHref?: string;
   className?: string;
   studioSelection?: Pick<React.HTMLAttributes<HTMLDivElement>, "tabIndex" | "style"> & { "data-native-history-node"?: string };
+  onCanvasSelect?: (marker: string) => boolean;
 }
 
 export function StockStatusPill({
   isAvailable,
   isRefreshing,
+  variant = "default",
 }: {
   isAvailable: boolean;
   isRefreshing?: boolean;
+  variant?: "default" | "compact" | "minimal";
 }) {
+  const pad = variant === "compact" || variant === "minimal" ? "px-2.5 py-0.5 text-[11px]" : "px-3 py-1 text-xs";
   if (isRefreshing) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1 text-xs font-medium text-zinc-200 backdrop-blur-md">
+      <span className={cn("inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 font-medium text-zinc-200 backdrop-blur-md", pad)}>
         <Loader2 className="h-3 w-3 animate-spin text-zinc-300" />
         Refreshing
       </span>
     );
   }
 
+  if (variant === "minimal") {
+    return (
+      <span className={cn("inline-flex items-center gap-1.5 rounded-full border border-border bg-zinc-900/90 font-medium backdrop-blur-md", pad, isAvailable ? "text-emerald-300" : "text-zinc-400")}>
+        <span className={cn("h-1.5 w-1.5 rounded-full", isAvailable ? "bg-emerald-400" : "bg-zinc-500")} />
+        {isAvailable ? "In Stock" : "Sold Out"}
+      </span>
+    );
+  }
+
   if (isAvailable) {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-950/80 px-3 py-1 text-xs font-semibold text-emerald-300 backdrop-blur-md shadow-[0_0_14px_rgba(16,185,129,0.35)]">
+      <span className={cn("inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-950/80 font-semibold text-emerald-300 backdrop-blur-md shadow-[0_0_14px_rgba(16,185,129,0.35)]", pad)}>
         <span className="relative flex h-2 w-2">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-80 duration-1000" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,1)]" />
@@ -79,7 +92,7 @@ export function StockStatusPill({
   }
 
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-zinc-700/60 bg-zinc-900/90 px-3 py-1 text-xs font-medium text-zinc-400 backdrop-blur-md">
+    <span className={cn("inline-flex items-center gap-2 rounded-full border border-zinc-700/60 bg-zinc-900/90 font-medium text-zinc-400 backdrop-blur-md", pad)}>
       <span className="h-2 w-2 rounded-full bg-zinc-500" />
       Sold Out
     </span>
@@ -183,6 +196,7 @@ export function VehicleCard({
   editMetadataHref,
   className,
   studioSelection,
+  onCanvasSelect,
 }: VehicleCardProps) {
   const showNewDrop = useNewDropBadge(listing.detectedAt);
   const images = Array.isArray(listing.images) ? listing.images : [];
@@ -241,13 +255,27 @@ export function VehicleCard({
     : releaseFields?.media === false && (!slots?.badge || slots.badge === "media") ? "after-title"
     : slots?.badge ?? "media";
   const metadataSlot = slots?.metadata ?? "after-summary";
+  const selectSub = (marker: string) =>
+    previewMode && onCanvasSelect
+      ? {
+          "data-ef-native-selection": marker,
+          onClick: (e: React.MouseEvent) => {
+            if (!e.defaultPrevented && e.button === 0 && onCanvasSelect(marker)) e.stopPropagation();
+          },
+        }
+      : undefined;
+
   const badge = (
     <div
       data-preview-region="vehicle-stock"
-      className={badgeSlot === "media" ? "pointer-events-none absolute right-3 top-3 z-10"
-        : badgeSlot === "before-title" ? "mb-2" : "mt-2"}
+      {...selectSub("home-listings-card-badge")}
+      className={cn(
+        badgeSlot === "media" ? "absolute right-3 top-3 z-10"
+          : badgeSlot === "before-title" ? "mb-2" : "mt-2",
+        badgeSlot === "media" && !onCanvasSelect && "pointer-events-none"
+      )}
     >
-      <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} />
+      <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} variant={releaseStyle?.badgeVariant} />
     </div>
   );
   const metadata = (
@@ -349,9 +377,21 @@ export function VehicleCard({
     </div>
   );
 
+  const aspectCls =
+    releaseStyle?.mediaAspect === "16/9" ? "aspect-video"
+      : releaseStyle?.mediaAspect === "4/3" ? "aspect-[4/3]"
+      : releaseStyle?.mediaAspect === "1/1" ? "aspect-square"
+      : "aspect-[16/10]";
+  const mediaRadiusCls =
+    releaseStyle?.mediaRadius === "sm" ? "m-2 mb-0 w-[calc(100%-1rem)] rounded-sm"
+      : releaseStyle?.mediaRadius === "md" ? "m-2 mb-0 w-[calc(100%-1rem)] rounded-md"
+      : releaseStyle?.mediaRadius === "lg" ? "m-3 mb-0 w-[calc(100%-1.5rem)] rounded-lg"
+      : "w-full";
+
   return (
     <Card
       {...(previewMode ? studioSelection : undefined)}
+      {...selectSub("home-listings-item-template")}
       className={cn(
         "group relative flex h-full flex-col overflow-hidden border-border/80 bg-card/95 transition-all duration-200 hover:border-zinc-700 hover:shadow-[0_4px_24px_rgba(0,0,0,0.5)]",
         releaseStyle?.surface === "outline" && "bg-transparent",
@@ -362,7 +402,14 @@ export function VehicleCard({
       {/* Image Viewport */}
       {releaseFields?.media !== false && <div
         data-preview-region="vehicle-images"
-        className="group/img relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-zinc-950"
+        {...selectSub("home-listings-card-media")}
+        className={cn(
+          "group/img relative overflow-hidden bg-zinc-950",
+          aspectCls,
+          mediaRadiusCls,
+          releaseStyle?.mediaBorder !== "none" && "border-b border-border",
+          releaseStyle?.mediaBorder === "none" && !releaseStyle?.mediaRadius && "rounded-t-xl"
+        )}
       >
         {!imgBroken ? (
           <img
@@ -488,7 +535,7 @@ export function VehicleCard({
       )}>
         <div>
           {badgeSlot === "before-title" && badge}
-          <div data-preview-region="vehicle-title" className="flex items-start justify-between gap-3">
+          <div data-preview-region="vehicle-title" {...selectSub("home-listings-card-title")} className="flex items-start justify-between gap-3">
             {releaseFields?.title === false ? (
               releaseFields?.media === false && onInspect ? <button type="button" onClick={handleCardInspect}
                 aria-label={`View ${displayName} details & gallery`}
@@ -544,22 +591,24 @@ export function VehicleCard({
 
           {metadataSlot === "before-times" && metadata}
           {/* Timestamps */}
-          <div data-preview-region="vehicle-times" className="mt-3 space-y-1 text-xs text-muted-foreground tabular-nums">
-            <div className="flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <span>First Recorded: {formatLocalDateTime(listing.detectedAt)}</span>
+          {!releaseStyle?.hideTimestamps && (
+            <div data-preview-region="vehicle-times" className="mt-3 space-y-1 text-xs text-muted-foreground tabular-nums">
+              <div className="flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <span>First Recorded: {formatLocalDateTime(listing.detectedAt)}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <span>Last Checked: {formatLocalDateTime(listing.lastVerifiedAt)}</span>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <span>Last Checked: {formatLocalDateTime(listing.lastVerifiedAt)}</span>
-            </div>
-          </div>
+          )}
 
           {badgeSlot === "after-times" && badge}
           {metadataSlot === "before-summary" && metadata}
 
           {/* Concise Normalized Summary */}
-          {releaseFields?.summary !== false && <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-zinc-300">
+          {releaseFields?.summary !== false && <p {...selectSub("home-listings-card-desc")} className="mt-3 line-clamp-2 text-sm leading-relaxed text-zinc-300">
             {conciseSummary}
           </p>}
 
@@ -570,17 +619,27 @@ export function VehicleCard({
         <div
           data-preview-region="vehicle-links"
           className="mt-5 border-t border-border pt-4"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            if (!previewMode || !onCanvasSelect) e.stopPropagation();
+          }}
         >
           {listing.isAvailable ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && <ListingPrice id={listing.id} inStock inline />}</span>
+            <div className={cn(
+              "flex flex-wrap items-center gap-2",
+              releaseStyle?.actionsAlign === "start" && "justify-start",
+              releaseStyle?.actionsAlign === "center" && "justify-center",
+              releaseStyle?.actionsAlign === "end" && "justify-end",
+            )}>
+              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && !releaseStyle?.hidePrice && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
                 href={previewMode ? undefined : listingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-zinc-200"
+                className={cn(
+                  "inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-zinc-200",
+                  (!releaseStyle?.actionsAlign || releaseStyle.actionsAlign === "stretch") && "flex-1"
+                )}
               >
                 View on Everfall
                 <ArrowRight className="h-4 w-4" />
@@ -608,7 +667,7 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && !releaseStyle?.hidePrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a

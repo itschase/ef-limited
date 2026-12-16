@@ -164,6 +164,7 @@ export function StudioOutlineTree({
   const [notice, setNotice] = useState("");
   const dragging = useRef<{ id: string; revision: number; documentId: string } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<{ nodeId: string; position: "before" | "inside" | "after" } | null>(null);
 
   useEffect(() => {
     const tree = treeRef.current;
@@ -473,15 +474,37 @@ export function StudioOutlineTree({
               onDragEnd={() => {
                 dragging.current = null;
                 setDraggingId(null);
+                setDragOver(null);
               }}
               onDragOver={(e) => {
-                if (dragging.current && dragging.current.id !== node.id) e.preventDefault();
+                if (!dragging.current || dragging.current.id === node.id) return;
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+                const acceptsChildren = !node.locked && slotsFor(graph, node).length > 0;
+                const position: "before" | "inside" | "after" = acceptsChildren
+                  ? (ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "inside")
+                  : (ratio >= 0.5 ? "after" : "before");
+                if (dragOver?.nodeId !== node.id || dragOver.position !== position) {
+                  setDragOver({ nodeId: node.id, position });
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOver?.nodeId === node.id) setDragOver(null);
               }}
               onDrop={(e) => {
                 if (!dragging.current || dragging.current.id === node.id) return;
                 e.preventDefault();
                 const rect = e.currentTarget.getBoundingClientRect();
-                const after = e.clientY >= rect.top + rect.height / 2;
+                const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+                const targetSlots = !node.locked ? slotsFor(graph, node) : [];
+                const inside = targetSlots.length > 0 && ratio >= 0.28 && ratio <= 0.72;
+                setDragOver(null);
+                if (inside) {
+                  drop(node.id, targetSlots[0], 0);
+                  return;
+                }
+                const after = ratio >= 0.5;
                 const origin = children.findIndex((child) => child.id === dragging.current?.id);
                 drop(parentId, slotName, idx + Number(after) - Number(origin >= 0 && origin < idx));
               }}
@@ -525,6 +548,9 @@ export function StudioOutlineTree({
                 isSelected
                   ? "border-zinc-400 bg-zinc-800 text-white"
                   : "border-transparent bg-transparent text-zinc-300 hover:border-border hover:bg-zinc-900/70",
+                dragOver?.nodeId === node.id && dragOver.position === "before" && "border-t-2 border-t-zinc-100",
+                dragOver?.nodeId === node.id && dragOver.position === "after" && "border-b-2 border-b-zinc-100",
+                dragOver?.nodeId === node.id && dragOver.position === "inside" && "ring-1 ring-inset ring-zinc-200 bg-zinc-800/70",
               )}
             >
               <div className="flex min-w-0 items-center gap-1.5">

@@ -1705,7 +1705,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 if (!bundle?.pages) return null;
                 const anchor = getDashboardSummaryAnchor(graph);
                 const user = legalPreviewSession?.user;
-                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} title="Native Server Manager preview">
+                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} title="Native Server Manager preview" showSelectionStyles={Boolean(onSelectNode)}>
                   {audience !== "admin" || !user?.isAdmin ? <HistorySignInGate /> :
                     <DashboardPage studioPreview={{ layout: sanitizeDashboardSummaryLayout(anchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
                       onSelectSummary: anchor && onSelectNode ? () => onSelectNode(DASHBOARD_SUMMARY_ANCHOR) : undefined }} />}
@@ -1721,7 +1721,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                   canSelect: (id: string) => isHistoryNativeInspectorTarget(graph, document, id),
                 } : undefined;
                 const visitorGraph = !graph.isSyntheticSandbox ? projectVisitorGraph(graph, bundle.pages.home) : undefined;
-                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
+                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail} showSelectionStyles={Boolean(onSelectNode)}>
                   <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId} selection={selection}
                     publicOrigin={livePresentation?.publicOrigin}
                     historyPresentation={resolveHistoryNativePresentation("published", visitorGraph)}

@@ -76,6 +76,7 @@ export interface GraphRendererProps {
   simulatedNowMs?: number;
   reducedMotion?: boolean;
   forcedColors?: boolean;
+  interactionState?: "default" | "hover" | "focusVisible";
 }
 
 function subscribeViewport(view: Window | null, callback: () => void) {
@@ -116,6 +117,7 @@ export function GraphRenderer({
   simulatedNowMs,
   reducedMotion = false,
   forcedColors = false,
+  interactionState = "default",
 }: GraphRendererProps) {
   const [simulatedNotice, setSimulatedNotice] = useState<string | null>(null);
 
@@ -132,6 +134,7 @@ export function GraphRenderer({
   const compileContext = useMemo(
     () => ({
       breakpoint,
+      interactionState,
       reducedMotion: reducedMotion || Boolean(viewport & 4),
       forcedColors: forcedColors || Boolean(viewport & 8),
       printMode: Boolean(viewport & 16),
@@ -140,7 +143,7 @@ export function GraphRenderer({
       sharedClasses: graph.sharedClasses,
       definitions: graph.definitions,
     }),
-    [viewport, breakpoint, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
+    [viewport, breakpoint, interactionState, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
   );
 
   const previewMobileLinks = useMemo(() => {

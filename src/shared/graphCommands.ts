@@ -21,6 +21,7 @@ import type {
 } from "./pageGraph";
 import { BUILTIN_FIXED_PATHS, hasDefinitionCycle, isReservedSystemPath, normalizeRoutePath, validatePlacement, validateSiteGraph } from "./pageGraphValidation";
 import { materializeDetachedSubtree, resolveComponentDefinition } from "./graphResolution";
+import { buildCustomPageNodesFromStarter, parseCustomRouteCreationInput, type StudioStarterTemplateId } from "./studioStarters";
 
 export interface CommandReceipt {
   commandId: string;
@@ -1159,15 +1160,21 @@ export function getStudioNativeHomeAnchor(graph: SiteGraphDocument, group: "hero
 const nativeHomeFields = {
   hero: ["actionOrder", "badgeText", "badgeStyle", "fontSizePreset", "gradientStart", "gradientEnd", "gradientAngle", "textWeight", "highlightColor", "alignment", "spacing"],
   monitoring: ["layout", "title", "scheduledLabel", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"],
-  cards: ["homeReleaseMediaFocus", "homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseMobileCardDensity", "homeReleaseCardSurface",
-    "homeReleaseBadgePlacement", "homeReleaseMetadataPlacement", "homeReleaseCount"],
+  cards: [
+    "homeReleaseMediaFocus", "homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseMobileCardDensity", "homeReleaseCardSurface",
+    "homeReleaseBadgePlacement", "homeReleaseMetadataPlacement", "homeReleaseCount",
+    "homeReleaseGridColumns", "homeReleaseMobileLayout", "homeReleaseGridGap",
+    "homeReleaseMediaAspect", "homeReleaseMediaRadius", "homeReleaseMediaBorder",
+    "homeReleaseActionsAlign", "homeReleaseBadgeVariant",
+    "homeReleaseHideTimestamps", "homeReleaseHidePrice", "homeReleaseHideViewHistory",
+  ],
 } as const;
 
 /** A layout command scoped to the existing public Home owners; never changes content ownership or actions. */
 export function executeSetNativeHomePresentation(graph: SiteGraphDocument, params: {
   group: keyof typeof nativeHomeFields;
   field: string;
-  value: string | number | null;
+  value: string | number | boolean | null;
   selectedNodeId?: string | null;
   inheritedReleaseCount?: number;
 }): CommandResult {
@@ -1689,4 +1696,75 @@ export function executeRenameRoute(
     null,
     null,
   );
+}
+
+export function executeCreateCustomStudioRoute(
+  graph: SiteGraphDocument,
+  params: {
+    rawPath: string;
+    title: string;
+    shellId: string;
+    templateId: StudioStarterTemplateId;
+    startPrivateDraft?: boolean;
+  },
+): CommandResult & { newRouteId?: string } {
+  const fail = (error: string) => ({ ok: false, graph, selectedNodeId: null, error });
+  const parsed = parseCustomRouteCreationInput(params.rawPath, graph.routes);
+  if (!parsed.ok) return fail(parsed.error);
+  const title = params.title.trim() || parsed.slug.replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+  if (!title || title.length > 150 || /[\x00-\x1f\x7f]/.test(title)) {
+    return fail("Enter a page title up to 150 characters.");
+  }
+  const shellId = Object.hasOwn(graph.shells, params.shellId) ? params.shellId : "shell-public";
+  const next = cloneGraph(graph);
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const routeId = `route-custom-${parsed.slug}-${suffix}`;
+  const documentId = `doc-custom-${parsed.slug}-${suffix}`;
+  if (Object.hasOwn(next.routes, routeId) || Object.hasOwn(next.documents, documentId)) {
+    return fail("Could not allocate a unique route ID. Try again.");
+  }
+  const starter = buildCustomPageNodesFromStarter(params.templateId, `node-${parsed.slug}-${suffix}`, title);
+  next.documents[documentId] = {
+    id: documentId,
+    routeId,
+    rootNodeIds: starter.rootNodeIds,
+    nodes: starter.nodes,
+    salvagedNodes: {},
+  };
+  next.routes[routeId] = {
+    id: routeId,
+    slug: parsed.slug,
+    path: parsed.path,
+    aliases: [],
+    locale: "en-US",
+    folderId: null,
+    order: Math.max(...Object.values(next.routes).map((route) => route.order), 0) + 1,
+    shellId,
+    documentId,
+    title,
+    description: `${title} — custom Everfall Limited Watcher page.`,
+    robots: "noindex,nofollow",
+    canonicalMode: "self",
+    minAudience: "anonymous",
+    enabled: !params.startPrivateDraft,
+    initializedBlank: starter.initializedBlank,
+  };
+  const firstError = validateSiteGraph(next).find(
+    (issue) => issue.severity === "error" && (issue.routeId === routeId || issue.documentId === documentId),
+  );
+  if (firstError) return fail(firstError.message);
+  const firstNodeId = starter.rootNodeIds[0] ?? null;
+  return {
+    ...makeCommandResult(
+      `Create ${params.templateId === "blank" ? "blank" : "starter"} page ${parsed.path}`,
+      routeId,
+      graph,
+      next,
+      firstNodeId ? [firstNodeId] : [],
+      [documentId],
+      null,
+      firstNodeId,
+    ),
+    newRouteId: routeId,
+  };
 }

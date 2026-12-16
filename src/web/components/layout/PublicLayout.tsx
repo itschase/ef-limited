@@ -4,7 +4,7 @@ import { useSitePresentation } from "@/lib/useSiteContent";
 import { Menu } from "lucide-react";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import type { SessionResponse } from "@/lib/api";
-import { hasNativePublicFooter, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_ID, resolveNativePublicShell } from "../../../shared/nativePublicShell";
+import { hasNativePublicFooter, hasNativePublicHeader, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_ID, PUBLIC_SHELL_NAVBAR, resolveNativePublicShell } from "../../../shared/nativePublicShell";
 import {
   useAuthActions,
   useSession,
@@ -33,6 +33,8 @@ export function PublicLayout({ children, readOnlyPreview }: {
   const drawerRef = useRef<HTMLDetailsElement>(null);
   const preview = useContext(WebsitePreviewContext);
   const selectNativeNode = useContext(NativeCanvasSelectionContext);
+  const selectHeader = readOnlyPreview && selectNativeNode && hasNativePublicHeader(readOnlyPreview.graph?.shells[PUBLIC_SHELL_ID])
+    ? selectNativeNode : undefined;
   const selectFooter = readOnlyPreview && selectNativeNode && hasNativePublicFooter(readOnlyPreview.graph?.shells[PUBLIC_SHELL_ID])
     ? selectNativeNode : undefined;
   useSessionSync();
@@ -60,6 +62,21 @@ export function PublicLayout({ children, readOnlyPreview }: {
         Skip to content
       </a>
       <header
+        {...(selectHeader ? {
+          "data-ef-native-selection": PUBLIC_SHELL_NAVBAR,
+          tabIndex: 0,
+          "aria-label": "Edit shared header",
+          "aria-keyshortcuts": "Enter Space",
+          onClick: (event: MouseEvent<HTMLElement>) => {
+            if (!event.defaultPrevented && event.button === 0)
+              selectHeader(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", false));
+          },
+          onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+            if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
+                selectHeader(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", true)))
+              event.preventDefault();
+          },
+        } : {})}
         className={`${sticky ? "sticky top-0" : "relative"} z-40 w-full border-b border-border bg-background`}
       >
         <div className={`mx-auto grid min-h-16 ${shellWidth} grid-cols-[minmax(2.75rem,1fr)_auto_minmax(2.75rem,1fr)] items-center gap-1 px-4 py-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8`}>

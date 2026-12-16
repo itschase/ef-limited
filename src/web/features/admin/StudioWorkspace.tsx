@@ -1,5 +1,5 @@
 import { CHANGELOG_NATIVE_DOCUMENT, getNativeChangelogHeading } from "../../../shared/nativeChangelogPresentation";
-import { hasNativePublicFooter, PUBLIC_SHELL_FOOTER } from "../../../shared/nativePublicShell";
+import { hasNativePublicFooter, hasNativePublicHeader, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_NAVBAR } from "../../../shared/nativePublicShell";
 import { resolveNativeFeaturesSelection } from "../../../shared/nativeFeaturesPresentation";
 import { discardStudioRecovery, listStudioRecovery, recoveryPrefix, saveStudioRecovery, type RecoveryEntry, type RecoveryPayload } from "../../../shared/studioRecovery";
 import { studioInsertScope } from "@/studioInsertCatalog";
@@ -51,6 +51,7 @@ import {
   executeInsertStateOnlyNode,
   executeInsertNode,
   executeMoveNode,
+  executeCreateCustomStudioRoute,
   executeRenameRoute,
   executeDuplicateStudioRoute,
   canDuplicateStudioRoute,
@@ -86,7 +87,7 @@ import { StudioNativeFeaturesControls } from "./StudioNativeFeaturesControls";
 import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
 import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
 import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
-import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
+import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
 import { getHomeReleaseCardCountOverride, inheritedHomeReleaseCardCount, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { HOME_MONITORING_CODEC } from "../../../shared/homeMonitoringNodes";
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder, resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
@@ -527,6 +528,7 @@ export function StudioWorkspace({
   const [routesModalOpen, setRoutesModalOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
+  const [interactionState, setInteractionState] = useState<"default" | "hover" | "focusVisible">("default");
 
   const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null;
     view: Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale"> } | null>(null);
@@ -617,11 +619,18 @@ export function StudioWorkspace({
   }
   const [monitoringCanvasSelection, setMonitoringCanvasSelection] = useState<{ cardId: string }>();
   function selectNativeFooterMarker(marker: string | null) {
-    if (marker !== PUBLIC_SHELL_FOOTER || !activeRoute || !hasNativePublicFooter(workingGraph.shells[activeRoute.shellId]))
-      return false;
-    onDisclosure("shared-shell", true);
-    onDisclosure("shell-footerNodeIds", true);
-    return true;
+    if (!activeRoute) return false;
+    if (marker === PUBLIC_SHELL_NAVBAR && hasNativePublicHeader(workingGraph.shells[activeRoute.shellId])) {
+      onDisclosure("shared-shell", true);
+      onDisclosure("shell-headerNodeIds", true);
+      return true;
+    }
+    if (marker === PUBLIC_SHELL_FOOTER && hasNativePublicFooter(workingGraph.shells[activeRoute.shellId])) {
+      onDisclosure("shared-shell", true);
+      onDisclosure("shell-footerNodeIds", true);
+      return true;
+    }
+    return false;
   }
   function selectNativeHomeMarker(marker: string | null) {
     if (selectNativeFooterMarker(marker)) return true;
@@ -779,7 +788,13 @@ export function StudioWorkspace({
     });
   const builtInKey = activeRoute?.builtInKey;
   const nativeCustom = Boolean(activeRoute && !builtInKey && !workingGraph.isSyntheticSandbox && nativeCustomPreview);
-  const showNativeCustom = nativeCustom && previewAudience === "anonymous" && previewState === "default";
+  const showNativeCustom = Boolean(
+    nativeCustom &&
+    activeRoute?.enabled &&
+    previewAudience === "anonymous" &&
+    previewState === "default" &&
+    interactionState === "default"
+  );
   const showNativeHome = builtInKey === "home" && !showHomeComposition &&
     !workingGraph.isSyntheticSandbox && previewState === "default";
   const showNativeFeatures = builtInKey === "features" && !showFeaturesComposition && !workingGraph.isSyntheticSandbox &&
@@ -1094,6 +1109,94 @@ export function StudioWorkspace({
       if (pending) window.cancelAnimationFrame(pending);
     };
   }, [standalonePreviewId]);
+
+  useEffect(() => {
+    if (standalonePreviewId !== null) return;
+    const grid = workspaceGrid.current;
+    if (!grid) return;
+
+    const escapeSelector = (val: string) =>
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(val)
+        : val.replace(/["\\]/g, "\\$&");
+
+    const collectDocuments = (): Document[] => {
+      const docs: Document[] = [document];
+      const frames = grid.querySelectorAll("iframe");
+      frames.forEach(frame => {
+        try {
+          if (frame.contentDocument) docs.push(frame.contentDocument);
+        } catch {
+          // Ignore unreadable cross-origin iframes cleanly
+        }
+      });
+      return docs;
+    };
+
+    const syncSelectionHighlight = () => {
+      const docs = collectDocuments();
+      for (const doc of docs) {
+        doc.querySelectorAll("[data-ef-native-selected]").forEach(el => {
+          el.removeAttribute("data-ef-native-selected");
+        });
+      }
+      if (!selectedNodeId) return;
+
+      const heroAnchorId = getNativeHomePresentationAnchor(workingGraph, "hero")?.id;
+      const monitoringAnchorId = getNativeHomePresentationAnchor(workingGraph, "monitoring")?.id;
+      const candidateMarkers = [selectedNodeId];
+      if (selectedNodeId === "home-listings-section" || selectedNodeId === "home-release-heading") {
+        candidateMarkers.push("home-release-heading", "home-listings-section");
+      }
+      if (selectedNodeId === "home-community") {
+        candidateMarkers.push("home-community-section");
+      }
+      if (selectedNodeId === "home-slash-commands") {
+        candidateMarkers.push("home-commands-section");
+      }
+      if (heroAnchorId && selectedNodeId === heroAnchorId) {
+        candidateMarkers.push("home-hero", "home-hero-badge", "home-hero-actions");
+      }
+      if (monitoringAnchorId && selectedNodeId === monitoringAnchorId) {
+        candidateMarkers.push("home-monitoring:latest-drops");
+      }
+      if (selectedNodeId.startsWith("home-monitoring-card-")) {
+        candidateMarkers.push("home-monitoring:" + selectedNodeId.slice("home-monitoring-card-".length));
+      }
+
+      const escapedNode = escapeSelector(selectedNodeId);
+      let firstMatched: Element | null = null;
+      for (const doc of docs) {
+        const directGraphEl = doc.querySelector(`[data-ef-node="${escapedNode}"]`);
+        if (directGraphEl) {
+          if (!firstMatched) firstMatched = directGraphEl;
+          continue;
+        }
+        const nativeHistoryEl = doc.querySelector(`[data-native-history-node="${escapedNode}"]`);
+        if (nativeHistoryEl) {
+          nativeHistoryEl.setAttribute("data-ef-native-selected", "true");
+          if (!firstMatched) firstMatched = nativeHistoryEl;
+          continue;
+        }
+        for (const marker of candidateMarkers) {
+          const escapedMarker = escapeSelector(marker);
+          const markerEl = doc.querySelector(`[data-ef-native-selection="${escapedMarker}"]`);
+          if (markerEl) {
+            markerEl.setAttribute("data-ef-native-selected", "true");
+            if (!firstMatched) firstMatched = markerEl;
+            break;
+          }
+        }
+      }
+
+      if (firstMatched && typeof (firstMatched as HTMLElement).scrollIntoView === "function") {
+        (firstMatched as HTMLElement).scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(syncSelectionHighlight);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [selectedNodeId, activeRouteId, standalonePreviewId, workingGraph]);
   const savedPreviewToolbar = useRef<HTMLElement>(null);
   const [savedFrameHeight, setSavedFrameHeight] = useState(780);
   useEffect(() => {
@@ -1968,7 +2071,7 @@ export function StudioWorkspace({
                   </NativeCanvasSelectionContext.Provider>
                 </div>
               ) : (
-                <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
+                <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated showSelectionStyles>
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
                     {showNativeHome ? <div aria-label="Native Home page preview">
                       <NativeCanvasSelectionContext.Provider value={selectNativeHomeMarker}>
@@ -1985,6 +2088,7 @@ export function StudioWorkspace({
                       audience={previewAudience}
                       runtimeState={previewState}
                       breakpoint={breakpoint}
+                      interactionState={interactionState}
                       records={previewRecords}
                       activeRecord={previewRecord}
                       previewMode
@@ -2115,6 +2219,8 @@ export function StudioWorkspace({
             previewAudience={previewAudience}
             previewState={previewState}
             simulatedNowMs={simulatedNowMs}
+            interactionState={interactionState}
+            onChangeInteractionState={setInteractionState}
             onChangeAudience={setPreviewAudience}
             onChangeRuntimeState={setPreviewState}
             onChangeSimulatedNow={setSimulatedNowMs}
@@ -2289,59 +2395,13 @@ export function StudioWorkspace({
         open={routesModalOpen}
         onOpenChange={setRoutesModalOpen}
         graph={workingGraph}
-        onCreateCustomRoute={(slug, title, shellId) => {
-          const cleanSlug = slug
-            .toLowerCase()
-            .replace(/[^a-z0-9-]+/g, "-")
-            .replace(/^-|-$/g, "");
-          if (!cleanSlug) {
-            toast.error("Enter a valid lowercase slug.");
-            return;
-          }
-          const routeId = `route-custom-${cleanSlug}-${Date.now()}`;
-          const docId = `doc-custom-${cleanSlug}-${Date.now()}`;
-          const path = `/pages/${cleanSlug}`;
-          pushDirectMutation(`Create route ${path}`, routeId, (next) => {
-            next.documents[docId] = {
-              id: docId,
-              routeId,
-              rootNodeIds: [`${docId}-heading`],
-              nodes: {
-                [`${docId}-heading`]: {
-                  id: `${docId}-heading`,
-                  kind: "heading",
-                  headingLevel: 1,
-                  name: title,
-                  parentId: null,
-                  slotName: "root",
-                  order: 0,
-                  disposition: "authored",
-                  props: { text: title },
-                  originTag: "authored",
-                },
-              },
-              salvagedNodes: {},
-            };
-            next.routes[routeId] = {
-              id: routeId,
-              slug: cleanSlug,
-              path,
-              aliases: [],
-              locale: "en-US",
-              folderId: "folder-public",
-              order: Object.keys(next.routes).length,
-              shellId,
-              documentId: docId,
-              title: `${title} | Everfall Limited Watcher`,
-              description: title,
-              robots: "index,follow",
-              canonicalMode: "self",
-              minAudience: "anonymous",
-              enabled: true,
-            };
-          });
-          setActiveRouteId(routeId);
-          setSelectedNodeId(null);
+        onCreateCustomRoute={(params) => {
+          const result = executeCreateCustomStudioRoute(workingGraph, params);
+          if (!result.ok || !result.newRouteId) return result.error || "Could not create page.";
+          applyCommand(result, "Created custom page in Working Draft.");
+          setActiveRouteId(result.newRouteId);
+          setSelectedNodeId(result.selectedNodeId);
+          setRoutesModalOpen(false);
         }}
         activeRouteId={activeRouteId}
         onDuplicateRoute={(routeId, newPath, title) => {

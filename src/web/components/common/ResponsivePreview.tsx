@@ -44,6 +44,7 @@ export function ResponsivePreview({
   allowDiscordPublicImages = false,
   discordPublicImagePaths = [],
   title,
+  showSelectionStyles = false,
   children,
 }: {
   width: ResponsivePreviewWidth;
@@ -57,6 +58,7 @@ export function ResponsivePreview({
   /** Optional exact creator image paths for previewing arbitrary graph pages. */
   discordPublicImagePaths?: readonly string[];
   title?: string;
+  showSelectionStyles?: boolean;
   children: ReactNode;
 }) {
   const fluid = width === "fluid";
@@ -171,6 +173,14 @@ export function ResponsivePreview({
     previewDocument.head.append(rule);
     return () => rule.remove();
   }, [previewDocument, motion]);
+
+  useEffect(() => {
+    if (!previewDocument || !showSelectionStyles) return;
+    const rule = previewDocument.createElement("style");
+    rule.textContent = "[data-ef-selected='true'],[data-ef-native-selected='true']{outline:2px solid #f4f4f5!important;outline-offset:2px!important;box-shadow:0 0 0 4px rgba(244,244,245,0.14)!important;}[data-ef-native-selection]{cursor:pointer;}";
+    previewDocument.head.append(rule);
+    return () => rule.remove();
+  }, [previewDocument, showSelectionStyles]);
 
   const scale = !fluid && scaleMode === "fit"
     ? Math.min(1, (available && available > 0 ? available : viewportWidth) / viewportWidth)

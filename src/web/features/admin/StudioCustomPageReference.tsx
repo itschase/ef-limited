@@ -119,7 +119,7 @@ export function StudioNativeCustomPage(props: NativeCustomFrameProps) {
     .filter((value): value is string => Boolean(value?.startsWith("https://cdn.discordapp.com/")))
     .map(value => new URL(value).pathname);
   return <QueryClientProvider client={queryClient}>
-    <StudioHistoryFrame site={props.site} frame={props.frame} title="Native custom page preview" discordPublicImagePaths={discordPublicImagePaths}>
+    <StudioHistoryFrame site={props.site} frame={props.frame} title="Native custom page preview" discordPublicImagePaths={discordPublicImagePaths} showSelectionStyles={Boolean(props.onSelectNode)}>
       <StudioNativeCustomBody {...props} creator={creator} />
     </StudioHistoryFrame>
   </QueryClientProvider>;

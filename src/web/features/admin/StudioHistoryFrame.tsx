@@ -22,7 +22,7 @@ export function StudioReadOnlyActions({ children }: { children: ReactNode }) {
 
 /** The iframe has no network connections; data hooks stay in the owning app.
  * Local filter/gallery interactions are allowed, but links and form sends are not. */
-export function StudioHistoryFrame({ children, site, frame, detail, title, allowDiscordPublicImages, discordPublicImagePaths }: {
+export function StudioHistoryFrame({ children, site, frame, detail, title, allowDiscordPublicImages, discordPublicImagePaths, showSelectionStyles }: {
   children: ReactNode;
   site: SiteContentConfig;
   frame: FrameOptions;
@@ -30,10 +30,11 @@ export function StudioHistoryFrame({ children, site, frame, detail, title, allow
   title?: string;
   allowDiscordPublicImages?: boolean;
   discordPublicImagePaths?: readonly string[];
+  showSelectionStyles?: boolean;
 }) {
   return <ResponsivePreview title={title ?? (detail ? "Native vehicle detail preview" : "Native History page preview")}
     width={frame.width} height={frame.height} motion={frame.motion} scaleMode={frame.scale} isolated allowDiscordPublicImages={allowDiscordPublicImages}
-    discordPublicImagePaths={discordPublicImagePaths}>
+    discordPublicImagePaths={discordPublicImagePaths} showSelectionStyles={showSelectionStyles}>
     <WebsitePreviewContext.Provider value={site}>
       <StudioReadOnlyActions><WebsiteBoundary>{children}</WebsiteBoundary></StudioReadOnlyActions>
     </WebsitePreviewContext.Provider>

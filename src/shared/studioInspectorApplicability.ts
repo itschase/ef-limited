@@ -57,14 +57,46 @@ export function resolveNativeHomeMonitoringSelection(graph: SiteGraphDocument, d
   return { nodeId, cardId };
 }
 
-/** Map only native Working-canvas markers with a published field adapter. */
+/** Map native Working-canvas markers to their doc-home node IDs. */
 export function resolveNativeHomeSelection(graph: SiteGraphDocument, document: PageGraphDocument | undefined, marker: string | null): string | undefined {
-  if (marker === "home-hero-badge") {
+  if (!marker || document?.id !== "doc-home") return;
+  if (marker === "home-hero-badge" || marker === "home-hero" || marker === "home-hero-actions") {
     const anchor = getNativeHomePresentationAnchor(graph, "hero");
-    return anchor && anchor.originTag !== "synthetic_fixture" &&
-      document?.id === "doc-home" && document.nodes[anchor.id] === anchor ? anchor.id : undefined;
+    return anchor && anchor.originTag !== "synthetic_fixture" && document.nodes[anchor.id] === anchor ? anchor.id : undefined;
   }
-  if (marker !== "home-release-heading") return;
-  const node = document?.nodes["home-listings-section"];
-  return node && node.originTag !== "synthetic_fixture" && classifyStudioInspector(graph, document, node).homeReleaseHeading ? node.id : undefined;
+  if (marker === "home-release-heading" || marker === "home-listings-section") {
+    const node = document.nodes["home-listings-section"];
+    return node && node.originTag !== "synthetic_fixture" && classifyStudioInspector(graph, document, node).homeReleaseHeading ? node.id : undefined;
+  }
+  if (
+    marker === "home-listings-collection" ||
+    marker === "home-listings-item-template" ||
+    marker === "home-listings-card-media" ||
+    marker === "home-listings-card-title" ||
+    marker === "home-listings-card-desc" ||
+    marker === "home-listings-card-badge"
+  ) {
+    const direct = document.nodes[marker];
+    if (direct && direct.originTag !== "synthetic_fixture" && direct.disposition !== "explicit_blank" && direct.disposition !== "intentionally_deleted") {
+      return direct.id;
+    }
+    const fallback = document.nodes["home-listings-item-template"];
+    return fallback && fallback.originTag !== "synthetic_fixture" ? fallback.id : undefined;
+  }
+  const mappedId = marker === "home-community-section"
+    ? (document.nodes["home-community"] ? "home-community" : marker)
+    : marker === "home-commands-section"
+      ? (document.nodes["home-slash-commands"] ? "home-slash-commands" : marker)
+      : marker;
+  if (
+    mappedId === "home-features-section" ||
+    mappedId === "home-slash-commands" ||
+    mappedId === "home-commands-section" ||
+    mappedId === "home-community" ||
+    mappedId === "home-community-section"
+  ) {
+    const node = document.nodes[mappedId];
+    return node && node.originTag !== "synthetic_fixture" && node.disposition !== "explicit_blank" ? node.id : undefined;
+  }
+  return;
 }

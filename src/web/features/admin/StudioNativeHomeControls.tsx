@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 export type HomeControlGroup = "hero" | "monitoring" | "cards";
 type Field = {
   key: string; label: string; options?: readonly string[];
-  numeric?: boolean; maxLength?: number; placeholder?: string;
+  numeric?: boolean; numericOptions?: boolean; booleanToggle?: boolean; maxLength?: number; placeholder?: string;
 };
 const hero: readonly Field[] = [
   { key: "actionOrder", label: "Hero action order", options: ["features-first"] },
@@ -34,20 +34,31 @@ const monitoring: readonly Field[] = [
   { key: "noCheck", label: "No check recorded label", maxLength: 160 },
 ];
 const cards: readonly Field[] = [
+  { key: "homeReleaseGridColumns", label: "Desktop grid columns", options: ["2", "3", "4"], numericOptions: true },
+  { key: "homeReleaseMobileLayout", label: "Mobile card layout", options: ["carousel", "stack", "2col"] },
+  { key: "homeReleaseGridGap", label: "Grid gap spacing", options: ["tight", "standard", "roomy"] },
   { key: "homeReleaseMediaFocus", label: "Vehicle image focal position", options: ["center", "top", "bottom", "left", "right"] },
   { key: "homeReleaseMediaFit", label: "Vehicle image fit", options: ["cover", "contain"] },
+  { key: "homeReleaseMediaAspect", label: "Vehicle image aspect ratio", options: ["16/10", "16/9", "4/3", "1/1"] },
+  { key: "homeReleaseMediaRadius", label: "Vehicle image rounded corners", options: ["none", "sm", "md", "lg"] },
+  { key: "homeReleaseMediaBorder", label: "Vehicle image frame border", options: ["default", "none"] },
   { key: "homeReleaseCardDensity", label: "Release card spacing", options: ["compact", "comfortable"] },
   { key: "homeReleaseMobileCardDensity", label: "Release card spacing on mobile", options: ["compact", "comfortable"] },
   { key: "homeReleaseCardSurface", label: "Release card surface", options: ["outline", "muted"] },
+  { key: "homeReleaseActionsAlign", label: "Card action button alignment", options: ["stretch", "start", "center", "end"] },
+  { key: "homeReleaseBadgeVariant", label: "Stock badge appearance", options: ["default", "compact", "minimal"] },
+  { key: "homeReleaseHideTimestamps", label: "Timestamps visibility", booleanToggle: true },
+  { key: "homeReleaseHidePrice", label: "Member price visibility", booleanToggle: true },
+  { key: "homeReleaseHideViewHistory", label: "View Full History button", booleanToggle: true },
 ];
 const panels = {
   hero: { title: "Home hero", fields: hero, help: "Applies to the existing hero only. Hidden elements, links, and animation timing stay as configured." },
   monitoring: { title: "Home monitoring", fields: monitoring, help: "Labels and layout only. The check cadence, timestamps, availability, and retry behavior are unchanged." },
-  cards: { title: "Home release card appearance", fields: cards, help: "Styles the existing release cards. The carousel, gallery, inspection, and prices keep their native behavior." },
+  cards: { title: "Home release card appearance", fields: cards, help: "Styles the existing release cards and grid. The carousel, gallery, inspection, and prices keep their native behavior." },
 } as const;
 
 function OverrideField({ id, field, current, effective, onCommit }: {
-  id: string; field: Field; current: unknown; effective?: string; onCommit: (value: string | number | null) => void;
+  id: string; field: Field; current: unknown; effective?: string; onCommit: (value: string | number | boolean | null) => void;
 }) {
   const stored = typeof current === "string" || typeof current === "number" ? String(current) : "";
   const [pending, setPending] = useState(stored);
@@ -59,17 +70,32 @@ function OverrideField({ id, field, current, effective, onCommit }: {
   return (
     <div className="grid gap-1 text-xs">
       <label htmlFor={id}>{field.label}</label>
-      {field.options ? (
-        <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
+      {field.booleanToggle ? (
+        <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={current === true ? "hide" : ""}
+          onChange={event => onCommit(event.currentTarget.value === "hide" ? true : null)}
+          className="w-full rounded-md border border-input bg-background px-2 py-1.5">
+          <option value="">Show (Native default)</option>
+          <option value="hide">Hide on Home</option>
+        </select>
+      ) : field.options ? (
+        <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={stored}
+          onChange={event => {
+            const raw = event.currentTarget.value;
+            onCommit(!raw ? null : field.numericOptions ? Number(raw) : raw);
+          }}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5">
           <option value="">{effective ? "Inherit" : "Use current page setting"}</option>
-          {field.options.map(option => <option key={option} value={option}>{field.key === "actionOrder" ? "Features action first" : option.replace("-", " ")}</option>)}
+          {field.options.map(option => (
+            <option key={option} value={option}>
+              {field.key === "actionOrder" ? "Features action first" : field.key === "homeReleaseGridColumns" ? `${option} columns` : option.replace("-", " ")}
+            </option>
+          ))}
         </select>
       ) : (
         <Input id={id} type={field.numeric ? "number" : "text"} min={field.numeric ? 0 : undefined}
           max={field.numeric ? 360 : undefined} step={field.numeric ? 1 : undefined} maxLength={field.maxLength}
           placeholder={field.placeholder ?? "Use current page setting"} className="h-8 text-xs"
-          value={pending} onChange={e => setPending(e.currentTarget.value)} onBlur={commit}
+          value={pending} onChange={e => setPending(e.target.value)} onBlur={commit}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
       )}
       {effective && <p id={id + "-effective"} className="text-muted-foreground">Effective: {effective}</p>}
@@ -80,7 +106,7 @@ function OverrideField({ id, field, current, effective, onCommit }: {
 export function StudioNativeHomeControls({ group, values, inheritedReleaseCount, onEdit }: {
   group: HomeControlGroup; values: Readonly<Record<string, unknown>>;
   inheritedReleaseCount?: number;
-  onEdit: (key: string, value: string | number | null) => void;
+  onEdit: (key: string, value: string | number | boolean | null) => void;
 }) {
   const uid = useId();
   const { title, fields, help } = panels[group];

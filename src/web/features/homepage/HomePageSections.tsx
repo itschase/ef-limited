@@ -251,6 +251,27 @@ export function HomePageSections({
     </section>
   ) : null;
 
+  const selectHomeMarker = (marker: string) =>
+    previewMode && canvasSelection
+      ? {
+          "data-ef-native-selection": marker,
+          onClick: (event: React.MouseEvent) => {
+            if (!event.defaultPrevented && event.button === 0 && canvasSelection(marker)) event.stopPropagation();
+          },
+        }
+      : undefined;
+
+  const cardStyle = releasePresentation?.cardStyle;
+  const mobileStacked = cardStyle?.mobileLayout === "stack" || cardStyle?.mobileLayout === "2col";
+  const desktopColsCls =
+    cardStyle?.gridColumns === 2 ? "md:grid-cols-2"
+      : cardStyle?.gridColumns === 4 ? "md:grid-cols-4"
+      : "md:grid-cols-3";
+  const gridGapCls =
+    cardStyle?.gridGap === "tight" ? "md:gap-4"
+      : cardStyle?.gridGap === "roomy" ? "md:gap-8"
+      : "md:gap-6";
+
   return (
     <>
       {order.map((sectionKey) => {
@@ -260,6 +281,7 @@ export function HomePageSections({
           return (
             <section
               key="hero"
+              {...selectHomeMarker("home-hero")}
               className="relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background"
             >
               <HeroBackdrop config={displayHeroConfig} />
@@ -282,7 +304,7 @@ export function HomePageSections({
                     aria-label={selectHeroBadge ? "Select Home hero badge appearance" : undefined}
                     role={selectHeroBadge ? "button" : undefined}
                     onClick={selectHeroBadge ? event => {
-                      if (!event.defaultPrevented && event.button === 0) selectHeroBadge("home-hero-badge");
+                      if (!event.defaultPrevented && event.button === 0 && selectHeroBadge("home-hero-badge")) event.stopPropagation();
                     } : undefined}
                     onKeyDown={selectHeroBadge ? event => {
                       if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
@@ -363,8 +385,11 @@ export function HomePageSections({
         if (sectionKey === "community") {
           if (homePageCopy.showCommunity === false || !joinUrl) return null;
           const copy = { ...DEFAULT_SITE_PAGES_CONFIG.home.sectionText, ...homePageCopy.sectionText };
-          return <HomeCommunitySection key="community" invite={joinUrl} title={copy["community-title"]}
+          const sectionNode = <HomeCommunitySection key="community" invite={joinUrl} title={copy["community-title"]}
             description={copy["community-description"]} buttonLabel={copy["community-button"]} previewMode={previewMode} />;
+          return previewMode && canvasSelection ? (
+            <div key="community" {...selectHomeMarker("home-community-section")}>{sectionNode}</div>
+          ) : sectionNode;
         }
 
         if (sectionKey === "listings") {
@@ -378,6 +403,7 @@ export function HomePageSections({
             {before}
             <section
               key="listings"
+              {...selectHomeMarker("home-listings-section")}
               className={cn("mx-auto w-full min-w-0 max-w-7xl overflow-x-clip px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -388,7 +414,7 @@ export function HomePageSections({
                   {releasePresentation?.copy?.sectionTitle !== "" && <h2 data-ef-native-selection={selectReleaseHeading ? "home-release-heading" : undefined}
                     tabIndex={selectReleaseHeading ? 0 : undefined}
                     onClick={selectReleaseHeading ? event => {
-                      if (!event.defaultPrevented && event.button === 0) selectReleaseHeading("home-release-heading");
+                      if (!event.defaultPrevented && event.button === 0 && selectReleaseHeading("home-release-heading")) event.stopPropagation();
                     } : undefined}
                     onKeyDown={selectReleaseHeading ? event => {
                       if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
@@ -411,31 +437,33 @@ export function HomePageSections({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {previewMode ? (
-                    <Button variant="outline" size="sm" type="button">
-                      <History className="h-4 w-4" />
-                      {copy.viewHistory}
-                    </Button>
-                  ) : isAuthenticated ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <Link to="/history">
+                {!cardStyle?.hideViewHistory && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {previewMode ? (
+                      <Button variant="outline" size="sm" type="button">
                         <History className="h-4 w-4" />
                         {copy.viewHistory}
-                      </Link>
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onStartLogin?.("/history")}
-                      disabled={isLoggingIn}
-                    >
-                      <History className="h-4 w-4" />
-                      {copy.viewHistory}
-                    </Button>
-                  )}
-                </div>
+                      </Button>
+                    ) : isAuthenticated ? (
+                      <Button variant="outline" size="sm" asChild>
+                        <Link to="/history">
+                          <History className="h-4 w-4" />
+                          {copy.viewHistory}
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onStartLogin?.("/history")}
+                        disabled={isLoggingIn}
+                      >
+                        <History className="h-4 w-4" />
+                        {copy.viewHistory}
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {archiveFallback && onRetryListings && <SavedArchiveNotice savedAt={archiveSavedAt} fetching={isFetching} onRetry={onRetryListings} />}
@@ -452,7 +480,7 @@ export function HomePageSections({
               )}
 
               {releasePresentation?.hideCards ? null : isLoading ? (
-                <div className="mt-8 grid gap-6 md:grid-cols-3" aria-busy="true" aria-label="Loading vehicles">
+                <div className={cn("mt-8 grid gap-6", desktopColsCls, gridGapCls)} aria-busy="true" aria-label="Loading vehicles">
                   {[0, 1, 2].map((skeleton) => (
                     <Skeleton key={skeleton} className="h-[420px] w-full rounded-xl" />
                   ))}
@@ -468,7 +496,7 @@ export function HomePageSections({
                 </Card>
               ) : (
                 <>
-                  {recentListings.length > 1 && (
+                  {recentListings.length > 1 && !mobileStacked && (
                     <div className="mt-6 flex items-center justify-between md:hidden">
                       <span className="text-xs text-muted-foreground">
                         Swipe to browse ({recentListings.length})
@@ -485,12 +513,17 @@ export function HomePageSections({
                   )}
                   <div
                     ref={carouselRef}
-                    className="thin-scrollbar mt-4 flex w-full min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-3 md:mt-8 md:grid md:snap-none md:grid-cols-3 md:gap-6 md:overflow-visible md:pb-0"
+                    className={cn(
+                      mobileStacked
+                        ? cn("mt-4 grid w-full min-w-0", cardStyle?.mobileLayout === "2col" ? "grid-cols-2 gap-3" : "grid-cols-1 gap-4", "md:mt-8", desktopColsCls, gridGapCls)
+                        : cn("thin-scrollbar mt-4 flex w-full min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-3 md:mt-8 md:grid md:snap-none md:overflow-visible md:pb-0", desktopColsCls, gridGapCls)
+                    )}
                   >
                     {recentListings.map((car) => (
-                      <div key={car.id} className="w-[82vw] max-w-[340px] min-w-0 shrink-0 snap-start md:w-auto md:max-w-none">
+                      <div key={car.id} className={mobileStacked ? "min-w-0 w-full" : "w-[82vw] max-w-[340px] min-w-0 shrink-0 snap-start md:w-auto md:max-w-none"}>
                         <VehicleCard
                           previewMode={previewMode}
+                          onCanvasSelect={previewMode && canvasSelection ? canvasSelection : undefined}
                           listing={car}
                           releaseFields={releasePresentation?.cardFields}
                           releaseSlots={releasePresentation?.cardSlots}
@@ -522,7 +555,7 @@ export function HomePageSections({
         if (sectionKey === "features") {
           if (!showFeatures || featureCards.length === 0) return null;
           return (
-            <section key="features" className="w-full overflow-x-clip border-t border-border bg-zinc-950/70">
+            <section key="features" {...selectHomeMarker("home-features-section")} className="w-full overflow-x-clip border-t border-border bg-zinc-950/70">
               <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
                 <div
                   className={cn(
@@ -563,6 +596,7 @@ export function HomePageSections({
           return (
             <section
               key="slash_commands"
+              {...selectHomeMarker("home-commands-section")}
               className={cn("mx-auto w-full min-w-0 max-w-7xl overflow-x-clip px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}
             >
               <SlashCommandsSection variant="compact" />

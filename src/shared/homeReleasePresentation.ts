@@ -64,6 +64,17 @@ export type HomeReleaseCardStyle = {
   density?: "compact" | "comfortable";
   mobileDensity?: "compact" | "comfortable";
   surface?: "outline" | "muted";
+  gridColumns?: 2 | 3 | 4;
+  mobileLayout?: "carousel" | "stack" | "2col";
+  gridGap?: "tight" | "standard" | "roomy";
+  mediaAspect?: "16/10" | "16/9" | "4/3" | "1/1";
+  mediaRadius?: "none" | "sm" | "md" | "lg";
+  mediaBorder?: "default" | "none";
+  actionsAlign?: "stretch" | "start" | "center" | "end";
+  badgeVariant?: "default" | "compact" | "minimal";
+  hideTimestamps?: true;
+  hidePrice?: true;
+  hideViewHistory?: true;
 };
 
 export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): GraphNode["props"] {
@@ -77,6 +88,17 @@ export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): Gr
   if (style.density !== undefined) clean.homeReleaseCardDensity = style.density;
   if (style.mobileDensity !== undefined) clean.homeReleaseMobileCardDensity = style.mobileDensity;
   if (style.surface !== undefined) clean.homeReleaseCardSurface = style.surface;
+  if (style.gridColumns !== undefined) clean.homeReleaseGridColumns = style.gridColumns;
+  if (style.mobileLayout !== undefined) clean.homeReleaseMobileLayout = style.mobileLayout;
+  if (style.gridGap !== undefined) clean.homeReleaseGridGap = style.gridGap;
+  if (style.mediaAspect !== undefined) clean.homeReleaseMediaAspect = style.mediaAspect;
+  if (style.mediaRadius !== undefined) clean.homeReleaseMediaRadius = style.mediaRadius;
+  if (style.mediaBorder !== undefined) clean.homeReleaseMediaBorder = style.mediaBorder;
+  if (style.actionsAlign !== undefined) clean.homeReleaseActionsAlign = style.actionsAlign;
+  if (style.badgeVariant !== undefined) clean.homeReleaseBadgeVariant = style.badgeVariant;
+  if (style.hideTimestamps === true) clean.homeReleaseHideTimestamps = true;
+  if (style.hidePrice === true) clean.homeReleaseHidePrice = true;
+  if (style.hideViewHistory === true) clean.homeReleaseHideViewHistory = true;
   return clean;
 }
 
@@ -88,7 +110,24 @@ function readCardSlots(input: GraphNode["props"]) {
 }
 
 function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
-  const { homeReleaseMediaFocus, homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseMobileCardDensity, homeReleaseCardSurface } = input ?? {};
+  const {
+    homeReleaseMediaFocus,
+    homeReleaseMediaFit,
+    homeReleaseCardDensity,
+    homeReleaseMobileCardDensity,
+    homeReleaseCardSurface,
+    homeReleaseGridColumns,
+    homeReleaseMobileLayout,
+    homeReleaseGridGap,
+    homeReleaseMediaAspect,
+    homeReleaseMediaRadius,
+    homeReleaseMediaBorder,
+    homeReleaseActionsAlign,
+    homeReleaseBadgeVariant,
+    homeReleaseHideTimestamps,
+    homeReleaseHidePrice,
+    homeReleaseHideViewHistory,
+  } = input ?? {};
   const style: HomeReleaseCardStyle = {};
   if (typeof homeReleaseMediaFocus === "string" && Object.hasOwn(homeReleaseMediaPositions, homeReleaseMediaFocus)) {
     style.mediaFocus = homeReleaseMediaFocus as keyof typeof homeReleaseMediaPositions;
@@ -97,6 +136,17 @@ function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
   if (homeReleaseCardDensity === "compact" || homeReleaseCardDensity === "comfortable") style.density = homeReleaseCardDensity;
   if (homeReleaseMobileCardDensity === "compact" || homeReleaseMobileCardDensity === "comfortable") style.mobileDensity = homeReleaseMobileCardDensity;
   if (homeReleaseCardSurface === "outline" || homeReleaseCardSurface === "muted") style.surface = homeReleaseCardSurface;
+  if (homeReleaseGridColumns === 2 || homeReleaseGridColumns === 3 || homeReleaseGridColumns === 4) style.gridColumns = homeReleaseGridColumns;
+  if (homeReleaseMobileLayout === "carousel" || homeReleaseMobileLayout === "stack" || homeReleaseMobileLayout === "2col") style.mobileLayout = homeReleaseMobileLayout;
+  if (homeReleaseGridGap === "tight" || homeReleaseGridGap === "standard" || homeReleaseGridGap === "roomy") style.gridGap = homeReleaseGridGap;
+  if (homeReleaseMediaAspect === "16/10" || homeReleaseMediaAspect === "16/9" || homeReleaseMediaAspect === "4/3" || homeReleaseMediaAspect === "1/1") style.mediaAspect = homeReleaseMediaAspect;
+  if (homeReleaseMediaRadius === "none" || homeReleaseMediaRadius === "sm" || homeReleaseMediaRadius === "md" || homeReleaseMediaRadius === "lg") style.mediaRadius = homeReleaseMediaRadius;
+  if (homeReleaseMediaBorder === "default" || homeReleaseMediaBorder === "none") style.mediaBorder = homeReleaseMediaBorder;
+  if (homeReleaseActionsAlign === "stretch" || homeReleaseActionsAlign === "start" || homeReleaseActionsAlign === "center" || homeReleaseActionsAlign === "end") style.actionsAlign = homeReleaseActionsAlign;
+  if (homeReleaseBadgeVariant === "default" || homeReleaseBadgeVariant === "compact" || homeReleaseBadgeVariant === "minimal") style.badgeVariant = homeReleaseBadgeVariant;
+  if (homeReleaseHideTimestamps === true) style.hideTimestamps = true;
+  if (homeReleaseHidePrice === true) style.hidePrice = true;
+  if (homeReleaseHideViewHistory === true) style.hideViewHistory = true;
   return style;
 }
 export function describeHomeReleaseCardStyle(input: Readonly<Record<string, unknown>>) {
@@ -113,6 +163,17 @@ export function describeHomeReleaseCardStyle(input: Readonly<Record<string, unkn
     homeReleaseMobileCardDensity: `Below 640px: ${mobile}.`,
     homeReleaseCardSurface: spanning(style.surface === "outline" ? "Outline (transparent background)" :
       style.surface === "muted" ? "Muted surface" : "Standard card surface", style.surface ? "Authored" : "Native default"),
+    homeReleaseGridColumns: spanning(style.gridColumns ? `${style.gridColumns} columns` : "3 columns (Responsive 1->2->3)", style.gridColumns ? "Authored" : "Native default"),
+    homeReleaseMobileLayout: spanning(style.mobileLayout === "stack" ? "Stacked (1 column)" : style.mobileLayout === "2col" ? "2-column grid" : "Horizontal carousel", style.mobileLayout ? "Authored" : "Native default"),
+    homeReleaseGridGap: spanning(style.gridGap === "tight" ? "Tight (16px)" : style.gridGap === "roomy" ? "Roomy (32px)" : "Standard (24px)", style.gridGap ? "Authored" : "Native default"),
+    homeReleaseMediaAspect: spanning(style.mediaAspect ?? "16/10", style.mediaAspect ? "Authored" : "Native default"),
+    homeReleaseMediaRadius: spanning(style.mediaRadius ?? "Card inner radius", style.mediaRadius ? "Authored" : "Native default"),
+    homeReleaseMediaBorder: spanning(style.mediaBorder === "none" ? "Borderless" : "Default frame", style.mediaBorder ? "Authored" : "Native default"),
+    homeReleaseActionsAlign: spanning(style.actionsAlign ?? "Full-width bottom", style.actionsAlign ? "Authored" : "Native default"),
+    homeReleaseBadgeVariant: spanning(style.badgeVariant ?? "Default badge", style.badgeVariant ? "Authored" : "Native default"),
+    homeReleaseHideTimestamps: spanning(style.hideTimestamps ? "Hidden" : "Shown", style.hideTimestamps ? "Authored" : "Native default"),
+    homeReleaseHidePrice: spanning(style.hidePrice ? "Hidden" : "Shown (members when priced)", style.hidePrice ? "Authored" : "Native default"),
+    homeReleaseHideViewHistory: spanning(style.hideViewHistory ? "Hidden" : "Shown", style.hideViewHistory ? "Authored" : "Native default"),
   } satisfies Record<string, string>;
 
   function spanning(value: string, source: string) { return `${value} · ${source}`; }
