@@ -11,9 +11,11 @@ import {
 export function CreatorProfileCard({
   creator,
   className,
+  anonymousMedia = false,
 }: {
   creator: CreatorProfile;
   className?: string;
+  anonymousMedia?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const popupId = useId();
@@ -97,6 +99,7 @@ export function CreatorProfileCard({
           className="group inline-flex cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-sm font-semibold text-zinc-200 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500 sm:text-base"
         >
           <DiscordProfileAvatar
+            anonymousMedia={anonymousMedia}
             avatarUrl={creator.avatarUrl}
             decorationUrl={creator.profile?.avatarDecorationUrl}
             alt={displayName}
@@ -125,6 +128,8 @@ export function CreatorProfileCard({
             />
             {bannerUrl && (
               <img
+                crossOrigin={anonymousMedia ? "anonymous" : undefined}
+                referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
                 src={bannerUrl}
                 alt=""
                 className="absolute inset-0 h-full w-full scale-105 object-cover object-center blur-[8px] brightness-[0.38] saturate-75"
@@ -140,6 +145,8 @@ export function CreatorProfileCard({
                 <div className="absolute inset-0" style={{ backgroundColor: accentColor }} />
                 {bannerUrl && (
                   <img
+                    crossOrigin={anonymousMedia ? "anonymous" : undefined}
+                    referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
                     src={bannerUrl}
                     alt=""
                     className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.86] saturate-90"
@@ -161,6 +168,7 @@ export function CreatorProfileCard({
             </div>
             <div className="relative px-4 sm:px-5">
               <DiscordProfileAvatar
+                anonymousMedia={anonymousMedia}
                 avatarUrl={creator.avatarUrl}
                 decorationUrl={creator.profile?.avatarDecorationUrl}
                 alt={displayName}
@@ -181,7 +189,7 @@ export function CreatorProfileCard({
 
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <BotCreatorBadge />
-                <DiscordPrimaryGuildTag primaryGuild={creator.profile?.primaryGuild} />
+                <DiscordPrimaryGuildTag anonymousMedia={anonymousMedia} primaryGuild={creator.profile?.primaryGuild} />
               </div>
 
               <div className="my-3 border-t border-white/10 sm:my-4" />

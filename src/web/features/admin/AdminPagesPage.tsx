@@ -57,6 +57,7 @@ import {
   PageSurfaceStyle,
   PresentationBundleResponse,
   PublicListingsResponse,
+  type SessionResponse,
   SitePagesConfig,
 } from "@/lib/api";
 import {
@@ -84,7 +85,8 @@ import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
-import { StudioChangelogReference, StudioLegalReference } from "./StudioPolicyReference";
+import { StudioChangelogReference } from "./StudioPolicyReference";
+import { StudioEditorialReference } from "./StudioEditorialReference";
 import type { PublicReleaseNote } from "../../../shared/releaseNotes";
 import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { cn } from "@/lib/utils";
@@ -99,7 +101,6 @@ import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeature
 import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
-import { CreatorContactCard } from "@/features/about/CreatorContactCard";
 import { AboutPageSections } from "@/features/about/AboutPageSections";
 import { useSession } from "@/features/auth/useAuthActions";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
@@ -666,6 +667,18 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   const { presentation: livePresentation } = useSitePresentation();
   const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
   const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
+  const { data: editorialVisitor } = useQuery({
+    queryKey: ["studio-editorial-visitor"],
+    queryFn: async ({ signal }) => {
+      const { creatorProfile, publicOrigin } = await apiFetch<Pick<SessionResponse, "creatorProfile" | "publicOrigin">>(
+        "/api/session", { credentials: "omit", cache: "no-store", signal });
+      return { creatorProfile, publicOrigin };
+    },
+    enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:about|terms|privacy)$/.test(standalonePreviewId)),
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
   const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
   const { data: homeHeartbeat } = useQuery({
     queryKey: ["public-status"],
@@ -1588,9 +1601,15 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                   </WebsiteBoundary>
                 </WebsitePreviewContext.Provider>;
               }}
-              legacyPage={(page, source, audience, focusSection, viewportWidth, nativeLayout, liveShapeGraph, frame) => {
+              legacyPage={(page, source, audience, focusSection, viewportWidth, _nativeLayout, liveShapeGraph, frame) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
+                if (page === "about" || page === "terms" || page === "privacy") {
+                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
+                    creator={editorialVisitor?.creatorProfile}
+                    publicOrigin={editorialVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
+                    frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
+                }
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
                 const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
                 const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
@@ -1598,13 +1617,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 const featuresArtwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
                 return <WebsitePreviewContext.Provider value={bundle.pages.site}>
                   <WebsiteBoundary>
-                    {page === "about" ? <>
-                      <AboutPageSections about={bundle.pages.about} nativeLayout={nativeLayout} previewMode />
-                      {bundle.pages.site.showCreatorContact && legalPreviewSession?.creatorProfile && (
-                        <CreatorContactCard creator={legalPreviewSession.creatorProfile} heading={bundle.pages.site.creatorContactHeading} sectionWidth={nativeLayout?.width} previewMode />
-                      )}
-                    </>
-                    : page === "features" ? <StudioFeaturesReference
+                    {page === "features" ? <StudioFeaturesReference
                         featuresCopy={bundle.pages.features}
                         scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
                         listings={listingsData?.listings || []}
@@ -1623,9 +1636,6 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportScale={frame?.scale}
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
-                      />
-                    : page === "terms" || page === "privacy" ? <StudioLegalReference
-                        kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile} nativeLayout={nativeLayout}
                       />
                     : page === "changelog" ? <StudioChangelogReference
                         heading={bundle.pages.site.changelogHeading}

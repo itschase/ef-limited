@@ -2,7 +2,11 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 
 const ISOLATED_MARKER = "ef-local-preview";
-const LOCAL_PREVIEW = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"></head><body id="${ISOLATED_MARKER}"></body></html>`;
+function localPreview(allowDiscordPublicImages: boolean) {
+  const discord = allowDiscordPublicImages ? " https://cdn.discordapp.com" : "";
+  const referrer = allowDiscordPublicImages ? '<meta name="referrer" content="no-referrer">' : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${discord}; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'">${referrer}</head><body id="${ISOLATED_MARKER}"></body></html>`;
+}
 
 function viewportDimension(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.round(value)) : fallback;
@@ -18,6 +22,7 @@ export function ResponsivePreview({
   scaleMode = "fit",
   motion = "system",
   isolated = false,
+  allowDiscordPublicImages = false,
   title,
   children,
 }: {
@@ -27,6 +32,8 @@ export function ResponsivePreview({
   motion?: "system" | "reduce";
   /** For editor fixtures; does not replace parent React fetch/action guards. */
   isolated?: boolean;
+  /** Only the editorial preview passes validated, public Discord profile media. */
+  allowDiscordPublicImages?: boolean;
   title?: string;
   children: ReactNode;
 }) {
@@ -119,7 +126,7 @@ export function ResponsivePreview({
         <iframe
           ref={setFrame}
           onLoad={(event) => connectDocument(event.currentTarget)}
-          srcDoc={isolated ? LOCAL_PREVIEW : undefined}
+          srcDoc={isolated ? localPreview(allowDiscordPublicImages) : undefined}
           sandbox={isolated ? "allow-same-origin" : undefined}
           title={title ?? (fluid ? "Public page preview at available width" : height === 640 ? `Public page preview at ${viewportWidth}px` : `Public page preview at ${viewportWidth} by ${viewportHeight}px`)}
           className="absolute left-0 top-0 origin-top-left border-0"

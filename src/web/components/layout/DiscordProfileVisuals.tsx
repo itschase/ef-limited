@@ -22,12 +22,14 @@ export function DiscordProfileAvatar({
   alt,
   className,
   borderless = false,
+  anonymousMedia = false,
 }: {
   avatarUrl: string;
   decorationUrl?: string | null;
   alt: string;
   className?: string;
   borderless?: boolean;
+  anonymousMedia?: boolean;
 }) {
   const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const [failedDecoration, setFailedDecoration] = useState<string | null>(null);
@@ -35,6 +37,8 @@ export function DiscordProfileAvatar({
     <span className={cn("relative inline-flex shrink-0", className)}>
       {avatarUrl && failedAvatar !== avatarUrl ? (
         <img
+          crossOrigin={anonymousMedia ? "anonymous" : undefined}
+          referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
           src={avatarUrl || undefined}
           alt={alt}
           onError={() => setFailedAvatar(avatarUrl)}
@@ -55,6 +59,8 @@ export function DiscordProfileAvatar({
       )}
       {decorationUrl && failedDecoration !== decorationUrl && (
         <img
+          crossOrigin={anonymousMedia ? "anonymous" : undefined}
+          referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
           src={decorationUrl}
           alt=""
           aria-hidden="true"
@@ -96,8 +102,10 @@ export function DiscordNameplateChip({
 export function DiscordPrimaryGuildTag({
   primaryGuild,
   className,
+  anonymousMedia = false,
 }: {
   primaryGuild?: DiscordPrimaryGuildAppearance | null;
+  anonymousMedia?: boolean;
   className?: string;
 }) {
   if (!primaryGuild?.tag) return null;
@@ -111,6 +119,8 @@ export function DiscordPrimaryGuildTag({
     >
       {primaryGuild.badgeUrl && (
         <img
+          crossOrigin={anonymousMedia ? "anonymous" : undefined}
+          referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
           src={primaryGuild.badgeUrl}
           alt=""
           className="h-3.5 w-3.5 object-contain"

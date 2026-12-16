@@ -15,7 +15,7 @@ function legalInline(text: string, previewMode: boolean) {
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     const destination = link && safePageDestination(link[2]);
     if (link && destination) {
-      return previewMode ? <span className="underline" key={index}>{link[1]}</span>
+      return previewMode ? <span role="link" aria-disabled="true" className="underline underline-offset-4" key={index}>{link[1]}</span>
         : <a href={destination} className="underline underline-offset-4" key={index}>{link[1]}</a>;
     }
     return <Fragment key={index}>{part}</Fragment>;
@@ -47,12 +47,14 @@ export function LegalPageSections({
   config,
   nativeLayout,
   creator,
+  anonymousCreatorMedia,
   previewMode = false,
 }: {
   kind: "privacy" | "terms";
   config: LegalPageContentConfig;
   nativeLayout?: NativeEditorialLayout;
   creator?: CreatorProfile;
+  anonymousCreatorMedia?: boolean;
   previewMode?: boolean;
 }) {
   const spacingPreset = nativeLayout?.spacing ?? config.spacingPreset;
@@ -111,13 +113,13 @@ export function LegalPageSections({
               </h2>
               {config.contactText && <p className="whitespace-pre-line">{config.contactText}</p>}
               {config.contactEmail && <p><span role="button" tabIndex={0} className="select-all cursor-text break-all rounded underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={selectEmail} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectEmail(event); } }} title="Select email address">{config.contactEmail}</span></p>}
-              {contactUrl && (previewMode ? <span className="underline underline-offset-4">{contactUrl}</span> : <a href={contactUrl} className="break-words underline underline-offset-4" target="_blank" rel="noopener noreferrer">{contactUrl}</a>)}
-              <p className="mt-3">{previewMode ? <span className="underline">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</span> : <Link to={kind === "privacy" ? "/terms-of-service" : "/privacy-policy"} className="underline underline-offset-4">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</Link>}</p>
+              {contactUrl && (previewMode ? <span role="link" aria-disabled="true" className="break-words underline underline-offset-4">{contactUrl}</span> : <a href={contactUrl} className="break-words underline underline-offset-4" target="_blank" rel="noopener noreferrer">{contactUrl}</a>)}
+              <p className="mt-3">{previewMode ? <span role="link" aria-disabled="true" className="underline underline-offset-4">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</span> : <Link to={kind === "privacy" ? "/terms-of-service" : "/privacy-policy"} className="underline underline-offset-4">{kind === "privacy" ? "Terms of Service" : "Privacy Policy"}</Link>}</p>
             </section>
           )}
         </div>
       </Card>
-      {creator && config.showContact !== false && <CreatorContactCard creator={creator} heading="Contact Chase" embedded previewMode={previewMode} />}
+      {creator && config.showContact !== false && <CreatorContactCard creator={creator} heading="Contact Chase" embedded previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />}
     </div>
   );
 }
