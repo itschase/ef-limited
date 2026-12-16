@@ -310,12 +310,14 @@ export function StudioWorkspace({
   const activeRoute = workingGraph.routes[activeRouteId];
   const activeDocument = activeRoute ? workingGraph.documents[activeRoute.documentId] : undefined;
   const [legacyComparisonByRoute, setLegacyComparisonByRoute] = useState<Record<string, boolean>>({});
-  const [nativeEditorialPreviewByRoute, setNativeEditorialPreviewByRoute] = useState<Record<string, boolean>>({});
+  const [editorialCompositionByRoute, setEditorialCompositionByRoute] = useState<Record<string, boolean>>({});
   const activePageKey = activeRoute?.builtInKey;
   const editorialPage = activePageKey === "about" || activePageKey === "terms" || activePageKey === "privacy" ? activePageKey : undefined;
   const editorialAnchor = editorialPage && getNativeEditorialLayoutAnchor(workingGraph, editorialPage);
   const editorialDraft = editorialPage && resolveNativeEditorialLayout("published", workingGraph, editorialPage);
-  const showNativeEditorial = Boolean(editorialAnchor && nativeEditorialPreviewByRoute[activeRouteId]);
+  const showNativeEditorial = Boolean(editorialPage && activeRoute && !workingGraph.isSyntheticSandbox &&
+    !editorialCompositionByRoute[activeRouteId] && previewAudience === "anonymous" &&
+    previewState === "default" && hasAudienceAccess("anonymous", activeRoute.minAudience));
   const errorKind = activePageKey === "error_not_found" ? "not_found"
     : activePageKey === "error_denied" ? "denied"
       : activePageKey === "error_unavailable" ? "unavailable" : undefined;
@@ -568,14 +570,13 @@ export function StudioWorkspace({
         </main> : nativeHistoryRoute ? (
           renderHistory("saved", workingGraph, "anonymous",
             { width: "fluid", height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
-        ) : builtInKey === "features" ? (
-          legacyPage("features", "saved", "anonymous", undefined, "fluid", undefined, workingGraph,
+        ) : builtInKey === "features" || editorialPage ? (
+          legacyPage(editorialPage ?? "features", "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph,
             { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : (
           <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
             <div className="min-w-0" inert>
               {builtInKey === "home" ? legacyPage("home", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
-                : editorialPage ? legacyPage(editorialPage, "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph)
                 : errorKind ? <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
                 : <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
                     renderShellChrome audience="anonymous" previewMode />}
@@ -1006,7 +1007,8 @@ export function StudioWorkspace({
                         ? "Features uses the existing page layout and examples. Section appearance changes do not replace copy, data, or interactions."
                         : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
                           ? "History uses the existing archive and detail layouts. Search, paging, and gallery controls stay native; access rules remain unchanged."
-                          : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
+                          : editorialPage ? "This preview uses the existing public layout. The layout controls do not rewrite published text, dates, or contact details."
+                            : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
               </p>
             )}
             {activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience) && (
@@ -1154,14 +1156,19 @@ export function StudioWorkspace({
                 Preview native fallback layout
               </label>
             )}
-            {!comparePane && Boolean(editorialAnchor) && (
+            {editorialPage && !workingGraph.isSyntheticSandbox && !candidateGraph && (
               <label className="mb-2 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={showNativeEditorial} onChange={event => {
-                  const enabled = event.currentTarget.checked;
-                  setNativeEditorialPreviewByRoute(current => ({ ...current, [activeRouteId]: enabled }));
+                <input type="checkbox" checked={Boolean(editorialCompositionByRoute[activeRouteId])} onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setEditorialCompositionByRoute(current => ({ ...current, [activeRouteId]: checked }));
                 }} />
-                Preview native page layout
+                Show experimental page composition
               </label>
+            )}
+            {editorialPage && !showNativeEditorial && !workingGraph.isSyntheticSandbox && (
+              <p role="status" className="mb-2 text-xs text-amber-300">
+                Composition and simulated states are for testing. They do not replace the native page.
+              </p>
             )}
             {comparePane && !candidateGraph && (
               <div className="mb-2 flex items-center gap-2 text-xs">
@@ -1249,8 +1256,13 @@ export function StudioWorkspace({
                       <div aria-label="Baseline native History page">
                         {renderHistory(comparisonSource, baseline, previewAudience, { width: previewWidth, ...frame })}
                       </div>
+                    ) : showNativeEditorial && editorialPage ? (
+                      <div aria-label="Baseline native editorial page">
+                        {legacyPage(editorialPage, comparisonSource, "anonymous", undefined, previewWidth,
+                          resolveNativeEditorialLayout("published", baseline, editorialPage), baseline, frame)}
+                      </div>
                     ) : legacyComparison ? (
-                      <div inert={originalPage !== "features"}>{originalPage
+                      <div inert={originalPage !== "features" && !editorialPage}>{originalPage
                         ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth,
                             editorialPage ? resolveNativeEditorialLayout("published", baseline, editorialPage) || undefined : undefined)
                         : originalCustom}</div>
@@ -1284,6 +1296,10 @@ export function StudioWorkspace({
                       <div aria-label="Draft native History page">
                         {renderHistory("saved", workingGraph, previewAudience, { width: previewWidth, ...frame })}
                       </div>
+                    ) : showNativeEditorial && editorialPage ? (
+                      <div aria-label="Draft native editorial page">
+                        {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
+                      </div>
                     ) : showNativeError && errorKind ? (
                       <div inert aria-label="Draft native error preview" className="[&>main]:min-h-[600px]">
                         <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
@@ -1305,6 +1321,10 @@ export function StudioWorkspace({
                     />}
                   </div>
                 </div>
+              ) : showNativeEditorial && editorialPage ? (
+                <div aria-label="Native editorial page preview">
+                  {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
+                </div>
               ) : showNativeHistory ? (
                 <div aria-label="Native History page preview">
                   {renderHistory("saved", workingGraph, previewAudience, { width: previewWidth, ...frame })}
@@ -1320,8 +1340,6 @@ export function StudioWorkspace({
                       {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                     </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
                       <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
-                    </div> : showNativeEditorial && editorialPage ? <div inert aria-label="Native editorial layout preview">
-                      {legacyPage(editorialPage, "saved", previewAudience, undefined, previewWidth, editorialDraft || undefined)}
                     </div> : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}

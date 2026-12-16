@@ -19,7 +19,7 @@ import { WebsitePreviewContext } from "./WebsiteBoundary";
 
 export function PublicLayout({ children, readOnlyPreview }: {
   children: ReactNode;
-  readOnlyPreview?: { graph?: SiteGraphDocument; creator?: SessionResponse["creatorProfile"]; currentPath?: string };
+  readOnlyPreview?: { graph?: SiteGraphDocument; creator?: SessionResponse["creatorProfile"]; currentPath?: string; anonymousCreatorMedia?: boolean };
 }) {
   const { site, presentation } = useSitePresentation();
   const chrome = resolveNativePublicShell(readOnlyPreview ? "published" : presentation?.source,
@@ -148,7 +148,7 @@ export function PublicLayout({ children, readOnlyPreview }: {
           />
           </div>
           {site.showCreatorFooter && creator && (
-            <CreatorProfileCard creator={creator} className="justify-self-start sm:justify-self-end" />
+            <CreatorProfileCard creator={creator} anonymousMedia={readOnlyPreview?.anonymousCreatorMedia} className="justify-self-start sm:justify-self-end" />
           )}
         </div>
       </footer>

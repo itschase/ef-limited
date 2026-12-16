@@ -1,3 +1,6 @@
+import type { CreatorProfile } from "@/lib/api";
+import type { SiteContentConfig } from "../../../shared/siteContent";
+import { CreatorContactCard } from "./CreatorContactCard";
 import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
@@ -215,4 +218,21 @@ export function AboutPageSections({
   };
 
   return <>{order.map((key) => key.startsWith("extra:") ? <PublicExtraSections key={key} sections={(about.extraSections || []).filter(item => `extra:${item.id}` === key)} previewMode={previewMode} /> : renderSection(key as AboutSectionKey))}</>;
+}
+
+/** Native About sections and their conditional creator contact footer. */
+export function AboutPageContent({ about, site, creator, nativeLayout, previewMode = false, anonymousCreatorMedia }: {
+  about: AboutPageContentConfig;
+  site: SiteContentConfig;
+  creator?: CreatorProfile;
+  anonymousCreatorMedia?: boolean;
+  nativeLayout?: NativeEditorialLayout;
+  previewMode?: boolean;
+}) {
+  return <>
+    <AboutPageSections about={about} nativeLayout={nativeLayout} previewMode={previewMode} />
+    {site.showCreatorContact && creator && (
+      <CreatorContactCard creator={creator} heading={site.creatorContactHeading} sectionWidth={nativeLayout?.width} previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />
+    )}
+  </>;
 }

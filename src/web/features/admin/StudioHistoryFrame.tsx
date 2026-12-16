@@ -13,14 +13,16 @@ function blockExternalAction(event: MouseEvent<HTMLDivElement>) {
 
 /** The iframe has no network connections; data hooks stay in the owning app.
  * Local filter/gallery interactions are allowed, but links and form sends are not. */
-export function StudioHistoryFrame({ children, site, frame, detail }: {
+export function StudioHistoryFrame({ children, site, frame, detail, title, allowDiscordPublicImages }: {
   children: ReactNode;
   site: SiteContentConfig;
   frame: FrameOptions;
-  detail: boolean;
+  detail?: boolean;
+  title?: string;
+  allowDiscordPublicImages?: boolean;
 }) {
-  return <ResponsivePreview title={detail ? "Native vehicle detail preview" : "Native History page preview"}
-    width={frame.width} height={frame.height} motion={frame.motion} scaleMode={frame.scale} isolated>
+  return <ResponsivePreview title={title ?? (detail ? "Native vehicle detail preview" : "Native History page preview")}
+    width={frame.width} height={frame.height} motion={frame.motion} scaleMode={frame.scale} isolated allowDiscordPublicImages={allowDiscordPublicImages}>
     <WebsitePreviewContext.Provider value={site}>
       <div onClickCapture={blockExternalAction} onAuxClickCapture={blockExternalAction}
         onContextMenuCapture={blockExternalAction}

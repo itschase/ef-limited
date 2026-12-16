@@ -17,7 +17,7 @@ function GitHubMark() {
   );
 }
 
-export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"] }) {
+export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth, anonymousMedia = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"]; anonymousMedia?: boolean }) {
   const headingId = useId();
   const displayName = creator.profile?.globalName || creator.username;
   const discordUrl =
@@ -40,6 +40,8 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
           <div className="absolute inset-0" style={{ backgroundColor: accentColor }} />
           {creator.profile?.bannerUrl && (
             <img
+              crossOrigin={anonymousMedia ? "anonymous" : undefined}
+              referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
               src={creator.profile.bannerUrl}
               alt=""
               className="absolute inset-0 h-full w-full scale-105 object-cover object-center blur-[8px] brightness-[0.38] saturate-75"
@@ -55,6 +57,8 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
               <div className="absolute inset-0" style={{ backgroundColor: accentColor }} />
               {creator.profile?.bannerUrl && (
                 <img
+                  crossOrigin={anonymousMedia ? "anonymous" : undefined}
+                  referrerPolicy={anonymousMedia ? "no-referrer" : undefined}
                   src={creator.profile.bannerUrl}
                   alt=""
                   className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.86] saturate-90"
@@ -66,6 +70,7 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
 
           <div className="relative px-5">
             <DiscordProfileAvatar
+              anonymousMedia={anonymousMedia}
               avatarUrl={creator.avatarUrl}
               decorationUrl={creator.profile?.avatarDecorationUrl}
               alt={displayName}
@@ -84,7 +89,7 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
 
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <BotCreatorBadge />
-              <DiscordPrimaryGuildTag primaryGuild={creator.profile?.primaryGuild} />
+              <DiscordPrimaryGuildTag anonymousMedia={anonymousMedia} primaryGuild={creator.profile?.primaryGuild} />
             </div>
 
             <div className="my-4 border-t border-white/10" />
