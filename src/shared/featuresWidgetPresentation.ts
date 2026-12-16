@@ -62,6 +62,11 @@ type PreviewPresentation<T> =
   | { mode: "blank" }
   | { mode: "override"; template: T };
 
+export function effectiveFeaturesExampleTemplate<T>(choice: PreviewPresentation<T> | undefined, inherited: T): T | undefined {
+  if (choice?.mode === "blank") return undefined;
+  return choice?.mode === "override" ? choice.template : inherited;
+}
+
 export type FeaturesWidgetPresentation = PreviewPresentation<WidgetTemplateConfig>;
 export interface FeaturesTabsPresentation {
   in_stock: PreviewPresentation<AnnouncementTemplate>;

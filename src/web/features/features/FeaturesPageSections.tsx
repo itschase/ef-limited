@@ -192,7 +192,8 @@ export function FeaturesPageSections({
 
   const announcementArtwork = (template: AnnouncementTemplate, soldOut: boolean) =>
     resolveAnnouncementPreviewArtwork(template, latestListing, soldOut, galleryArtwork);
-  const widgetArtwork = resolveWidgetPreviewArtwork(widgetTemplate, listings, galleryArtwork);
+  const showcaseTemplate = widgetShowcase?.mode === "override" ? widgetShowcase.template : widgetTemplate;
+  const widgetArtwork = (template: WidgetTemplateConfig) => resolveWidgetPreviewArtwork(template, listings, galleryArtwork);
   const galleryImages = latestListing?.images || [];
   const safeGalleryIdx =
     galleryImages.length > 0 ? Math.min(galleryIdx, galleryImages.length - 1) : 0;
@@ -424,7 +425,7 @@ export function FeaturesPageSections({
                             )}
                             <WidgetPreviewCard
                               template={widgetPreviewTemplate}
-                              featuredArtworkUrl={widgetArtwork}
+                              featuredArtworkUrl={widgetArtwork(widgetPreviewTemplate)}
                               listings={listings}
                               monitorStatus={monitorStatus}
                               portalOrigin={publicOrigin}
@@ -884,8 +885,8 @@ export function FeaturesPageSections({
                   </div>
                   {widgetShowcase?.mode !== "blank" && <div className="min-w-0 lg:col-span-7">
                     <WidgetPreviewCard
-                      template={widgetShowcase?.mode === "override" ? widgetShowcase.template : widgetTemplate}
-                      featuredArtworkUrl={widgetArtwork}
+                      template={showcaseTemplate}
+                      featuredArtworkUrl={widgetArtwork(showcaseTemplate)}
                       listings={listings}
                       monitorStatus={monitorStatus}
                       portalOrigin={publicOrigin}

@@ -12,7 +12,7 @@ import {
   DEFAULT_SOLD_OUT_TEMPLATE,
   DEFAULT_WIDGET_TEMPLATE,
 } from "../../../shared/presentation";
-import { galleryPreviewRequest } from "../../../shared/galleryPreview";
+import { featuresGalleryPreviewRequest } from "../../../shared/galleryPreview";
 import { publicFeaturesListingsQuery, publicStatusQuery, resolvePublicFeaturesReadState, shouldRefreshPublicFeaturesListings, shouldRefreshPublicPresentation } from "@/lib/publicPageReadState";
 import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { useSession } from "@/features/auth/useAuthActions";
@@ -67,8 +67,11 @@ export function FeaturesPage() {
     presentationData?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
   const widgetTemplate =
     presentationData?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
+  const previewTabs = resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate);
+  const widgetShowcase = resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate);
   const { data: galleryArtwork } = useGalleryPreviewArtwork(
-    galleryPreviewRequest(listings, widgetTemplate, inStockTemplate, soldOutTemplate),
+    readState.isPreviewLoading ? { ids: "", banner: false } :
+      featuresGalleryPreviewRequest(listings, { widget: widgetTemplate, inStock: inStockTemplate, soldOut: soldOutTemplate }, previewTabs, widgetShowcase),
     listingsData?.catalogVersion,
     presentationData?.version,
   );
@@ -114,8 +117,8 @@ export function FeaturesPage() {
         inStockTemplate={inStockTemplate}
         soldOutTemplate={soldOutTemplate}
         widgetTemplate={widgetTemplate}
-        previewTabs={resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate)}
-        widgetShowcase={resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate)}
+        previewTabs={previewTabs}
+        widgetShowcase={widgetShowcase}
         nativePresentation={resolveNativeFeaturesPresentation(presentationData?.source, presentationData?.graph)}
         galleryArtwork={galleryArtwork}
         publicOrigin={publicOrigin}
