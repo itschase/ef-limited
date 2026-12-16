@@ -330,6 +330,13 @@ async function legacyRuntime(browser){
      await frame.locator('dd').getByText('42',{exact:true}).waitFor();
      assert.deepEqual(await signature(frame),baseline,'legacy Compare is same shared page with passive public values');
    }
+   const original=o.page.getByLabel('Original custom page layout',{exact:true});
+   await original.check();
+   const baselineFrame=pair.nth(0).contentFrame();
+   await baselineFrame.getByText(latest.name,{exact:true}).waitFor();
+   await baselineFrame.locator('dd').getByText('42',{exact:true}).waitFor();
+   assert.deepEqual(await signature(baselineFrame),baseline,'optional Original Compare includes exact passive module values and native shell');
+   await original.uncheck();
    await o.page.setViewportSize({width,height:930});
    await go(o.page,savedHref);
    await native.getByText(latest.name,{exact:true}).waitFor();

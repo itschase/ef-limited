@@ -377,13 +377,13 @@ export function StudioWorkspace({
   savedGraph: SiteGraphDocument;
   featureExampleData?: (source: "saved" | "active") => StudioFeatureExampleData;
   legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: ResponsivePreviewWidth, nativeLayout?: NativeEditorialLayout, liveShapeGraph?: SiteGraphDocument, frame?: { scale?: "fit" | "actual"; motion?: "system" | "reduce"; height?: number }) => React.ReactNode;
-  legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved") => React.ReactNode;
+  legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved", frame: StudioHistoryFrame) => React.ReactNode;
   nativeCustomPreview?: (params: { route: RouteManifestEntry; source: "active" | "saved"; graph: SiteGraphDocument;
     frame: StudioHistoryFrame; working?: boolean; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
   nativeHistoryPreview?: (params: { route: StudioHistoryRoute; source: "active" | "saved"; audience: AudienceRole;
     packageId?: string; graph: SiteGraphDocument; frame: StudioHistoryFrame }) => React.ReactNode;
   nativeHomePage?: HomePageContentConfig;
-  onPreviewReadTarget?: (target: { id: string; path: string; builtInKey: RouteManifestEntry["builtInKey"]; releaseCatalog: boolean; publicCustom: boolean; workingDraft: boolean }) => void;
+  onPreviewReadTarget?: (target: { id: string; path: string; builtInKey: RouteManifestEntry["builtInKey"]; releaseCatalog: boolean; publicCustom: boolean; legacyCustomSource?: "active" | "saved"; workingDraft: boolean }) => void;
   onOpenPageFields?: (page: OriginalPage) => void;
   hasPublishedBaseline: boolean;
   workingGraph: SiteGraphDocument;
@@ -658,6 +658,9 @@ export function StudioWorkspace({
     !showHistoryComposition && previewState === "default" && hasAudienceAccess(previewAudience, activeRoute.minAudience));
   const isPublicCustomRead = (route: RouteManifestEntry | undefined) =>
     Boolean(route?.enabled && !route.builtInKey && route.minAudience === "anonymous" && !route.isSyntheticFixture);
+  const legacyCustomSource = comparePane && !workingGraph.isSyntheticSandbox && !baseline.isSyntheticSandbox &&
+    isPublicCustomRead(activeRoute) && isPublicCustomRead(baselineRoute) && legacyComparisonByRoute[activeRouteId]
+    ? (useSaved ? "saved" : "active") : undefined;
   const readPublicCustom = isPublicCustomRead(activeRoute) || (comparePane && isPublicCustomRead(baselineRoute));
   const workingNeedsCatalog = useMemo(() => previewNeedsReleaseCatalog(workingGraph, activeDocument), [workingGraph, activeDocument]);
   const baselineNeedsCatalog = useMemo(() => comparePane && previewNeedsReleaseCatalog(baseline, activePublishedDocument), [comparePane, baseline, activePublishedDocument]);
@@ -670,8 +673,8 @@ export function StudioWorkspace({
     (readBuiltInKey !== "home" || showHomeComposition || previewState !== "default") &&
     (workingReleaseRead || compareReleaseRead));
   useEffect(() => {
-    onPreviewReadTarget?.({ id:readTargetId, path:readTargetPath, builtInKey:readBuiltInKey, publicCustom:readPublicCustom, releaseCatalog:readsReleaseCatalog, workingDraft:dirty });
-  }, [onPreviewReadTarget, readTargetId, readTargetPath, readBuiltInKey, readPublicCustom, readsReleaseCatalog, dirty]);
+    onPreviewReadTarget?.({ id:readTargetId, path:readTargetPath, builtInKey:readBuiltInKey, publicCustom:readPublicCustom, legacyCustomSource, releaseCatalog:readsReleaseCatalog, workingDraft:dirty });
+  }, [onPreviewReadTarget, readTargetId, readTargetPath, readBuiltInKey, readPublicCustom, legacyCustomSource, readsReleaseCatalog, dirty]);
   const selectedNode =
     activeDocument && selectedNodeId ? activeDocument.nodes[selectedNodeId] : undefined;
   const selectionTrail: GraphNode[] = [];
@@ -790,14 +793,17 @@ export function StudioWorkspace({
       : null;
   const comparisonSource = useSaved ? "saved" : "active";
   const originalCustom = comparePane && legacyCustomPage && !workingGraph.isSyntheticSandbox && !baseline.isSyntheticSandbox &&
-    activeRoute?.enabled && baselineRoute?.enabled && activePublishedDocument && !activeRoute.builtInKey && !baselineRoute.builtInKey &&
+    activeRoute && baselineRoute && isPublicCustomRead(activeRoute) && isPublicCustomRead(baselineRoute) && activePublishedDocument &&
     hasAudienceAccess(previewAudience, activeRoute.minAudience) && hasAudienceAccess(previewAudience, baselineRoute.minAudience)
-      ? legacyCustomPage(baselineRoute, comparisonSource)
+      ? legacyCustomPage(baselineRoute, comparisonSource, {
+          width: breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth,
+          scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system",
+        })
       : null;
   const hasOriginalReference = Boolean(originalPage || originalCustom);
   const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
   const framedComparison = Boolean(showNativeFeatures || showNativeHistory || showNativeChangelog || showNativeEditorial || showNativeCustom);
-  const framedLegacyComparison = legacyComparison && (originalPage === "features" || Boolean(editorialPage));
+  const framedLegacyComparison = legacyComparison && (originalPage === "features" || Boolean(editorialPage || originalCustom));
   const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
     ((nativeChangelog && activeRoute.minAudience === "member") ||

@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { IsRestoringProvider, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CreatorProfile, ListingItem } from "@/lib/api";
 import type { FeatureModuleReadState } from "@/components/common/FeatureModule";
 import type { GraphRendererProps } from "@/components/composer/GraphRenderer";
-import { NativeCustomPageView, NativeLegacyCustomContent, resolveNativeCustomPage } from "@/features/pages/EditorialPage";
+import { NativeCustomPageView, resolveNativeCustomPage } from "@/features/pages/EditorialPage";
 import type { AudienceRole, RouteManifestEntry, SiteGraphDocument } from "../../../shared/pageGraph";
 import { projectRecordForAudience } from "../../../shared/dataBindings";
 import type { SiteContentConfig } from "../../../shared/siteContent";
@@ -36,39 +36,6 @@ export function findStudioCustomPageReference(
   if (!slug) return undefined;
   const matches = pages.filter((page) => page.slug === slug);
   return matches.length === 1 ? matches[0] : undefined;
-}
-
-export function StudioCustomPageReference({
-  pages, route,
-}: {
-  pages: readonly EditorialPage[];
-  route: ReferenceRoute;
-}) {
-  // The shared native sections may mount query observers for live modules.
-  // Do not inherit the studio cache or subscribe to (and fetch) those sources.
-  const [queryClient] = useState(() => new QueryClient({
-    defaultOptions: { queries: { enabled: false, retry: false } },
-  }));
-  const page = findStudioCustomPageReference(pages, route);
-  if (!page) return null;
-  if (!page.enabled) return <p role="status">This custom page is hidden in the selected version.</p>;
-  const hasRuntimeSections = page.sections.some((section) => section.enabled && section.kind && section.kind !== "text");
-  return (
-    <>
-      {hasRuntimeSections && (
-        <p role="status" className="text-xs text-muted-foreground">
-          Original layout only. Live module values are not fetched in this comparison.
-        </p>
-      )}
-      <div inert aria-label="Original custom page layout" data-studio-custom-page-reference={page.id}>
-        <QueryClientProvider client={queryClient}>
-          <IsRestoringProvider value={true}>
-          <NativeLegacyCustomContent page={page} previewMode />
-          </IsRestoringProvider>
-        </QueryClientProvider>
-      </div>
-    </>
-  );
 }
 
 type NativeCustomFrameProps = {
