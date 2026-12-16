@@ -52,7 +52,7 @@ export function StockStatusPill({
   isAvailable,
   isRefreshing,
 }: {
-  isAvailable: boolean | null | undefined;
+  isAvailable: boolean;
   isRefreshing?: boolean;
 }) {
   if (isRefreshing) {
@@ -60,14 +60,6 @@ export function StockStatusPill({
       <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1 text-xs font-medium text-zinc-200 backdrop-blur-md">
         <Loader2 className="h-3 w-3 animate-spin text-zinc-300" />
         Refreshing
-      </span>
-    );
-  }
-
-  if (typeof isAvailable !== "boolean") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-zinc-700/60 bg-zinc-900/90 px-3 py-1 text-xs font-medium text-zinc-300 backdrop-blur-md">
-        Status Unknown
       </span>
     );
   }
@@ -241,7 +233,6 @@ export function VehicleCard({
     onInspect(listing);
   };
 
-  const stockKnown = typeof listing.isAvailable === "boolean";
   const slots = readNativeReleaseSlots(releaseSlots);
   const badgeSlot = releaseFields?.badge === false ? "hidden"
     : releaseFields?.media === false && (!slots?.badge || slots.badge === "media") ? "after-title"
@@ -295,7 +286,7 @@ export function VehicleCard({
               <span className="font-mono font-medium text-zinc-200">
                 {listing.lastHttpStatus
                   ? `HTTP ${listing.lastHttpStatus}`
-                  : stockKnown ? "Verified Active" : "Status Unknown"}
+                  : "Verified Active"}
               </span>
             </div>
             <div>
@@ -305,10 +296,10 @@ export function VehicleCard({
               <span
                 className={cn(
                   "font-medium",
-                  !stockKnown ? "text-muted-foreground" : listing.isAvailable ? "text-emerald-400" : "text-red-400"
+                  listing.isAvailable ? "text-emerald-400" : "text-red-400"
                 )}
               >
-                {!stockKnown ? "Status Unknown" : listing.isAvailable ? "Available in Store" : "Sold Out"}
+                {listing.isAvailable ? "Available in Store" : "Sold Out"}
               </span>
             </div>
             <div>
@@ -574,7 +565,7 @@ export function VehicleCard({
           className="mt-5 border-t border-border pt-4"
           onClick={(e) => e.stopPropagation()}
         >
-          {listing.isAvailable === true ? (
+          {listing.isAvailable ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
@@ -610,11 +601,7 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              {stockKnown ? (
-                <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
-              ) : (
-                <span className="text-sm font-semibold text-muted-foreground">Status Unknown</span>
-              )}
+              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a

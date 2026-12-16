@@ -182,14 +182,13 @@ function buildDefaultShells(site: SitePagesConfig["site"]): Record<string, Shell
       name: "Minimal Standalone Shell",
       kind: "minimal",
       headerNodeIds: [],
-      footerNodeIds: ["shell-public-footer"],
+      // Native minimal routes start without public chrome.
+      footerNodeIds: [],
       mobileNavMode: "none",
       stickyHeader: false,
       navigationStyle: "links",
       maxWidth: "standard",
-      nodes: {
-        "shell-minimal-footer": structuredClone(publicNodes["shell-public-footer"]),
-      },
+      nodes: {},
     },
     "shell-blank": {
       id: "shell-blank",

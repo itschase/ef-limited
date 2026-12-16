@@ -1214,3 +1214,28 @@ test("public presentation and legacy status agree on active custom-page visibili
     db.close();
   }
 });
+
+test("minimum error shell stays chrome-free without repairing a legacy orphan into visible content", async () => {
+  const { projectPublicSite, publicSiteView } = await import("../../publicSitePublication");
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  const shell = graph.shells["shell-minimal"];
+  assert.equal(shell.kind, "minimal");
+  assert.deepEqual(shell.headerNodeIds, []);
+  assert.deepEqual(shell.footerNodeIds, []);
+  assert.deepEqual(shell.nodes, {});
+  const nativeRoutes = Object.values(graph.routes).filter(route => route.builtInKey?.startsWith("error_"));
+  assert.equal(nativeRoutes.length, 3);
+  assert.ok(nativeRoutes.every(route => route.shellId === "shell-minimal"));
+  const legacy = structuredClone(graph);
+  legacy.shells["shell-minimal"].footerNodeIds = ["shell-public-footer"];
+  legacy.shells["shell-minimal"].nodes["shell-minimal-footer"] = structuredClone(
+    legacy.shells["shell-public"].nodes["shell-public-footer"],
+  );
+  const next = publicSiteView(projectPublicSite({ ...bundle, graph })).graph;
+  const old = publicSiteView(projectPublicSite({ ...bundle, graph: legacy })).graph;
+  assert.deepEqual(next?.shells["shell-minimal"], old?.shells["shell-minimal"]);
+  assert.deepEqual(next?.errorVariants, old?.errorVariants);
+  assert.deepEqual(legacy.shells["shell-minimal"].footerNodeIds, ["shell-public-footer"]);
+});

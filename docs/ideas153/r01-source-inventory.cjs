@@ -12,7 +12,8 @@ const sorted = entries => [...entries].sort((a,b)=>a[0].localeCompare(b[0]));
 const nodeEntry = ([id, node]) => {
   if (node.id!==id) gaps.push({kind:"node-key-identity",key:id,nodeId:node.id});
   return {id,kind:node.kind,slot:node.slotName,parentId:node.parentId,disposition:node.disposition,
-    presentationOnly:!node.binding&&!node.action,
+    origin:node.originTag,declaresNeitherBindingNorAction:!node.binding&&!node.action,
+    declaredPropNames:Object.keys(node.props??{}).sort(),declaredStyleNames:Object.keys(node.styles??{}).sort(),
     access:node.visibleAudiences,provider:node.binding?.providerId,hasAction:Boolean(node.action)};
 };
 const routes = sorted(Object.entries(graph.routes)).map(([id,route])=>{

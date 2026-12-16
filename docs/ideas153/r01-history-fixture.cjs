@@ -1,4 +1,8 @@
 const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const seal=process.argv.includes('--seal');
+const baselinePath=process.env.EF_HISTORY_BASELINE;
+if(seal&&!baselinePath)throw Error('Specify a fresh EF_HISTORY_BASELINE output before sealing.');
 const {chromium}=require(process.env.PLAYWRIGHT_CORE||'playwright-core');
 const {createDefaultPresentationConfig}=require('../../src/shared/presentation.ts');
 const {migratePresentationToGraph}=require('../../src/shared/graphMigration.ts');
@@ -11,7 +15,14 @@ const detail={id:'8100001',name:'Fixture archive vehicle',description:'Fixture o
 const price={currency:'USD',amount:45.5};
 let graph;
 const errors=[],writes=[],outbound=[];
-async function session(browser,member,width,path){
+async function session(browser,member,width,path,{stale=false,missingStock=false}={}){
+  const record={...detail};
+  if(missingStock) {
+    delete record.isAvailable;
+    delete record.soldOutAt;
+    record.name='Fixture missing stock flag';
+  }
+  const savedAt=1796001000000;
   const ctx=await browser.newContext({viewport:{width,height:950},timezoneId:'UTC',locale:'en-US',
     serviceWorkers:'block',reducedMotion:'reduce'});
   const reads=[];
@@ -22,14 +33,15 @@ async function session(browser,member,width,path){
     if(!p.startsWith('/api/'))return route.continue();
     reads.push(p+url.search);
     if(p==='/api/session')return route.fulfill({json:member?{authenticated:true,user:{id:'123456789012345678',isAdmin:false,username:'Fixture'}}
-      :{authenticated:false,user:null}});
+      :{authenticated:false,user:null,archiveFallback:stale}});
     if(p==='/api/public/presentation')return route.fulfill({json:{source:'published',publicOrigin:origin,
       ...publicSiteView(projectPublicSite({...bundle,graph}))}});
-    if(p==='/api/history')return member?route.fulfill({json:{items:[detail],counts:{all:1,inStock:0,soldOut:1},page:2,totalPages:2,total:1}})
+        if(p==='/api/public/home-listings')return route.fulfill({json:{listings:[record],archiveFallback:stale,archiveSavedAt:savedAt}});
+    if(p==='/api/history')return member?route.fulfill({json:{items:[record],counts:{all:1,inStock:0,soldOut:1},page:2,totalPages:2,total:1}})
       :route.fulfill({status:401,json:{error:'Fixture guest denied'}});
     if(p==='/api/listing-prices')return member?route.fulfill({json:{prices:{[detail.id]:price}}})
       :route.fulfill({status:401,json:{error:'Fixture guest denied'}});
-    if(p==='/api/public/history/'+detail.id)return route.fulfill({json:{ok:true,listing:detail,publicOrigin:origin}});
+    if(p==='/api/public/history/'+detail.id)return route.fulfill({json:{ok:true,listing:record,archiveFallback:stale,archiveSavedAt:savedAt,publicOrigin:origin}});
     if(p.startsWith('/api/public/history/'))return route.fulfill({status:404,json:{error:'Fixture record not found'}});
     return route.fulfill({json:{}});
   });
@@ -56,9 +68,11 @@ const sig=(page,selector='main')=>page.locator(selector).first().evaluate(async 
  try {
   await server.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+  const sealed=baselinePath&&!seal?JSON.parse(fs.readFileSync(baselinePath)):null;
+  const receipts={};
   for(const width of [375,1280]){
    const baseline={},migrated={};
-   for(const [target,migrate] of [[baseline,false],[migrated,true]]){
+   for(const [target,migrate] of (seal?[[baseline,false]]:[[baseline,false],[migrated,true]])){
     graph=migrate?migratePresentationToGraph(bundle):undefined;
     const visitor=await session(browser,false,width,'/history'+filter);
     await visitor.page.getByRole('heading',{name:'Sign In to Continue',exact:true}).waitFor();
@@ -79,8 +93,26 @@ const sig=(page,selector='main')=>page.locator(selector).first().evaluate(async 
     assert.ok(member.reads.some(p=>p.startsWith('/api/history?')&&p.includes('status=sold_out')&&p.includes('q=fixture')));
     target.browse=await sig(member.page);
     await member.ctx.close();
+    const archive=await session(browser,false,width,'/history',{stale:true,missingStock:true});
+    await archive.page.getByText('Showing the saved archive',{exact:true}).waitFor();
+    await archive.page.getByRole('button',{name:'Fixture missing stock flag',exact:true}).waitFor();
+    const readCount=()=>archive.reads.filter(x=>x==='/api/public/home-listings').length;
+    const previous=readCount();
+    await archive.page.getByRole('button',{name:'Retry live history',exact:true}).click();
+    await new Promise(resolve=>setTimeout(resolve,200));
+    assert.ok(readCount()>previous);
+    target.guestArchive=await sig(archive.page);
+    await archive.page.goto(origin+'/history/'+detail.id,{waitUntil:'domcontentloaded'});
+    await archive.page.getByRole('heading',{name:'Fixture missing stock flag',exact:true}).waitFor();
+    await archive.page.getByText('Preview Unavailable',{exact:true}).waitFor();
+    target.archiveDetail=await sig(archive.page);
+    assert.equal(hasProtected(archive.reads),false);
+    await archive.ctx.close();
    }
+   receipts[width]=baseline;
+   if(seal)continue;
    assert.deepEqual(migrated,baseline);
+   if(sealed)assert.deepEqual(JSON.parse(JSON.stringify(migrated)),sealed[width]);
    console.log('PASS unmodified History gate, browse, missing gallery and unknown record at',width);
    const card=graph.documents['doc-history'].nodes['history-listings-item-template'];
    card.props.historyCardBadgePlacement='after-title';
@@ -99,6 +131,7 @@ const sig=(page,selector='main')=>page.locator(selector).first().evaluate(async 
    console.log('PASS published History placement and Back restore at',width);
   }
   assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
+  if(seal){fs.writeFileSync(baselinePath,JSON.stringify(receipts,null,2)+'\n',{flag:'wx'});console.log('Sealed original History states at 375 and 1280.');}
   assert.ok(outbound.every(host=>['cdn.discordapp.com','media.discordapp.net','fixture.invalid'].includes(host)),
     'unrecognized outbound attempted: '+outbound.join(', '));
  } finally {await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
