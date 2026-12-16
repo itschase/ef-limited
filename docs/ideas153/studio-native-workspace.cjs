@@ -51,9 +51,9 @@ const origin = 'http://127.0.0.1:' + port;
     await go();
     await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
 
-    await page.getByLabel('Show Home composition instead of the native page').check();
+    await page.getByLabel('Show experimental Home composition').check();
     await frame.getByText('Evaluation Clock',{exact:true}).waitFor();
-    await page.getByLabel('Show Home composition instead of the native page').uncheck();
+    await page.getByLabel('Show experimental Home composition').uncheck();
     await page.getByRole('button',{name:'Compare',exact:true}).click();
     await page.locator('[aria-label="Baseline native Home page"] main').waitFor();
     await page.locator('[aria-label="Draft native Home page"] main').waitFor();

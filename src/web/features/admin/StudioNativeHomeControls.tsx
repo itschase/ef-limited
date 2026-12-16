@@ -1,0 +1,93 @@
+import { useId, useState } from "react";
+import { Input } from "@/components/ui/input";
+
+export type HomeControlGroup = "hero" | "monitoring" | "cards";
+type Field = {
+  key: string; label: string; options?: readonly string[];
+  numeric?: boolean; maxLength?: number; placeholder?: string;
+};
+const hero: readonly Field[] = [
+  { key: "badgeText", label: "Existing hero badge text", maxLength: 120 },
+  { key: "badgeStyle", label: "Hero badge style", options: ["subtle", "outline", "solid"] },
+  { key: "fontSizePreset", label: "Hero heading size", options: ["compact", "standard", "display"] },
+  { key: "alignment", label: "Hero alignment", options: ["left", "center"] },
+  { key: "spacing", label: "Hero section spacing", options: ["compact", "standard", "spacious"] },
+  { key: "textWeight", label: "Hero heading weight", options: ["semibold", "bold", "extra-bold"] },
+  { key: "gradientStart", label: "Hero gradient start", placeholder: "#112233", maxLength: 7 },
+  { key: "gradientEnd", label: "Hero gradient end", placeholder: "#112233", maxLength: 7 },
+  { key: "gradientAngle", label: "Hero gradient angle in degrees", numeric: true },
+  { key: "highlightColor", label: "Hero text highlight color", placeholder: "#112233", maxLength: 7 },
+];
+const monitoring: readonly Field[] = [
+  { key: "layout", label: "Monitoring layout", options: ["cards", "inline", "stacked"] },
+  { key: "title", label: "Monitoring title", maxLength: 160 },
+  { key: "scheduledLabel", label: "Scheduled check label", maxLength: 160 },
+  { key: "healthy", label: "Healthy status label", maxLength: 160 },
+  { key: "blocked", label: "Blocked status label", maxLength: 160 },
+  { key: "stale", label: "Stale status label", maxLength: 160 },
+  { key: "waiting", label: "Waiting status label", maxLength: 160 },
+  { key: "loading", label: "Loading status label", maxLength: 160 },
+  { key: "refreshing", label: "Refreshing status label", maxLength: 160 },
+  { key: "noCheck", label: "No check recorded label", maxLength: 160 },
+];
+const cards: readonly Field[] = [
+  { key: "homeReleaseMediaFit", label: "Vehicle image fit", options: ["cover", "contain"] },
+  { key: "homeReleaseCardDensity", label: "Release card spacing", options: ["compact", "comfortable"] },
+  { key: "homeReleaseCardSurface", label: "Release card surface", options: ["outline", "muted"] },
+];
+const panels = {
+  hero: { title: "Home hero", fields: hero, help: "Applies to the existing hero only. Hidden elements, links, and animation timing stay as configured." },
+  monitoring: { title: "Home monitoring", fields: monitoring, help: "Labels and layout only. The check cadence, timestamps, availability, and retry behavior are unchanged." },
+  cards: { title: "Home release card appearance", fields: cards, help: "Styles the existing release cards. The carousel, gallery, inspection, and prices keep their native behavior." },
+} as const;
+
+function OverrideField({ id, field, current, onCommit }: {
+  id: string; field: Field; current: unknown; onCommit: (value: string | number | null) => void;
+}) {
+  const stored = typeof current === "string" || typeof current === "number" ? String(current) : "";
+  const [pending, setPending] = useState(stored);
+  const commit = () => {
+    const trimmed = pending.trim();
+    if (trimmed === stored) return;
+    onCommit(!trimmed ? null : field.numeric ? Number(trimmed) : trimmed);
+  };
+  return (
+    <div className="grid gap-1 text-xs">
+      <label htmlFor={id}>{field.label}</label>
+      {field.options ? (
+        <select id={id} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
+          className="w-full rounded-md border border-input bg-background px-2 py-1.5">
+          <option value="">Use current page setting</option>
+          {field.options.map(option => <option key={option} value={option}>{option.replace("-", " ")}</option>)}
+        </select>
+      ) : (
+        <Input id={id} type={field.numeric ? "number" : "text"} min={field.numeric ? 0 : undefined}
+          max={field.numeric ? 360 : undefined} step={field.numeric ? 1 : undefined} maxLength={field.maxLength}
+          placeholder={field.placeholder ?? "Use current page setting"} className="h-8 text-xs"
+          value={pending} onChange={e => setPending(e.currentTarget.value)} onBlur={commit}
+          onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
+      )}
+    </div>
+  );
+}
+
+export function StudioNativeHomeControls({ group, values, onEdit }: {
+  group: HomeControlGroup; values: Readonly<Record<string, unknown>>;
+  onEdit: (key: string, value: string | number | null) => void;
+}) {
+  const uid = useId();
+  const { title, fields, help } = panels[group];
+  return (
+    <details className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+      <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{title}</summary>
+      <fieldset className="mt-2 space-y-2">
+        <legend className="sr-only">{title} settings</legend>
+        <p className="text-xs text-muted-foreground">{help}</p>
+        {fields.map(field => (
+          <OverrideField key={field.key + ":" + String(values[field.key] ?? "")} id={uid + "-" + field.key}
+            field={field} current={values[field.key]} onCommit={value => onEdit(field.key, value)} />
+        ))}
+      </fieldset>
+    </details>
+  );
+}

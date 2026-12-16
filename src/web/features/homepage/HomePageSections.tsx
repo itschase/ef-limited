@@ -1,3 +1,4 @@
+import { applyNativeHomeHero, applyNativeHomeMonitoring, type NativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { homeCommunityInviteOverride, normalizeCommunityInvite } from "../../../shared/platformServer";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 
@@ -70,6 +71,7 @@ function BotHealthBadge({ status, online, offline }: { status: BotStatus; online
 
 export function HomePageSections({
   releasePresentation,
+  nativePresentation,
   homePageCopy,
   siteContent = DEFAULT_SITE_CONTENT,
   heroConfig,
@@ -100,6 +102,7 @@ export function HomePageSections({
   previewReplayNonce = 0,
 }: {
   homePageCopy: HomePageContentConfig;
+  nativePresentation?: NativeHomePresentation;
   releasePresentation?: import("../../../shared/homeReleasePresentation").HomeReleasePresentation;
   siteContent?: SiteContentConfig;
   heroConfig?: HeroConfig;
@@ -136,6 +139,13 @@ export function HomePageSections({
   const spacing = getSpacingClasses(homePageCopy.spacingPreset);
   const alignment = getHeaderAlignmentClasses(homePageCopy.sectionAlignment);
   const surfaceCls = getSurfaceCardClass(homePageCopy.surfaceStyle);
+  const heroAlignmentValue = nativePresentation?.hero?.alignment ?? homePageCopy.sectionAlignment;
+  const heroAlignment = getHeaderAlignmentClasses(heroAlignmentValue);
+  const heroSpacing = getSpacingClasses(nativePresentation?.hero?.spacing ?? homePageCopy.spacingPreset);
+  const heroBadgeStyle = nativePresentation?.hero?.badgeStyle ?? homePageCopy.heroBadgeStyle;
+  const heroBadgeText = nativePresentation?.hero?.badgeText ?? homePageCopy.badgeText;
+  const displayHeroConfig = applyNativeHomeHero(heroConfig, nativePresentation?.hero);
+  const telemetrySettings = applyNativeHomeMonitoring(site.monitoring, nativePresentation?.monitoring);
 
   const recentLimit = releasePresentation?.limit ?? (
     typeof homePageCopy.listingsLimit === "number" && homePageCopy.listingsLimit > 0
@@ -176,7 +186,7 @@ export function HomePageSections({
   };
 
   const order = orderedPageSections(builtinOrder, homePageCopy.extraSections);
-  const renderTelemetryGrid = (withTopBorder: boolean) => <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}><MonitoringDisplay settings={site.monitoring} state={isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state} intervalMs={scheduledIntervalMs} lastCheckedAt={lastCheckedAt} lastSuccessAt={lastVerifiedSuccessAt} pending={historyPending} refreshing={isStatusFetching} showScheduled={homePageCopy.showScheduledCheck !== false} scheduledLabel={homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} /></div>;
+  const renderTelemetryGrid = (withTopBorder: boolean) => <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}><MonitoringDisplay settings={telemetrySettings} state={isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state} intervalMs={scheduledIntervalMs} lastCheckedAt={lastCheckedAt} lastSuccessAt={lastVerifiedSuccessAt} pending={historyPending} refreshing={isStatusFetching} showScheduled={homePageCopy.showScheduledCheck !== false} scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} /></div>;
 
   // Pair hero + telemetry seamlessly when telemetry immediately follows hero in sectionOrder
   const heroIdx = order.indexOf("hero");
@@ -194,33 +204,34 @@ export function HomePageSections({
               key="hero"
               className="relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background"
             >
-              <HeroBackdrop config={heroConfig} />
+              <HeroBackdrop config={displayHeroConfig} />
 
               <div
                 className={cn(
                   "relative mx-auto max-w-4xl px-4 sm:px-6 lg:px-8",
-                  spacing.heroPadding,
-                  alignment.container
+                  heroSpacing.heroPadding,
+                  heroAlignment.container
                 )}
               >
                 {homePageCopy.showHeroBadge !== false && Boolean(homePageCopy.badgeText) && <div
                   className={cn(
                     "mb-4 flex",
-                    homePageCopy.sectionAlignment === "left" ? "justify-start" : "justify-center"
+                    heroAlignmentValue === "left" ? "justify-start" : "justify-center"
                   )}
                 >
-                  <span className={cn("inline-flex max-w-full items-center gap-2 rounded-full border border-border px-3.5 py-1 text-xs font-medium", homePageCopy.heroBadgeStyle === "solid" ? "bg-zinc-200 text-zinc-950" : homePageCopy.heroBadgeStyle === "outline" ? "bg-transparent text-zinc-300" : "bg-card/80 text-zinc-300")}><SiteIcon name={homePageCopy.heroBadgeIcon || "none"} className="h-3.5 w-3.5 shrink-0" />
-                    {homePageCopy.badgeText}
+                  <span className={cn("inline-flex max-w-full items-center gap-2 rounded-full border border-border px-3.5 py-1 text-xs font-medium", heroBadgeStyle === "solid" ? "bg-zinc-200 text-zinc-950" : heroBadgeStyle === "outline" ? "bg-transparent text-zinc-300" : "bg-card/80 text-zinc-300")}><SiteIcon name={homePageCopy.heroBadgeIcon || "none"} className="h-3.5 w-3.5 shrink-0" />
+                    {heroBadgeText}
                   </span>
                 </div>}
 
                 <AnimatedHero
-                  config={heroConfig}
+                  config={displayHeroConfig}
+                  alignment={nativePresentation?.hero?.alignment}
                   previewIndex={previewHeroSelection}
                   replayNonce={previewReplayNonce}
                 />
 
-                <div className={cn("mt-8 flex flex-wrap items-center gap-3", alignment.ctaRow)}>
+                <div className={cn("mt-8 flex flex-wrap items-center gap-3", heroAlignment.ctaRow)}>
                   {previewMode ? (
                     <>
                       {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
@@ -417,6 +428,7 @@ export function HomePageSections({
                           previewMode={previewMode}
                           listing={car}
                           releaseFields={releasePresentation?.cardFields}
+                          releaseStyle={releasePresentation?.cardStyle}
                           isRefreshing={false}
                           onInspect={previewMode ? undefined : onInspectListing}
                           editImagesHref={

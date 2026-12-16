@@ -35,6 +35,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
 import { HomePageSections } from "./HomePageSections";
 
@@ -134,6 +135,7 @@ export function HomePage() {
   return (
     <PublicLayout>
       <HomePageSections
+        nativePresentation={resolveNativeHomePresentation(presentationData?.source, presentationData?.graph)}
         releasePresentation={resolveHomeReleasePresentation(presentationData?.source, presentationData?.graph)}
         homePageCopy={homePageCopy}
         communityJoinUrl={presentationData?.joinUrl}

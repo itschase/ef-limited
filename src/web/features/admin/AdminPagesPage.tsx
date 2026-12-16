@@ -41,6 +41,7 @@ import {
   AboutPageContentConfig,
   AboutSectionKey,
   apiFetch,
+  fetchPublicHeartbeat,
   EditableFeatureCard,
   EditableTextSection,
   FeaturesPageContentConfig,
@@ -90,6 +91,7 @@ import { homeListingsQuery } from "@/lib/homeListings";
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
+import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
 import { CreatorContactCard } from "@/features/about/CreatorContactCard";
@@ -657,7 +659,15 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     window.history.replaceState(window.history.state, "", path);
   }
   const { presentation: livePresentation } = useSitePresentation();
-  const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: editorMode === "studio" });
+  const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
+  const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
+  const { data: homeHeartbeat } = useQuery({
+    queryKey: ["public-status"],
+    queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
+    enabled: shouldReadNativeHome,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
   const [activeTab, setActiveTab] = useState<PageTabKey>(() => {
     const requested = new URLSearchParams(window.location.search).get("editor");
     if (requested && requested in TAB_LABELS) return requested as PageTabKey;
@@ -1601,12 +1611,17 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     : <PublicLayout>
                       <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
                         releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
+                        nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
                         communityJoinUrl={livePresentation?.joinUrl}
                         heroConfig={bundle.hero} listings={homeListings?.listings ?? listingsData?.listings ?? []}
                         archiveFallback={homeListings?.archiveFallback}
-                        botStatus={listingsData?.botStatus} monitorHealth={listingsData?.monitorHealth}
-                        scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
-                        lastCheckedAt={listingsData?.lastCheckedAt} lastVerifiedSuccessAt={listingsData?.lastSuccessAt}
+                        archiveSavedAt={homeListings?.archiveSavedAt}
+                        botStatus={homeHeartbeat?.botStatus ?? listingsData?.botStatus}
+                        monitorHealth={homeHeartbeat?.monitorHealth ?? listingsData?.monitorHealth}
+                        historyPending={homeHeartbeat?.historyPending}
+                        scheduledIntervalMs={homeHeartbeat?.scheduledIntervalMs ?? getStoreCheckIntervalMs(bundle.pages.site)}
+                        lastCheckedAt={homeHeartbeat?.lastCheckedAt ?? listingsData?.lastCheckedAt}
+                        lastVerifiedSuccessAt={homeHeartbeat?.lastSuccessAt ?? listingsData?.lastSuccessAt}
                         isAuthenticated={audience !== "anonymous"} previewMode />
                     </PublicLayout>}
                   </WebsiteBoundary>

@@ -2,7 +2,8 @@ import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout, type NativeError
 import type { ErrorDocVariant } from "./pageGraph";
 import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
 import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
-import { HOME_RELEASE_DOCUMENT, homeReleaseDeletionMarker } from "./homeReleasePresentation";
+import { HOME_RELEASE_DOCUMENT, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
+import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
 import type {
@@ -1129,6 +1130,56 @@ export function executeSetNativeErrorLayout(
   else delete node.props.nativeErrorLayout;
   return makeCommandResult("Edit HTTP " + graph.errorVariants[kind].httpStatus + " fallback layout", documentId, graph, next,
     [node.id], [documentId], selectedNodeId, selectedNodeId);
+}
+
+export function getStudioNativeHomeAnchor(graph: SiteGraphDocument, group: "hero" | "monitoring" | "cards") {
+  return group === "cards" ? getHomeReleaseCardTemplate(graph) : getNativeHomePresentationAnchor(graph, group);
+}
+
+const nativeHomeFields = {
+  hero: ["badgeText", "badgeStyle", "fontSizePreset", "gradientStart", "gradientEnd", "gradientAngle", "textWeight", "highlightColor", "alignment", "spacing"],
+  monitoring: ["layout", "title", "scheduledLabel", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"],
+  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseCardSurface"],
+} as const;
+
+/** A layout command scoped to the existing public Home owners; never changes content ownership or actions. */
+export function executeSetNativeHomePresentation(graph: SiteGraphDocument, params: {
+  group: keyof typeof nativeHomeFields;
+  field: string;
+  value: string | number | null;
+  selectedNodeId?: string | null;
+}): CommandResult {
+  const { group, field, value, selectedNodeId = null } = params;
+  if (!Object.hasOwn(nativeHomeFields, group) || !(nativeHomeFields[group] as readonly string[]).includes(field)) {
+    return { ok: false, graph, selectedNodeId, error: "Unsupported Home presentation field." };
+  }
+  const anchor = getStudioNativeHomeAnchor(graph, group);
+  if (!anchor) return { ok: false, graph, selectedNodeId, error: "The native Home element is not available in this draft." };
+  const prop = group === "cards" ? undefined : nativeHomePresentationAnchors[group].prop;
+  const sanitizer = (input: unknown): Record<string, unknown> => ({
+    ...(group === "hero" ? sanitizeNativeHomeHero(input)
+      : group === "monitoring" ? sanitizeNativeHomeMonitoring(input)
+        : sanitizeHomeReleaseCardStyleProps(input && typeof input === "object" && !Array.isArray(input) ? input as GraphNode["props"] : {})),
+  });
+  const current = sanitizer(prop ? anchor.props[prop] : anchor.props);
+  const edited = value === null ? {} : sanitizer({ [field]: value });
+  if (value !== null && !Object.hasOwn(edited, field)) {
+    return { ok: false, graph, selectedNodeId, error: "Choose a supported Home presentation value." };
+  }
+  if (current[field] === edited[field]) return { ok: true, graph, selectedNodeId };
+  const next = cloneGraph(graph);
+  const node = next.documents[HOME_RELEASE_DOCUMENT].nodes[anchor.id];
+  if (!prop) {
+    if (value === null) delete node.props[field];
+    else node.props[field] = edited[field];
+  } else {
+    const patch = { ...current, ...edited };
+    if (value === null) delete patch[field];
+    if (Object.keys(patch).length) node.props[prop] = patch;
+    else delete node.props[prop];
+  }
+  return makeCommandResult("Edit Home " + group + " appearance", HOME_RELEASE_DOCUMENT, graph, next,
+    [anchor.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
 }
 
 export function executeUpdateNode(
