@@ -1,3 +1,4 @@
+import type { NativeFeaturesPresentation, NativeFeaturesPresentationKind } from "../../../shared/nativeFeaturesPresentation";
 import type { FeaturesTabsPresentation, FeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { resolveAnnouncementPreviewArtwork, resolveWidgetPreviewArtwork, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
@@ -116,6 +117,8 @@ export function FeaturesPageSections({
   isPreviewLoading = false,
   galleryArtwork,
   previewMode = false,
+  nativePresentation,
+  showReadOnlyLinks = false,
 }: {
   featuresCopy: FeaturesPageContentConfig;
   scheduledIntervalMs?: number;
@@ -131,6 +134,8 @@ export function FeaturesPageSections({
   isPreviewLoading?: boolean;
   galleryArtwork?: GalleryPreviewArtwork;
   previewMode?: boolean;
+  nativePresentation?: NativeFeaturesPresentation;
+  showReadOnlyLinks?: boolean;
 }) {
   type PreviewTab = keyof FeaturesTabsPresentation;
   const [requestedPreviewTab, setPreviewTab] = useState<PreviewTab>("in_stock");
@@ -142,7 +147,17 @@ export function FeaturesPageSections({
   const widgetPreviewTemplate = previewTabs?.widget.mode === "override" ? previewTabs.widget.template : widgetTemplate;
   const [galleryIdx, setGalleryIdx] = useState(0);
 
-  const spacing = getSpacingClasses(featuresCopy.spacingPreset);
+  const sectionLayout = (key: NativeFeaturesPresentationKind, base: string, padding: "heroPadding" | "sectionPadding" = "sectionPadding") => {
+    const appearance = nativePresentation?.[key];
+    const width = appearance?.width === "narrow" ? "max-w-5xl" :
+      appearance?.width === "standard" ? "max-w-7xl" :
+      appearance?.width === "wide" ? "max-w-none" : undefined;
+    return cn(base, getSpacingClasses(appearance?.spacing ?? featuresCopy.spacingPreset)[padding], width);
+  };
+  const sectionSurface = (key: NativeFeaturesPresentationKind, base: string) => {
+    const surface = nativePresentation?.[key]?.surface;
+    return cn(base, surface === "plain" ? "bg-background" : surface === "muted" ? "bg-zinc-950/75" : undefined);
+  };
   const alignment = getHeaderAlignmentClasses(featuresCopy.sectionAlignment);
   const surfaceCls = getSurfaceCardClass(featuresCopy.surfaceStyle);
 
@@ -218,7 +233,7 @@ export function FeaturesPageSections({
           return (
             <section
               key="header"
-              className="relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background"
+              className={sectionSurface("header", "relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background")}
             >
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
                 <div className="absolute -top-28 left-1/2 h-[420px] w-full max-w-[720px] -translate-x-1/2 rounded-full bg-gradient-to-tr from-emerald-500/10 via-zinc-700/15 to-transparent blur-[140px] opacity-70" />
@@ -226,8 +241,7 @@ export function FeaturesPageSections({
 
               <div
                 className={cn(
-                  "relative mx-auto max-w-5xl px-4 sm:px-6 lg:px-8",
-                  spacing.heroPadding,
+                  sectionLayout("header", "relative mx-auto max-w-5xl px-4 sm:px-6 lg:px-8", "heroPadding"),
                   alignment.container
                 )}
               >
@@ -294,9 +308,9 @@ export function FeaturesPageSections({
             <section
               key="previews"
               id={previewMode ? undefined : "discord-showcase"}
-              className="scroll-mt-20 border-b border-border bg-zinc-950/75"
+              className={sectionSurface("previews", "scroll-mt-20 border-b border-border bg-zinc-950/75")}
             >
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+              <div className={sectionLayout("previews", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                   <div className="max-w-2xl">
                     {(featuresCopy.sectionText?.["features-text-1"] ?? "Live Discord Notification Preview") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-1"] ?? "Live Discord Notification Preview"}</p>)}
@@ -527,8 +541,8 @@ export function FeaturesPageSections({
         if (sectionKey === "workflow") {
           if (featuresCopy.showWorkflow === false || visibleWorkflowSteps.length === 0) return null;
           return (
-            <section key="workflow" className="border-b border-border bg-background">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="workflow" className={sectionSurface("workflow", "border-b border-border bg-background")}>
+              <div className={sectionLayout("workflow", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className={cn("max-w-2xl", featuresCopy.sectionAlignment === "center" && "mx-auto text-center")}>
                   {(featuresCopy.sectionText?.["features-text-6"] ?? "In-Place Lifecycle Tracking") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-6"] ?? "In-Place Lifecycle Tracking"}</p>)}
                   <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -609,8 +623,8 @@ export function FeaturesPageSections({
         if (sectionKey === "metadata_demo") {
           if (featuresCopy.showMetadataDemo === false) return null;
           return (
-            <section key="metadata_demo" className="border-b border-border bg-zinc-950/75">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="metadata_demo" className={sectionSurface("metadata_demo", "border-b border-border bg-zinc-950/75")}>
+              <div className={sectionLayout("metadata_demo", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="max-w-2xl">
                   {(featuresCopy.sectionText?.["features-text-7"] ?? "Metadata Normalization") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-7"] ?? "Metadata Normalization"}</p>)}
                   {(featuresCopy.sectionText?.["features-text-8"] ?? "Detailed Listings Without the Clutter") && (<h2 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">{featuresCopy.sectionText?.["features-text-8"] ?? "Detailed Listings Without the Clutter"}</h2>)}
@@ -641,7 +655,12 @@ export function FeaturesPageSections({
 
                       <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
                         <span>Source URL preserved intact</span>
-                        {!previewMode && (
+                        {previewMode ? showReadOnlyLinks && (
+                          <span role="link" aria-disabled="true" className="inline-flex items-center gap-1 text-zinc-200">
+                            Open Store Page
+                            <ExternalLink className="h-3 w-3" />
+                          </span>
+                        ) : (
                           <a
                             href={
                               safeExternalUrl(latestPresentation.source.url) ||
@@ -731,8 +750,8 @@ export function FeaturesPageSections({
         if (sectionKey === "galleries") {
           if (featuresCopy.showGalleries === false) return null;
           return (
-            <section key="galleries" className="border-b border-border bg-background">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="galleries" className={sectionSurface("galleries", "border-b border-border bg-background")}>
+              <div className={sectionLayout("galleries", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid items-center gap-10 lg:grid-cols-12">
                   <div className="space-y-4 lg:col-span-5">
                     {(featuresCopy.sectionText?.["features-text-12"] ?? "Archived R2 Galleries") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-12"] ?? "Archived R2 Galleries"}</p>)}
@@ -853,8 +872,8 @@ export function FeaturesPageSections({
         if (sectionKey === "widget_showcase") {
           if (featuresCopy.showWidgetShowcase === false) return null;
           return (
-            <section key="widget_showcase" className="border-b border-border bg-zinc-950/75">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="widget_showcase" className={sectionSurface("widget_showcase", "border-b border-border bg-zinc-950/75")}>
+              <div className={sectionLayout("widget_showcase", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid items-start gap-10 lg:grid-cols-12">
                   <div className="space-y-5 lg:col-span-5">
                     <div>
@@ -881,8 +900,8 @@ export function FeaturesPageSections({
         if (sectionKey === "archive_showcase") {
           if (featuresCopy.showArchiveShowcase === false) return null;
           return (
-            <section key="archive_showcase" className="border-b border-border bg-background">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="archive_showcase" className={sectionSurface("archive_showcase", "border-b border-border bg-background")}>
+              <div className={sectionLayout("archive_showcase", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div className="max-w-2xl">
                     {(featuresCopy.sectionText?.["features-text-19"] ?? "Permanent Archive") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-19"] ?? "Permanent Archive"}</p>)}
@@ -890,7 +909,13 @@ export function FeaturesPageSections({
                     {(featuresCopy.sectionText?.["features-text-21"] ?? "Every discovered limited vehicle, its detection and sold-out timestamps, extracted attributes, and R2 photo gallery remain searchable—even after Everfall retires store links.") && (<p className="mt-2 text-sm leading-relaxed text-muted-foreground">{featuresCopy.sectionText?.["features-text-21"] ?? "Every discovered limited vehicle, its detection and sold-out timestamps, extracted attributes, and R2 photo gallery remain searchable—even after Everfall retires store links."}</p>)}
                   </div>
 
-                  {!previewMode && (
+                  {previewMode ? showReadOnlyLinks && (
+                    <span role="link" aria-disabled="true" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-4 py-2.5 text-xs font-semibold text-zinc-100">
+                      <History className="h-4 w-4" />
+                      Explore Drop History
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  ) : (
                     <Link
                       to="/history"
                       className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-4 py-2.5 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-white"
@@ -923,8 +948,8 @@ export function FeaturesPageSections({
         if (sectionKey === "server_controls") {
           if (featuresCopy.showServerControls === false) return null;
           return (
-            <section key="server_controls" className="border-b border-border bg-zinc-950/75">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="server_controls" className={sectionSurface("server_controls", "border-b border-border bg-zinc-950/75")}>
+              <div className={sectionLayout("server_controls", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="max-w-2xl">
                   {(featuresCopy.sectionText?.["features-text-24"] ?? "Server Administration & Isolation") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-24"] ?? "Server Administration & Isolation"}</p>)}
                   {(featuresCopy.sectionText?.["features-text-25"] ?? "Configured for Your Server") && (<h2 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">{featuresCopy.sectionText?.["features-text-25"] ?? "Configured for Your Server"}</h2>)}
@@ -960,8 +985,8 @@ export function FeaturesPageSections({
             return null;
           }
           return (
-            <section key="capabilities" className="border-b border-border bg-background">
-              <div className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+            <section key="capabilities" className={sectionSurface("capabilities", "border-b border-border bg-background")}>
+              <div className={sectionLayout("capabilities", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid gap-10 lg:grid-cols-12">
                   <div className="space-y-4 lg:col-span-4">
                     {(featuresCopy.sectionText?.["features-text-27"] ?? "Built for Reliability") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-27"] ?? "Built for Reliability"}</p>)}
@@ -1030,7 +1055,7 @@ export function FeaturesPageSections({
           return (
             <section
               key="slash_commands"
-              className={cn("mx-auto max-w-7xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}
+              className={sectionSurface("slash_commands", sectionLayout("slash_commands", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8"))}
             >
               <SlashCommandsSection
                 variant="detailed"
@@ -1044,11 +1069,10 @@ export function FeaturesPageSections({
         if (sectionKey === "cta") {
           if (featuresCopy.showCta === false) return null;
           return (
-            <section key="cta" className="border-t border-border bg-zinc-950">
+            <section key="cta" className={sectionSurface("cta", "border-t border-border bg-zinc-950")}>
               <div
                 className={cn(
-                  "mx-auto max-w-4xl px-4 sm:px-6 lg:px-8",
-                  spacing.sectionPadding,
+                  sectionLayout("cta", "mx-auto max-w-4xl px-4 sm:px-6 lg:px-8"),
                   alignment.container
                 )}
               >

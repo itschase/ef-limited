@@ -91,6 +91,8 @@ import { homeListingsQuery } from "@/lib/homeListings";
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
+import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
+import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeaturesPresentation";
 import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
@@ -660,11 +662,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   }
   const { presentation: livePresentation } = useSitePresentation();
   const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
+  const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
   const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
   const { data: homeHeartbeat } = useQuery({
     queryKey: ["public-status"],
     queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
-    enabled: shouldReadNativeHome,
+    enabled: shouldReadNativeHome || shouldReadFeatures,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
@@ -745,10 +748,21 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     return active?.graph ? upgradeStudioFeatureExamples(active.graph) : (active ? migratePresentationToGraph(active) : undefined);
   }, [presentationRes?.activeBundle]);
 
+  const featuresArtworkRequest = (bundle: NonNullable<typeof presentationRes>["activeBundle"] | undefined) =>
+    shouldReadFeatures && bundle ? galleryPreviewRequest(listingsData?.listings ?? [],
+      bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE,
+      bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE,
+      bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE) : { ids: "", banner: false };
+  const featuresArtworkVersion = livePresentation?.version ?? presentationRes?.publication?.active?.version;
+  const { data: draftFeaturesArtwork } = useGalleryPreviewArtwork(
+    featuresArtworkRequest(presentationRes?.bundle), listingsData?.catalogVersion, featuresArtworkVersion);
+  const { data: activeFeaturesArtwork } = useGalleryPreviewArtwork(
+    featuresArtworkRequest(presentationRes?.activeBundle), listingsData?.catalogVersion, featuresArtworkVersion);
+
   const featureExampleData = (source: "saved" | "active") => {
     const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
     const listings = listingsData?.listings ?? [];
-    const origin = typeof window === "undefined" ? undefined : window.location.origin;
+    const origin = livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin);
     const widget = bundle?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
     const inStock = bundle?.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
     const soldOut = bundle?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
@@ -1559,20 +1573,14 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                   </WebsiteBoundary>
                 </WebsitePreviewContext.Provider>;
               }}
-              legacyPage={(page, source, audience, focusSection, viewportWidth, nativeLayout, liveShapeGraph) => {
+              legacyPage={(page, source, audience, focusSection, viewportWidth, nativeLayout, liveShapeGraph, frame) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
                 const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
                 const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
-                const featuresListings = listingsData?.listings || [];
-                const activeVersion = presentationRes?.publication?.active?.version;
-                const artwork = page === "features" && source === "active" && activeVersion !== undefined
-                  ? galleryPreviewRequest(featuresListings, widget, inStock, soldOut)
-                  : undefined;
-                const cachedArtwork = artwork ? queryClient.getQueryData<GalleryPreviewArtwork>(
-                  ["public-gallery-artwork", artwork.ids, artwork.banner, listingsData?.catalogVersion, activeVersion],
-                ) : undefined;
+                const featuresGraph = liveShapeGraph ?? bundle.graph;
+                const featuresArtwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
                 return <WebsitePreviewContext.Provider value={bundle.pages.site}>
                   <WebsiteBoundary>
                     {page === "about" ? <>
@@ -1590,11 +1598,16 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         widgetTemplate={widget}
                         widgetShowcase={resolveFeaturesWidgetPresentation("published", liveShapeGraph ?? bundle.graph, widget)}
                         previewTabs={resolveFeaturesTabsPresentation("published", liveShapeGraph ?? bundle.graph, inStock, soldOut, widget)}
-                        monitorStatus={listingsData?.monitorStatus || null}
-                        publicOrigin={typeof window === "undefined" ? undefined : window.location.origin}
+                        nativePresentation={resolveNativeFeaturesPresentation("published", featuresGraph)}
+                        monitorStatus={homeHeartbeat?.monitorStatus || listingsData?.monitorStatus || null}
+                        shell={{ graph: featuresGraph, creator: legalPreviewSession?.creatorProfile }}
+                        publicOrigin={livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin)}
                         focusSection={focusSection}
                         viewportWidth={viewportWidth}
-                        galleryArtwork={cachedArtwork}
+                        viewportHeight={frame?.height}
+                        viewportScale={frame?.scale}
+                        viewportMotion={frame?.motion}
+                        galleryArtwork={featuresArtwork}
                       />
                     : page === "terms" || page === "privacy" ? <StudioLegalReference
                         kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile} nativeLayout={nativeLayout}

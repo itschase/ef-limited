@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resolveListingPresentation } from "../features";
 import { getStudioLocalMediaPath, projectStudioFeatureListings, projectStudioGalleryArtwork } from "../studioFeaturePreviewData";
 
 test("Features draft accepts known local images and only approved absolute origin URLs", () => {
@@ -28,6 +29,21 @@ test("Features example projection preserves labels and stock without private ext
   assert.equal(example.url, "/history/12415");
   assert.ok(!("price" in example));
   assert.ok(!("guildId" in example));
+
+  const source = { id: listing.id, name: listing.name, description: listing.description, images: listing.images };
+  const override = {
+    listingId: listing.id, updatedAt: 1777777777, updatedBy: "private account",
+    shortDescription: "Custom public summary", hiddenFeatureKeys: ["custom_sound"],
+    featuresOverride: [{ key: "custom_livery", label: "Livery option", value: "6", icon: "star" as const,
+      priority: 10, source: "admin" as const, visibleOn: ["widget" as const] }],
+  };
+  const [authored] = projectStudioFeatureListings([{ ...listing, presentation: resolveListingPresentation(source, override) }]);
+  assert.equal(authored.presentation?.override?.shortDescription, override.shortDescription);
+  assert.equal(authored.presentation?.override?.featuresOverride?.[0].label, "Livery option");
+  assert.deepEqual(authored.presentation?.override?.featuresOverride?.[0].visibleOn, ["widget"]);
+  assert.deepEqual(authored.presentation?.override?.hiddenFeatureKeys, ["custom_sound"]);
+  assert.equal(authored.presentation?.override?.updatedAt, 0);
+  assert.equal(authored.presentation?.override && "updatedBy" in authored.presentation.override, false);
   assert.deepEqual(projectStudioGalleryArtwork({
     banner: "https://elsewhere.test/thumb.png",
     widget: { 12415: { url: "/icon.webp", slot: 0 }, unrelated: { url: "/icon.webp", slot: 0 } },

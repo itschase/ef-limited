@@ -3,6 +3,7 @@ import type { ErrorDocVariant } from "./pageGraph";
 import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
 import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
 import { HOME_RELEASE_DOCUMENT, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
+import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
@@ -1180,6 +1181,35 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
   }
   return makeCommandResult("Edit Home " + group + " appearance", HOME_RELEASE_DOCUMENT, graph, next,
     [anchor.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
+}
+
+/** A scoped visual edit; native Features remains the owner of copy and all interactions. */
+export function executeSetNativeFeaturesAppearance(graph: SiteGraphDocument, params: {
+  section: NativeFeaturesPresentationKind;
+  field: keyof NativeFeaturesSectionAppearance;
+  value: string | null;
+  selectedNodeId?: string | null;
+}): CommandResult {
+  const { section, field, value, selectedNodeId = null } = params;
+  if (!(field === "width" || field === "spacing" || field === "surface")) {
+    return { ok: false, graph, selectedNodeId, error: "Unsupported Features appearance field." };
+  }
+  const anchor = getNativeFeaturesPresentationAnchor(graph, section);
+  if (!anchor) return { ok: false, graph, selectedNodeId, error: "The native Features section is not available in this draft." };
+  const current = sanitizeNativeFeaturesSectionAppearance(anchor.props.nativeFeaturesAppearance) ?? {};
+  const edited = value === null ? {} : sanitizeNativeFeaturesSectionAppearance({ [field]: value });
+  if (value !== null && !Object.hasOwn(edited ?? {}, field)) {
+    return { ok: false, graph, selectedNodeId, error: "Choose a supported Features appearance value." };
+  }
+  if (current[field] === edited?.[field]) return { ok: true, graph, selectedNodeId };
+  const next = cloneGraph(graph);
+  const patch = { ...current, ...edited };
+  if (value === null) delete patch[field];
+  const target = next.documents["doc-features"].nodes[anchor.id];
+  if (Object.keys(patch).length) target.props.nativeFeaturesAppearance = patch;
+  else delete target.props.nativeFeaturesAppearance;
+  return makeCommandResult("Edit Features section appearance", "doc-features", graph, next,
+    [anchor.id], ["doc-features"], selectedNodeId, selectedNodeId);
 }
 
 export function executeUpdateNode(

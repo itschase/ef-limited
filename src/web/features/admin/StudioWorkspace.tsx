@@ -45,6 +45,7 @@ import {
   executeUpdateNode,
   executeSetNativeEditorialLayout,
   executeSetNativeHomePresentation,
+  executeSetNativeFeaturesAppearance,
   getStudioNativeHomeAnchor,
   executeSetNativeErrorLayout,
   executeWrapNodes,
@@ -60,6 +61,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StudioOutlineTree } from "./StudioOutlineTree";
 import { StudioEditorialLayoutControls, StudioNativeLayoutControls } from "./StudioEditorialLayoutControls";
+import { StudioNativeFeaturesControls } from "./StudioNativeFeaturesControls";
 import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
 import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
 import { sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
@@ -208,7 +210,7 @@ export function StudioWorkspace({
   publishedGraph: SiteGraphDocument;
   savedGraph: SiteGraphDocument;
   featureExampleData?: (source: "saved" | "active") => StudioFeatureExampleData;
-  legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: ResponsivePreviewWidth, nativeLayout?: NativeEditorialLayout, liveShapeGraph?: SiteGraphDocument) => React.ReactNode;
+  legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: ResponsivePreviewWidth, nativeLayout?: NativeEditorialLayout, liveShapeGraph?: SiteGraphDocument, frame?: { scale?: "fit" | "actual"; motion?: "system" | "reduce"; height?: number }) => React.ReactNode;
   legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved") => React.ReactNode;
   onOpenPageFields?: (page: OriginalPage) => void;
   hasPublishedBaseline: boolean;
@@ -241,6 +243,7 @@ export function StudioWorkspace({
   const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>("desktop");
   const [comparePane, setComparePane] = useState(false);
   const [showHomeComposition, setShowHomeComposition] = useState(false);
+  const [showFeaturesComposition, setShowFeaturesComposition] = useState(false);
   const [upgradeReview, setUpgradeReview] = useState<{
     graph: SiteGraphDocument;
     routeId: string;
@@ -368,6 +371,8 @@ export function StudioWorkspace({
   const builtInKey = activeRoute?.builtInKey;
   const showNativeHome = builtInKey === "home" && !showHomeComposition &&
     !workingGraph.isSyntheticSandbox && previewState === "default";
+  const showNativeFeatures = builtInKey === "features" && !showFeaturesComposition && !workingGraph.isSyntheticSandbox &&
+    previewAudience === "anonymous" && previewState === "default" && hasAudienceAccess("anonymous", activeRoute.minAudience);
   const publicRoute = publishedGraph.routes[activeRouteId];
   const livePath = (() => {
     if (workingGraph.isSyntheticSandbox || !activeRoute) return undefined;
@@ -526,6 +531,7 @@ export function StudioWorkspace({
   }, [handleUndo, handleRedo]);
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
+  const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
 
   if (standalonePreviewId !== null) {
     return (
@@ -540,7 +546,8 @@ export function StudioWorkspace({
         {!supportsSavedPreview || !activeRoute || !activeDocument ? <main className="p-6" role="status">
           No saved preview is available for this page.
         </main> : builtInKey === "features" ? (
-          legacyPage("features", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
+          legacyPage("features", "saved", "anonymous", undefined, "fluid", undefined, workingGraph,
+            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : (
           <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
             <div className="min-w-0" inert>
@@ -973,7 +980,7 @@ export function StudioWorkspace({
                     : activeRoute.builtInKey === "home"
                       ? "Home uses the native hero, monitoring display, and release cards. Appearance controls do not change actions, status, or release data."
                       : activeRoute.builtInKey === "features"
-                        ? "Published Features settings cover the three preview tabs and the standalone widget. Other Features layout stays native."
+                        ? "Features uses the existing page layout and examples. Section appearance changes do not replace copy, data, or interactions."
                         : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
                           ? "Published History settings cover selected copy and detail visibility. Search, paging, navigation, and price access stay native."
                           : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
@@ -1071,6 +1078,18 @@ export function StudioWorkspace({
             {builtInKey === "home" && showHomeComposition && !workingGraph.isSyntheticSandbox && (
               <p role="status" className="mb-2 text-xs text-amber-300">Composition is for testing structure. It does not match or replace the native Home layout.</p>
             )}
+            {builtInKey === "features" && !workingGraph.isSyntheticSandbox && !candidateGraph && (
+              <label className="mb-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={showFeaturesComposition}
+                  onChange={event => setShowFeaturesComposition(event.currentTarget.checked)} />
+                Show experimental Features composition
+              </label>
+            )}
+            {builtInKey === "features" && !showNativeFeatures && !workingGraph.isSyntheticSandbox && (
+              <p role="status" className="mb-2 text-xs text-amber-300">
+                Composition and simulated states are for testing. They do not match or replace the native Features page.
+              </p>
+            )}
             {!candidateGraph && errorAnchor && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showNativeError} onChange={event => {
@@ -1098,7 +1117,7 @@ export function StudioWorkspace({
                   </select>
                 </label>
                 {hasOriginalReference && <label className="flex items-center gap-1"><input type="checkbox" checked={legacyComparison} onChange={event => { const checked = event.target.checked; setLegacyComparisonByRoute(previous => ({ ...previous, [activeRouteId]: checked })); }} /> {originalPage ? "Original " + originalPageName + " layout" : "Original custom page layout"}</label>}
-                {originalPage === "features" && legacyComparison && (
+                {originalPage === "features" && (showNativeFeatures || legacyComparison) && (
                   <label className="flex flex-wrap items-center gap-1">Features reference section
                     <select className="rounded border border-border bg-background p-1"
                       value={featuresReferenceSection ?? ""}
@@ -1167,6 +1186,10 @@ export function StudioWorkspace({
                       <div inert aria-label="Baseline native Home page">
                         {legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
                       </div>
+                    ) : showNativeFeatures ? (
+                      <div aria-label="Baseline native Features page">
+                        {legacyPage("features", comparisonSource, "anonymous", featuresReferenceSection, previewWidth, undefined, baseline, frame)}
+                      </div>
                     ) : legacyComparison ? (
                       <div inert={originalPage !== "features"}>{originalPage
                         ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth,
@@ -1194,6 +1217,10 @@ export function StudioWorkspace({
                       <div inert aria-label="Draft native Home page">
                         {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                       </div>
+                    ) : showNativeFeatures ? (
+                      <div aria-label="Draft native Features page">
+                        {legacyPage("features", "saved", "anonymous", featuresReferenceSection, previewWidth, undefined, workingGraph, frame)}
+                      </div>
                     ) : showNativeError && errorKind ? (
                       <div inert aria-label="Draft native error preview" className="[&>main]:min-h-[600px]">
                         <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
@@ -1214,6 +1241,10 @@ export function StudioWorkspace({
                       simulatedNowMs={simulatedNowMs}
                     />}
                   </div>
+                </div>
+              ) : showNativeFeatures ? (
+                <div aria-label="Native Features page preview">
+                  {legacyPage("features", "saved", "anonymous", undefined, previewWidth, undefined, workingGraph, frame)}
                 </div>
               ) : (
                 <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
@@ -1292,6 +1323,10 @@ export function StudioWorkspace({
                 group, field, value, selectedNodeId,
               }))} />;
           })}
+          {builtInKey === "features" && !workingGraph.isSyntheticSandbox && (
+            <StudioNativeFeaturesControls graph={workingGraph} onEdit={(section, field, value) =>
+              applyCommand(executeSetNativeFeaturesAppearance(workingGraph, { section, field, value, selectedNodeId }))} />
+          )}
           {errorKind && errorAnchor && activeDocument && (
             <StudioNativeLayoutControls title={"HTTP " + workingGraph.errorVariants[errorKind].httpStatus} fallback
               layout={sanitizeNativeErrorLayout(errorAnchor.props.nativeErrorLayout)}

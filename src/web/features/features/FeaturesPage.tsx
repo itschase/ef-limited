@@ -1,3 +1,4 @@
+import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeaturesPresentation";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -135,6 +136,7 @@ export function FeaturesPage() {
         widgetTemplate={widgetTemplate}
         previewTabs={resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate)}
         widgetShowcase={resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate)}
+        nativePresentation={resolveNativeFeaturesPresentation(presentationData?.source, presentationData?.graph)}
         galleryArtwork={galleryArtwork}
         monitorStatus={monitorStatus}
         publicOrigin={publicOrigin}
