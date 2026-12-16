@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { GraphRenderer } from "@/components/composer/GraphRenderer";
+import { resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { RouteState } from "@/components/common/RouteState";
 import type { ErrorDocVariant, SiteGraphDocument } from "../../../shared/pageGraph";
 
@@ -51,8 +51,8 @@ export function StudioErrorLayouts({ graph, onOpen }: {
         <div className="min-w-0 rounded border border-border">
           <h4 className="px-2 py-1 font-medium">Working layout</h4>
           {entry ? (
-            <div inert className="relative isolate max-h-64 overflow-auto">
-              <GraphRenderer document={entry.document} graph={graph} audience="anonymous" previewMode />
+            <div inert className="relative isolate max-h-64 overflow-auto [&>main]:min-h-0">
+              <RouteState kind={kind} graph={graph} nativeLayout={resolveNativeErrorLayout("published", graph, kind)} />
             </div>
           ) : (
             <p role="status" className="px-2 py-3 text-muted-foreground">No compatible working layout is registered for HTTP {spec.status}. The original fallback remains available for reference.</p>

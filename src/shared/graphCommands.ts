@@ -1,3 +1,9 @@
+import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout, type NativeErrorLayout } from "./nativeErrorLayout";
+import type { ErrorDocVariant } from "./pageGraph";
+import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
+import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
+import { HOME_RELEASE_DOCUMENT, homeReleaseDeletionMarker } from "./homeReleasePresentation";
+import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
 import type {
   GraphNode,
@@ -144,7 +150,21 @@ function makeCommandResult(
   for (const docId of new Set(affectedDocumentIds)) {
     const previous = beforeGraph.documents[docId];
     const current = nextGraph.documents[docId];
-    if (!previous || !current?.stateBranches) continue;
+    if (!previous || !current) continue;
+    // When authoring removes the last template root, don't fall back to the
+    // generic cards reserved for older collections that never had a template.
+    const remainingTemplates = new Set(Object.values(current.nodes)
+      .filter((node) => node.parentId && node.slotName === "itemTemplate")
+      .map((node) => node.parentId));
+    for (const oldChild of Object.values(previous.nodes)) {
+      if (!oldChild.parentId || oldChild.slotName !== "itemTemplate" || remainingTemplates.has(oldChild.parentId)) continue;
+      const parent = current.nodes[oldChild.parentId];
+      if (parent?.kind !== "collection" || parent.definitionRef || parent.slotOverrides?.itemTemplate) continue;
+      // Empty replacement allows inserting a visible template without toggling modes.
+      parent.slotOverrides = { ...parent.slotOverrides, itemTemplate: { mode: "replace", disposition: "authored" } };
+      if (!affectedNodeIds.includes(parent.id)) affectedNodeIds.push(parent.id);
+    }
+    if (!current.stateBranches) continue;
     // Only clear roots retired by this transaction. Leave pre-existing
     // malformed references visible for validation instead of masking them.
     for (const [state, roots] of Object.entries(current.stateBranches)) {
@@ -510,6 +530,14 @@ export function executeDeleteNode(
     }
   }
 
+  const previewOwner = (params.documentId === FEATURES_WIDGET_DOCUMENT || params.documentId === HOME_RELEASE_DOCUMENT || params.documentId === HISTORY_DETAIL_DOC) && target.parentId
+    ? nextDoc.nodes[target.parentId] : undefined;
+  const previewMarker = params.documentId === HOME_RELEASE_DOCUMENT
+    ? homeReleaseDeletionMarker(target, previewOwner) : params.documentId === HISTORY_DETAIL_DOC
+      ? historyDetailDeletionMarker(params.documentId, target, previewOwner) : featuresPreviewDeletionMarker(target, previewOwner);
+  if (previewMarker && previewOwner) {
+    previewOwner.props = { ...previewOwner.props, [previewMarker]: true };
+  }
   for (const id of subtreeIds) {
     delete nextDoc.nodes[id];
   }
@@ -521,7 +549,7 @@ export function executeDeleteNode(
     params.documentId,
     graph,
     next,
-    subtreeIds,
+    previewMarker && previewOwner ? [...subtreeIds, previewOwner.id] : subtreeIds,
     [params.documentId],
     params.nodeId,
     fallbackFocus,
@@ -1046,6 +1074,61 @@ export function pasteFragmentWithRemap(
     unresolvedLinks,
   );
   return { ...res, remappedIds, unresolvedLinks };
+}
+
+/** The only policy-header edit that is intentionally allowed while it is locked. */
+export function executeSetNativeEditorialLayout(
+  graph: SiteGraphDocument,
+  params: { documentId: string; field: keyof NativeEditorialLayout; value: string | null; selectedNodeId?: string | null },
+): CommandResult {
+  const { documentId, field, value, selectedNodeId = null } = params;
+  const page = (Object.keys(nativeEditorialLayoutRoutes) as NativeEditorialLayoutPage[])
+    .find(kind => nativeEditorialLayoutRoutes[kind].documentId === documentId);
+  const anchor = page && getNativeEditorialLayoutAnchor(graph, page);
+  if (!anchor || !["width", "spacing", "alignment", "surface"].includes(field)) {
+    return { ok: false, graph, selectedNodeId, error: "No supported editorial layout is available for this document." };
+  }
+  const current = sanitizeNativeEditorialLayout(anchor.props.nativeEditorialLayout) ?? {};
+  const single = value === null ? undefined : sanitizeNativeEditorialLayout({ [field]: value });
+  if (value !== null && single?.[field] !== value) {
+    return { ok: false, graph, selectedNodeId, error: "Unsupported editorial layout value." };
+  }
+  if ((value ?? undefined) === current[field]) return { ok: true, graph, selectedNodeId };
+  const updated = { ...current };
+  if (value === null) delete updated[field];
+  else Object.assign(updated, single);
+  const next = cloneGraph(graph);
+  const node = next.documents[documentId].nodes[anchor.id];
+  if (Object.keys(updated).length) node.props.nativeEditorialLayout = updated;
+  else delete node.props.nativeEditorialLayout;
+  return makeCommandResult("Edit " + page + " page layout", documentId, graph, next, [node.id], [documentId], selectedNodeId, selectedNodeId);
+}
+/** Set appearance on the canonical fallback only; never mutate status, routing, or copy. */
+export function executeSetNativeErrorLayout(
+  graph: SiteGraphDocument,
+  params: { kind: ErrorDocVariant["kind"]; documentId: string; field: keyof NativeErrorLayout; value: string | null; selectedNodeId?: string | null },
+): CommandResult {
+  const { kind, documentId, field, value, selectedNodeId = null } = params;
+  const anchor = getNativeErrorLayoutAnchor(graph, kind);
+  if (!anchor || graph.errorVariants[kind]?.documentId !== documentId ||
+      !["width", "spacing", "alignment", "surface"].includes(field)) {
+    return { ok: false, graph, selectedNodeId, error: "No supported fallback layout is available for this document." };
+  }
+  const current = sanitizeNativeErrorLayout(anchor.props.nativeErrorLayout) ?? {};
+  const single = value === null ? undefined : sanitizeNativeErrorLayout({ [field]: value });
+  if (value !== null && single?.[field] !== value) {
+    return { ok: false, graph, selectedNodeId, error: "Unsupported fallback layout value." };
+  }
+  if ((value ?? undefined) === current[field]) return { ok: true, graph, selectedNodeId };
+  const updated = { ...current };
+  if (value === null) delete updated[field];
+  else Object.assign(updated, single);
+  const next = cloneGraph(graph);
+  const node = next.documents[documentId].nodes[anchor.id];
+  if (Object.keys(updated).length) node.props.nativeErrorLayout = updated;
+  else delete node.props.nativeErrorLayout;
+  return makeCommandResult("Edit HTTP " + graph.errorVariants[kind].httpStatus + " fallback layout", documentId, graph, next,
+    [node.id], [documentId], selectedNodeId, selectedNodeId);
 }
 
 export function executeUpdateNode(

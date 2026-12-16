@@ -43,6 +43,8 @@ import {
   executeCaptureInstanceVariant,
   executeUnwrapNode,
   executeUpdateNode,
+  executeSetNativeEditorialLayout,
+  executeSetNativeErrorLayout,
   executeWrapNodes,
   pasteFragmentWithRemap,
 } from "../../../shared/graphCommands";
@@ -51,9 +53,14 @@ import { buildSyntheticSandboxFixtures } from "../../../shared/syntheticFixtures
 import type { ListingItem } from "@/lib/api";
 import { ResponsivePreview } from "@/components/common/ResponsivePreview";
 import { GraphRenderer } from "@/components/composer/GraphRenderer";
+import { StudioFeatureExamples, type StudioFeatureExampleData } from "@/components/composer/StudioFeatureExample";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StudioOutlineTree } from "./StudioOutlineTree";
+import { StudioEditorialLayoutControls, StudioNativeLayoutControls } from "./StudioEditorialLayoutControls";
+import { RouteState } from "@/components/common/RouteState";
+import { getNativeErrorLayoutAnchor, resolveNativeErrorLayout, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { getNativeEditorialLayoutAnchor, resolveNativeEditorialLayout, type NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { StudioShellControls } from "./StudioShellControls";
 import { StudioInspectors } from "./StudioInspectors";
 import { StudioStateControls } from "./StudioStateControls";
@@ -177,6 +184,7 @@ export function StudioWorkspace({
   serverRevision,
   publishedGraph,
   savedGraph,
+  featureExampleData,
   legacyPage,
   legacyCustomPage,
   onOpenPageFields,
@@ -193,7 +201,8 @@ export function StudioWorkspace({
   serverRevision?: number;
   publishedGraph: SiteGraphDocument;
   savedGraph: SiteGraphDocument;
-  legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: number) => React.ReactNode;
+  featureExampleData?: (source: "saved" | "active") => StudioFeatureExampleData;
+  legacyPage: (page: OriginalPage, source: "active" | "saved", audience: AudienceRole, featureSection?: FeaturesReferenceSection, viewportWidth?: number, nativeLayout?: NativeEditorialLayout) => React.ReactNode;
   legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved") => React.ReactNode;
   onOpenPageFields?: (page: OriginalPage) => void;
   hasPublishedBaseline: boolean;
@@ -282,6 +291,19 @@ export function StudioWorkspace({
   const activeRoute = workingGraph.routes[activeRouteId];
   const activeDocument = activeRoute ? workingGraph.documents[activeRoute.documentId] : undefined;
   const [legacyComparisonByRoute, setLegacyComparisonByRoute] = useState<Record<string, boolean>>({});
+  const [nativeEditorialPreviewByRoute, setNativeEditorialPreviewByRoute] = useState<Record<string, boolean>>({});
+  const activePageKey = activeRoute?.builtInKey;
+  const editorialPage = activePageKey === "about" || activePageKey === "terms" || activePageKey === "privacy" ? activePageKey : undefined;
+  const editorialAnchor = editorialPage && getNativeEditorialLayoutAnchor(workingGraph, editorialPage);
+  const editorialDraft = editorialPage && resolveNativeEditorialLayout("published", workingGraph, editorialPage);
+  const showNativeEditorial = Boolean(editorialAnchor && nativeEditorialPreviewByRoute[activeRouteId]);
+  const errorKind = activePageKey === "error_not_found" ? "not_found"
+    : activePageKey === "error_denied" ? "denied"
+      : activePageKey === "error_unavailable" ? "unavailable" : undefined;
+  const errorAnchor = errorKind && activeDocument?.id === workingGraph.errorVariants[errorKind]?.documentId
+    ? getNativeErrorLayoutAnchor(workingGraph, errorKind) : undefined;
+  const [showErrorDocumentByRoute, setShowErrorDocumentByRoute] = useState<Record<string, boolean>>({});
+  const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId]);
   const [detailId, setDetailId] = useState("");
   const [previewScale, setPreviewScale] = useState<"fit" | "actual">("fit");
   const [reducePreviewMotion, setReducePreviewMotion] = useState(false);
@@ -294,6 +316,14 @@ export function StudioWorkspace({
   const activePublishedDocument = baselineRoute ? baseline.documents[baselineRoute.documentId] : undefined;
   const selectedNode =
     activeDocument && selectedNodeId ? activeDocument.nodes[selectedNodeId] : undefined;
+  const selectionTrail: GraphNode[] = [];
+  const seenTrail = new Set<string>();
+  let trailNode = selectedNode;
+  while (trailNode && !seenTrail.has(trailNode.id)) {
+    seenTrail.add(trailNode.id);
+    selectionTrail.unshift(trailNode);
+    trailNode = trailNode.parentId ? activeDocument?.nodes[trailNode.parentId] : undefined;
+  }
   const activeUpgrade = upgradeReview && upgradeReview.graph === workingGraph &&
     upgradeReview.routeId === activeRouteId && upgradeReview.documentId === activeDocument?.id &&
     upgradeReview.nodeId === selectedNodeId ? upgradeReview : null;
@@ -646,9 +676,10 @@ export function StudioWorkspace({
       </div>
 
       {/* 3-Column Studio Workspace Grid */}
-      <div className="grid gap-3 lg:grid-cols-12">
+      <div className="@container/studio min-w-0">
+      <div data-studio-workspace-grid className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)_minmax(16rem,19rem)] @[90rem]/studio:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)_minmax(19rem,23rem)]">
         {/* Left Pane: Route & Outline Tree */}
-        <div className="lg:col-span-3 lg:h-[680px]">
+        <aside aria-label="Page outline" className="min-w-0 @[62rem]/studio:h-[680px]">
           <StudioOutlineTree
             graph={workingGraph}
             activeRouteId={activeRouteId}
@@ -846,10 +877,9 @@ export function StudioWorkspace({
               );
             }}
           />
-        </div>
-
+        </aside>
         {/* Center Pane: Responsive Isolated Preview Stage */}
-        <div className="lg:col-span-6">
+        <div className="min-w-0">
           <div className="rounded-xl border border-border bg-[#121215] p-2.5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
               <span>
@@ -863,6 +893,21 @@ export function StudioWorkspace({
               )}
             </div>
 
+            {activeRoute && !workingGraph.isSyntheticSandbox && (
+              <p className="mb-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                {!activeRoute.builtInKey
+                  ? "Custom page: the public page reads this page's published layout."
+                  : activeRoute.builtInKey.startsWith("error_")
+                    ? "Fallback page: the native preview shows what visitors see. Generic canvas edits are not applied to the native fallback."
+                    : activeRoute.builtInKey === "home"
+                      ? "Published Home release settings cover the section copy, card count, and selected card fields. The carousel and archive behavior stay native."
+                      : activeRoute.builtInKey === "features"
+                        ? "Published Features settings cover the three preview tabs and the standalone widget. Other Features layout stays native."
+                        : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
+                          ? "Published History settings cover selected copy and detail visibility. Search, paging, navigation, and price access stay native."
+                          : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
+              </p>
+            )}
             {activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience) && (
               <p role="status" className="mb-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -935,6 +980,24 @@ export function StudioWorkspace({
                 </select>
               </label>
             )}
+            {!candidateGraph && errorAnchor && (
+              <label className="mb-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={showNativeError} onChange={event => {
+                  const showDocument = !event.currentTarget.checked;
+                  setShowErrorDocumentByRoute(current => ({ ...current, [activeRouteId]: showDocument }));
+                }} />
+                Preview native fallback layout
+              </label>
+            )}
+            {!comparePane && Boolean(editorialAnchor) && (
+              <label className="mb-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={showNativeEditorial} onChange={event => {
+                  const enabled = event.currentTarget.checked;
+                  setNativeEditorialPreviewByRoute(current => ({ ...current, [activeRouteId]: enabled }));
+                }} />
+                Preview native page layout
+              </label>
+            )}
             {comparePane && !candidateGraph && (
               <div className="mb-2 flex items-center gap-2 text-xs">
                 <label>Compare draft with{" "}
@@ -1005,11 +1068,16 @@ export function StudioWorkspace({
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       {useSaved ? "Saved draft" : "Published"}
                     </div>
-                    {legacyComparison ? (
+                    {showNativeError && errorKind ? (
+                      <div inert aria-label="Baseline native error preview" className="[&>main]:min-h-[600px]">
+                        <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
+                      </div>
+                    ) : legacyComparison ? (
                       <div inert={originalPage !== "features"}>{originalPage
-                        ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth)
+                        ? legacyPage(originalPage, comparisonSource, previewAudience, originalPage === "features" ? featuresReferenceSection : undefined, previewWidth,
+                            editorialPage ? resolveNativeEditorialLayout("published", baseline, editorialPage) || undefined : undefined)
                         : originalCustom}</div>
-                    ) : <GraphRenderer
+                    ) : <StudioFeatureExamples.Provider value={featureExampleData?.(useSaved ? "saved" : "active") ?? null}><GraphRenderer
                       document={activePublishedDocument}
                       graph={baseline}
                       shell={baseline.shells[baselineRoute.shellId]}
@@ -1021,13 +1089,17 @@ export function StudioWorkspace({
                       activeRecord={previewRecord}
                       previewMode
                       simulatedNowMs={simulatedNowMs}
-                    />}
+                    /></StudioFeatureExamples.Provider>}
                   </div>
                   <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
                       Working Draft
                     </div>
-                    <GraphRenderer
+                    {showNativeError && errorKind ? (
+                      <div inert aria-label="Draft native error preview" className="[&>main]:min-h-[600px]">
+                        <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                      </div>
+                    ) : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
                       shell={activeRoute ? workingGraph.shells[activeRoute.shellId] : undefined}
@@ -1041,13 +1113,17 @@ export function StudioWorkspace({
                       selectedNodeId={selectedNodeId}
                       onSelectNode={(id) => setSelectedNodeId(id)}
                       simulatedNowMs={simulatedNowMs}
-                    />
+                    />}
                   </div>
                 </div>
               ) : (
                 <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
-                    <GraphRenderer
+                    {showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
+                      <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                    </div> : showNativeEditorial && editorialPage ? <div inert aria-label="Native editorial layout preview">
+                      {legacyPage(editorialPage, "saved", previewAudience, undefined, previewWidth, editorialDraft || undefined)}
+                    </div> : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
                       shell={activeRoute ? workingGraph.shells[activeRoute.shellId] : undefined}
@@ -1061,7 +1137,7 @@ export function StudioWorkspace({
                       selectedNodeId={selectedNodeId}
                       onSelectNode={(id) => setSelectedNodeId(id)}
                       simulatedNowMs={simulatedNowMs}
-                    />
+                    />}
                   </div>
                 </ResponsivePreview>
               )
@@ -1074,69 +1150,50 @@ export function StudioWorkspace({
         </div>
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
-        <div className="lg:col-span-3 lg:h-[680px]">
-          {activeRoute && workingGraph.shells[activeRoute.shellId] && (
-            <StudioShellControls
-              shell={workingGraph.shells[activeRoute.shellId]}
-              disabled={Boolean(workingGraph.isSyntheticSandbox)}
-              onChange={(nextShell, description) => {
-                if (workingGraph.isSyntheticSandbox || nextShell.id !== activeRoute.shellId) return;
-                pushDirectMutation(description, "Shared layout", (graph) => {
-                  graph.shells[nextShell.id] = nextShell;
-                });
-              }}
-            />
+        <aside aria-label="Editor inspector" className="flex min-w-0 flex-col gap-2 @[62rem]/studio:max-h-[calc(100dvh-6rem)] @[62rem]/studio:overflow-y-auto @[62rem]/studio:pr-1">
+          {activeRoute && (
+            <nav aria-label="Selected element path" className="rounded-lg border border-border bg-card px-2.5 py-2">
+              <ol className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs">
+                <li>
+                  <button
+                    type="button"
+                    aria-current={selectedNode ? undefined : "location"}
+                    onClick={() => setSelectedNodeId(null)}
+                    className="rounded px-1 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {activeRoute.title || activeRoute.path}
+                  </button>
+                </li>
+                {selectionTrail.map((part, index) => (
+                  <li key={part.id} className="flex min-w-0 max-w-full items-center gap-1">
+                    <span aria-hidden="true" className="text-muted-foreground">/</span>
+                    <button
+                      type="button"
+                      aria-current={index === selectionTrail.length - 1 ? "location" : undefined}
+                      onClick={() => setSelectedNodeId(part.id)}
+                      className="min-w-0 rounded px-1 py-0.5 text-start text-muted-foreground [overflow-wrap:anywhere] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=location]:bg-muted aria-[current=location]:font-medium aria-[current=location]:text-foreground"
+                    >
+                      {part.name || part.kind}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </nav>
           )}
-          {activeDocument && (
-            <StudioStateControls
-              key={activeDocument.id}
-              document={activeDocument}
-              previewState={previewState}
-              disabled={Boolean(workingGraph.isSyntheticSandbox)}
-              onSelectNode={setSelectedNodeId}
-              onPreviewState={setPreviewState}
-              onAddElement={(state, kind) => {
-                if (workingGraph.isSyntheticSandbox) return;
-                const names = { heading: "Heading", text: "Text", divider: "Divider", section: "Section" } as const;
-                if (!Object.hasOwn(names, kind)) return;
-                const result = executeInsertStateOnlyNode(workingGraph, {
-                  documentId: activeDocument.id,
-                  state,
-                  node: {
-                    id: "state-element-" + crypto.randomUUID(), kind, name: names[kind as keyof typeof names],
-                    parentId: null, slotName: "root", order: 0, disposition: "authored",
-                    headingLevel: kind === "heading" ? 2 : undefined,
-                    props: kind === "heading" || kind === "text" ? { text: "" } : {},
-                    originTag: "authored",
-                  },
-                });
-                applyCommand(result);
-                if (result.ok) setPreviewState(state);
-              }}
-              onRemoveElement={(state, nodeId) => {
-                if (workingGraph.isSyntheticSandbox ||
-                  getStateOnlyRootState(activeDocument.nodes[nodeId]) !== state ||
-                  Object.values(activeDocument.stateBranches ?? {}).some(ids => ids?.includes(nodeId))) return;
-                applyCommand(executeDeleteNode(workingGraph, {
-                  documentId: activeDocument.id, nodeId, salvageChildren: true,
-                }));
-              }}
-              onChange={(state, roots, description) => {
-                if (workingGraph.isSyntheticSandbox) return;
-                const change = planPageStateBranch(activeDocument, state, roots);
-                if (!change.ok) {
-                  toast.error(change.error);
-                  return;
-                }
-                if (!change.changed) return;
-                pushDirectMutation(description, activeDocument.id, graph => {
-                  const target = graph.documents[activeDocument.id];
-                  if (change.branches) target.stateBranches = structuredClone(change.branches);
-                  else delete target.stateBranches;
-                });
-              }}
-            />
+          {errorKind && errorAnchor && activeDocument && (
+            <StudioNativeLayoutControls title={"HTTP " + workingGraph.errorVariants[errorKind].httpStatus} fallback
+              layout={sanitizeNativeErrorLayout(errorAnchor.props.nativeErrorLayout)}
+              onEdit={(field, value) => applyCommand(executeSetNativeErrorLayout(workingGraph, {
+                kind: errorKind, documentId: activeDocument.id, field, value, selectedNodeId,
+              }))} />
           )}
+          {editorialPage && editorialAnchor && activeDocument && (
+            <StudioEditorialLayoutControls page={editorialPage} layout={editorialDraft || undefined}
+              onEdit={(field, value) => applyCommand(executeSetNativeEditorialLayout(workingGraph, {
+                documentId: activeDocument.id, field, value, selectedNodeId,
+              }))} />
+          )}
+          <div className="min-w-0">
           <StudioInspectors
             graph={workingGraph}
             document={activeDocument}
@@ -1230,7 +1287,78 @@ export function StudioWorkspace({
               });
             }}
           />
-        </div>
+          </div>
+          {activeDocument && (
+            <div className="min-w-0">
+            <StudioStateControls
+              key={activeDocument.id}
+              document={activeDocument}
+              previewState={previewState}
+              disabled={Boolean(workingGraph.isSyntheticSandbox)}
+              onSelectNode={setSelectedNodeId}
+              onPreviewState={setPreviewState}
+              onAddElement={(state, kind) => {
+                if (workingGraph.isSyntheticSandbox) return;
+                const names = { heading: "Heading", text: "Text", divider: "Divider", section: "Section" } as const;
+                if (!Object.hasOwn(names, kind)) return;
+                const result = executeInsertStateOnlyNode(workingGraph, {
+                  documentId: activeDocument.id,
+                  state,
+                  node: {
+                    id: "state-element-" + crypto.randomUUID(), kind, name: names[kind as keyof typeof names],
+                    parentId: null, slotName: "root", order: 0, disposition: "authored",
+                    headingLevel: kind === "heading" ? 2 : undefined,
+                    props: kind === "heading" || kind === "text" ? { text: "" } : {},
+                    originTag: "authored",
+                  },
+                });
+                applyCommand(result);
+                if (result.ok) setPreviewState(state);
+              }}
+              onRemoveElement={(state, nodeId) => {
+                if (workingGraph.isSyntheticSandbox ||
+                  getStateOnlyRootState(activeDocument.nodes[nodeId]) !== state ||
+                  Object.values(activeDocument.stateBranches ?? {}).some(ids => ids?.includes(nodeId))) return;
+                applyCommand(executeDeleteNode(workingGraph, {
+                  documentId: activeDocument.id, nodeId, salvageChildren: true,
+                }));
+              }}
+              onChange={(state, roots, description) => {
+                if (workingGraph.isSyntheticSandbox) return;
+                const change = planPageStateBranch(activeDocument, state, roots);
+                if (!change.ok) {
+                  toast.error(change.error);
+                  return;
+                }
+                if (!change.changed) return;
+                pushDirectMutation(description, activeDocument.id, graph => {
+                  const target = graph.documents[activeDocument.id];
+                  if (change.branches) target.stateBranches = structuredClone(change.branches);
+                  else delete target.stateBranches;
+                });
+              }}
+            />
+            </div>
+          )}
+          {activeRoute && workingGraph.shells[activeRoute.shellId] && (
+            <details className="min-w-0 rounded-lg border border-border bg-card">
+              <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+                Shared navigation and footer
+              </summary>
+              <StudioShellControls
+              shell={workingGraph.shells[activeRoute.shellId]}
+              disabled={Boolean(workingGraph.isSyntheticSandbox)}
+              onChange={(nextShell, description) => {
+                if (workingGraph.isSyntheticSandbox || nextShell.id !== activeRoute.shellId) return;
+                pushDirectMutation(description, "Shared layout", (graph) => {
+                  graph.shells[nextShell.id] = nextShell;
+                });
+              }}
+              />
+            </details>
+          )}
+        </aside>
+      </div>
       </div>
 
       {/* Studio Dialogs */}

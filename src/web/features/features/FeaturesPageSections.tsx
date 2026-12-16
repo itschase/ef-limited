@@ -1,3 +1,4 @@
+import type { FeaturesTabsPresentation, FeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { resolveAnnouncementPreviewArtwork, resolveWidgetPreviewArtwork, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 
@@ -107,6 +108,8 @@ export function FeaturesPageSections({
   inStockTemplate = DEFAULT_IN_STOCK_TEMPLATE,
   soldOutTemplate = DEFAULT_SOLD_OUT_TEMPLATE,
   widgetTemplate = DEFAULT_WIDGET_TEMPLATE,
+  widgetShowcase,
+  previewTabs,
   monitorStatus = null,
   publicOrigin = "https://everfall-limited-watcher.itschase.workers.dev",
   inviteUrl = SERVER_MANAGER_INVITE_PATH,
@@ -120,6 +123,8 @@ export function FeaturesPageSections({
   inStockTemplate?: AnnouncementTemplate;
   soldOutTemplate?: AnnouncementTemplate;
   widgetTemplate?: WidgetTemplateConfig;
+  widgetShowcase?: FeaturesWidgetPresentation;
+  previewTabs?: FeaturesTabsPresentation;
   monitorStatus?: MonitorStatus | null;
   publicOrigin?: string;
   inviteUrl?: string;
@@ -127,7 +132,14 @@ export function FeaturesPageSections({
   galleryArtwork?: GalleryPreviewArtwork;
   previewMode?: boolean;
 }) {
-  const [previewTab, setPreviewTab] = useState<"in_stock" | "sold_out" | "widget">("in_stock");
+  type PreviewTab = keyof FeaturesTabsPresentation;
+  const [requestedPreviewTab, setPreviewTab] = useState<PreviewTab>("in_stock");
+  const visiblePreviewTabs = (["in_stock", "sold_out", "widget"] as const)
+    .filter(tab => previewTabs?.[tab].mode !== "blank");
+  const previewTab = visiblePreviewTabs.includes(requestedPreviewTab) ? requestedPreviewTab : visiblePreviewTabs[0];
+  const inStockPreviewTemplate = previewTabs?.in_stock.mode === "override" ? previewTabs.in_stock.template : inStockTemplate;
+  const soldOutPreviewTemplate = previewTabs?.sold_out.mode === "override" ? previewTabs.sold_out.template : soldOutTemplate;
+  const widgetPreviewTemplate = previewTabs?.widget.mode === "override" ? previewTabs.widget.template : widgetTemplate;
   const [galleryIdx, setGalleryIdx] = useState(0);
 
   const spacing = getSpacingClasses(featuresCopy.spacingPreset);
@@ -307,15 +319,15 @@ export function FeaturesPageSections({
                   )}
                 </div>
 
-                <Tabs
+                {previewTab && <Tabs
                   value={previewTab}
                   onValueChange={(val) => setPreviewTab(val as "in_stock" | "sold_out" | "widget")}
                   className="mt-8"
                 >
                   <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
-                    <TabsTrigger value="in_stock">In Stock</TabsTrigger>
-                    <TabsTrigger value="sold_out">Sold Out</TabsTrigger>
-                    <TabsTrigger value="widget">Live Widget</TabsTrigger>
+                    {visiblePreviewTabs.includes("in_stock") && <TabsTrigger value="in_stock">In Stock</TabsTrigger>}
+                    {visiblePreviewTabs.includes("sold_out") && <TabsTrigger value="sold_out">Sold Out</TabsTrigger>}
+                    {visiblePreviewTabs.includes("widget") && <TabsTrigger value="widget">Live Widget</TabsTrigger>}
                   </TabsList>
 
                   <div className="mt-6 grid items-start gap-8 lg:grid-cols-12">
@@ -344,8 +356,8 @@ export function FeaturesPageSections({
                                 )}
                                 <AnnouncementPreviewCard
                                   mode="in_stock"
-                                  template={inStockTemplate}
-                                  widgetArtworkUrl={announcementArtwork(inStockTemplate,false)}
+                                  template={inStockPreviewTemplate}
+                                  widgetArtworkUrl={announcementArtwork(inStockPreviewTemplate,false)}
                                   listing={latestListing}
                                   portalOrigin={publicOrigin}
                                 />
@@ -375,8 +387,8 @@ export function FeaturesPageSections({
                                 )}
                                 <AnnouncementPreviewCard
                                   mode="sold_out"
-                                  template={soldOutTemplate}
-                                  widgetArtworkUrl={announcementArtwork(soldOutTemplate,true)}
+                                  template={soldOutPreviewTemplate}
+                                  widgetArtworkUrl={announcementArtwork(soldOutPreviewTemplate,true)}
                                   listing={latestListing}
                                   portalOrigin={publicOrigin}
                                 />
@@ -397,7 +409,7 @@ export function FeaturesPageSections({
                               </div>
                             )}
                             <WidgetPreviewCard
-                              template={widgetTemplate}
+                              template={widgetPreviewTemplate}
                               featuredArtworkUrl={widgetArtwork}
                               listings={listings}
                               monitorStatus={monitorStatus}
@@ -431,13 +443,13 @@ export function FeaturesPageSections({
                               <div className="flex items-start justify-between gap-4">
                                 <dt className="text-muted-foreground">Vehicles Tracked</dt>
                                 <dd className="text-right font-medium text-white">
-                                  Up to {widgetTemplate.vehicleCount || 3} recent releases
+                                  Up to {widgetPreviewTemplate.vehicleCount || 3} recent releases
                                 </dd>
                               </div>
                               <div className="flex items-start justify-between gap-4">
                                 <dt className="text-muted-foreground">Gallery Mode</dt>
                                 <dd className="text-right font-medium text-white">
-                                  {GALLERY_LABELS[getWidgetGalleryMode(widgetTemplate)]}
+                                  {GALLERY_LABELS[getWidgetGalleryMode(widgetPreviewTemplate)]}
                                 </dd>
                               </div>
                               <div className="flex items-start justify-between gap-4">
@@ -463,13 +475,13 @@ export function FeaturesPageSections({
                                     style={{
                                       backgroundColor:
                                         previewTab === "in_stock"
-                                          ? inStockTemplate.accentColor
-                                          : soldOutTemplate.accentColor,
+                                          ? inStockPreviewTemplate.accentColor
+                                          : soldOutPreviewTemplate.accentColor,
                                     }}
                                   />
                                   {previewTab === "in_stock"
-                                    ? inStockTemplate.accentColor
-                                    : soldOutTemplate.accentColor}
+                                    ? inStockPreviewTemplate.accentColor
+                                    : soldOutPreviewTemplate.accentColor}
                                 </dd>
                               </div>
                               <div className="flex items-start justify-between gap-4">
@@ -492,8 +504,8 @@ export function FeaturesPageSections({
                                 <dt className="text-muted-foreground">Gallery Mode</dt>
                                 <dd className="text-right font-medium text-white">
                                   {previewTab === "in_stock"
-                                    ? GALLERY_LABELS[inStockTemplate.galleryMode]
-                                    : usesAnnouncementWidgetArtwork(soldOutTemplate,true) ? "Widget Slot" : GALLERY_LABELS[soldOutTemplate.galleryMode]}
+                                    ? GALLERY_LABELS[inStockPreviewTemplate.galleryMode]
+                                    : usesAnnouncementWidgetArtwork(soldOutPreviewTemplate,true) ? "Widget Slot" : GALLERY_LABELS[soldOutPreviewTemplate.galleryMode]}
                                 </dd>
                               </div>
                             </>
@@ -501,12 +513,12 @@ export function FeaturesPageSections({
                         </dl>
                       </Card>
 
-                      <div className="rounded-xl border border-border/80 bg-card/60 p-4 text-xs leading-relaxed text-muted-foreground">
+                      {previewTabs?.[previewTab].mode !== "override" && <div className="rounded-xl border border-border/80 bg-card/60 p-4 text-xs leading-relaxed text-muted-foreground">
                         Embed typography, emojis, colors, feature chips, and button labels are dynamically pulled from the active server presentation engine so previews match actual Discord dispatches.
-                      </div>
+                      </div>}
                     </div>
                   </div>
-                </Tabs>
+                </Tabs>}
               </div>
             </section>
           );
@@ -851,15 +863,15 @@ export function FeaturesPageSections({
                       {(featuresCopy.sectionText?.["features-text-18"] ?? "Keep a single, pinned-friendly board in any channel showing when the store was last verified, currently active limited drops with direct store links, and recent releases.") && (<p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{featuresCopy.sectionText?.["features-text-18"] ?? "Keep a single, pinned-friendly board in any channel showing when the store was last verified, currently active limited drops with direct store links, and recent releases."}</p>)}
                     </div>
                   </div>
-                  <div className="min-w-0 lg:col-span-7">
+                  {widgetShowcase?.mode !== "blank" && <div className="min-w-0 lg:col-span-7">
                     <WidgetPreviewCard
-                      template={widgetTemplate}
+                      template={widgetShowcase?.mode === "override" ? widgetShowcase.template : widgetTemplate}
                       featuredArtworkUrl={widgetArtwork}
                       listings={listings}
                       monitorStatus={monitorStatus}
                       portalOrigin={publicOrigin}
                     />
-                  </div>
+                  </div>}
                 </div>
               </div>
             </section>

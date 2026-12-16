@@ -20,6 +20,8 @@ import {
   compileNodeStyles,
   type CompiledNodeStyleResult,
 } from "../../../shared/styleCompiler";
+import { PUBLIC_SHELL_ID, PUBLIC_SHELL_NAVBAR, resolveNativePublicShell } from "../../../shared/nativePublicShell";
+import type { WebsiteLink } from "../../../shared/website";
 import { PrimitiveSlotView, type SlotRenderContext } from "./SlotPrimitives";
 
 class SlotErrorBoundary extends Component<
@@ -130,6 +132,14 @@ export function GraphRenderer({
     [viewport, breakpoint, containerWidths, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
   );
 
+  const previewMobileLinks = useMemo(() => {
+    if (!previewMode || !renderShellChrome || shell?.id !== PUBLIC_SHELL_ID || shell.kind !== "public") return undefined;
+    const raw = shell.nodes[PUBLIC_SHELL_NAVBAR]?.props.links;
+    if (!Array.isArray(raw)) return undefined;
+    const links = raw.filter((link): link is WebsiteLink => Boolean(link && typeof link.id === "string" &&
+      typeof link.url === "string" && Array.isArray(link.placements) && typeof link.label === "string"));
+    return resolveNativePublicShell("published", { ...graph, shells: { ...graph.shells, [PUBLIC_SHELL_ID]: shell } }, links).mobileLinks;
+  }, [previewMode, renderShellChrome, graph, shell]);
   const compiledMap = useMemo(() => {
     const out = new Map<string, CompiledNodeStyleResult>();
     for (const node of Object.values(document.nodes)) {
@@ -179,8 +189,11 @@ export function GraphRenderer({
       previewMode,
       shellPreview: previewMode && renderShellChrome && shell && scopeNodesById === shell.nodes ? {
         mobile: breakpoint === "mobile",
-        mobileNavMode: shell.mobileNavMode,
+        mobileNavMode: shell.id === "shell-public" && shell.kind === "public" &&
+          shell.nodes["shell-public-navbar"]?.props.publicShellMobileAuthored !== true
+          ? "inline" : shell.mobileNavMode,
         navigationStyle: shell.navigationStyle,
+        mobileLinks: previewMobileLinks,
       } : undefined,
       simulatedNowMs,
       selectedNodeId,
@@ -194,6 +207,9 @@ export function GraphRenderer({
           slotName,
           visitedDefs,
         });
+        if (slotName === "itemTemplate" && res.mode === "replace" && res.children.length === 0) {
+          return "blank";
+        }
         if (res.mode === "authored" && res.children.length === 0) {
           return "empty";
         }
@@ -263,8 +279,12 @@ export function GraphRenderer({
   }
   const chromePreview = previewMode && renderShellChrome ? shell : undefined;
   const hasPreviewNavbar = chromePreview?.headerNodeIds.some(id => chromePreview.nodes[id]?.kind === "navbar") === true;
-  const chromeWidth = chromePreview?.maxWidth === "standard" ? "mx-auto max-w-5xl" :
-    chromePreview?.maxWidth === "wide" ? "mx-auto max-w-7xl" : "";
+  const publicWidth = chromePreview?.nodes[PUBLIC_SHELL_NAVBAR]?.props.publicShellWidthAuthored === true
+    ? chromePreview.maxWidth : "standard";
+  const chromeWidth = chromePreview?.id === PUBLIC_SHELL_ID
+    ? (publicWidth === "wide" ? "mx-auto max-w-[100rem]" : publicWidth === "full" ? "" : "mx-auto max-w-7xl")
+    : chromePreview?.maxWidth === "standard" ? "mx-auto max-w-5xl" :
+      chromePreview?.maxWidth === "wide" ? "mx-auto max-w-7xl" : "";
   const renderShellNodes = (nodeIds: string[]): ReactNode => {
     if (!shell) return null;
     return nodeIds.map((nodeId) => {

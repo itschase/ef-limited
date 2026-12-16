@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -64,6 +64,7 @@ function slotsFor(graph: SiteGraphDocument, node: GraphNode): string[] {
   }
   switch (node.kind) {
     case "collection": return ["itemTemplate"];
+    case "widget_preview": return node.props.featuresExamplesImported === true ? ["default"] : [];
     case "release_card": return ["media", "badge", "default", "metadata", "actions"];
     case "data_table":
     case "vehicle_detail": return ["default", "metadata"];
@@ -145,6 +146,74 @@ export function StudioOutlineTree({
   const [notice, setNotice] = useState("");
   const dragging = useRef<{ id: string; revision: number; documentId: string } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const tree = treeRef.current;
+    const view = tree?.ownerDocument.defaultView;
+    if (!draggingId || !tree || !view) return;
+
+    let velocity = 0;
+    let frame = 0;
+    let previousTime = 0;
+    const stop = () => {
+      velocity = 0;
+      if (frame) view.cancelAnimationFrame(frame);
+      frame = 0;
+      previousTime = 0;
+    };
+    const tick = (time: number) => {
+      const delta = Math.min(32, previousTime ? time - previousTime : 16);
+      previousTime = time;
+      const before = tree.scrollTop;
+      tree.scrollTop += velocity * delta;
+      if (tree.scrollTop === before) {
+        stop();
+        return;
+      }
+      frame = view.requestAnimationFrame(tick);
+    };
+    const update = (event: DragEvent) => {
+      if (!dragging.current || !(event.target instanceof Node) || !tree.contains(event.target)) {
+        stop();
+        return;
+      }
+      const rect = tree.getBoundingClientRect();
+      const top = Math.max(0, rect.top);
+      const bottom = Math.min(view.innerHeight, rect.bottom);
+      const edge = Math.min(52, (bottom - top) / 4);
+      const y = event.clientY;
+      if (edge <= 0 || y < top || y >= bottom || event.clientX < rect.left || event.clientX >= rect.right) {
+        stop();
+        return;
+      }
+      const fraction = y < top + edge ? (y - top - edge) / edge
+        : y > bottom - edge ? (y - bottom + edge) / edge : 0;
+      if (!fraction || tree.scrollHeight <= tree.clientHeight) {
+        stop();
+        return;
+      }
+      velocity = Math.sign(fraction) * (0.08 + 0.72 * fraction ** 2);
+      if (!frame) frame = view.requestAnimationFrame(tick);
+    };
+
+    // Observe the drag without claiming any drop targets.
+    view.addEventListener("dragover", update, true);
+    view.addEventListener("drop", stop, true);
+    view.addEventListener("dragend", stop, true);
+    view.addEventListener("blur", stop);
+    const leaveTree = (event: DragEvent) => {
+      if (!(event.relatedTarget instanceof Node) || !tree.contains(event.relatedTarget)) stop();
+    };
+    tree.addEventListener("dragleave", leaveTree);
+    return () => {
+      stop();
+      view.removeEventListener("dragover", update, true);
+      view.removeEventListener("drop", stop, true);
+      view.removeEventListener("dragend", stop, true);
+      view.removeEventListener("blur", stop);
+      tree.removeEventListener("dragleave", leaveTree);
+    };
+  }, [draggingId, activeRouteId]);
   const [crossDocTarget, setCrossDocTarget] = useState<string>("");
 
   const activeRoute: RouteManifestEntry | undefined = graph.routes[activeRouteId];

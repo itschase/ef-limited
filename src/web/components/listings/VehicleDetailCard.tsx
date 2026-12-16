@@ -32,6 +32,7 @@ interface VehicleDetailCardProps {
   listing: ListingItem;
   onClose: () => void;
   closeLabel?: string;
+  historyPresentation?: ReturnType<typeof import("../../../shared/historyNativePresentation").resolveHistoryNativePresentation>;
   isAdmin?: boolean;
   className?: string;
 }
@@ -40,9 +41,11 @@ export function VehicleDetailCard({
   listing,
   onClose,
   closeLabel = "Back to Limited Drop History",
+  historyPresentation,
   isAdmin = false,
   className,
 }: VehicleDetailCardProps) {
+  const copy = historyPresentation?.detail;
   const showNewDrop = useNewDropBadge(listing.detectedAt);
   const images = Array.isArray(listing.images) ? listing.images : [];
   const [activeIdx, setActiveIdx] = useState(0);
@@ -153,7 +156,7 @@ export function VehicleDetailCard({
         </div>
 
         {/* Expanded Gallery Viewport */}
-        <div className="relative aspect-[16/10] max-h-[460px] w-full overflow-hidden border-b border-border bg-zinc-950">
+        {!historyPresentation?.hideGallery && <div className="relative aspect-[16/10] max-h-[460px] w-full overflow-hidden border-b border-border bg-zinc-950">
           {!imgBroken ? (
             <img
               src={currentImg}
@@ -166,7 +169,7 @@ export function VehicleDetailCard({
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-zinc-900/70 text-muted-foreground">
               <CarFront className="h-12 w-12 text-white/30" />
               <span className="text-xs font-medium text-muted-foreground">
-                Preview Unavailable
+                {copy?.("history-detail-gallery","emptyText") ?? "Preview Unavailable"}
               </span>
             </div>
           )}
@@ -196,10 +199,10 @@ export function VehicleDetailCard({
               </div>
             </>
           )}
-        </div>
+        </div>}
 
         {/* Thumbnail Strip */}
-        {images.length > 1 && (
+        {!historyPresentation?.hideGallery && images.length > 1 && (
           <div className="thin-scrollbar flex items-center gap-2 overflow-x-auto border-b border-border bg-zinc-900/80 px-4 py-2.5 sm:px-6">
             {images.map((src, idx) => (
               <button
@@ -239,10 +242,11 @@ export function VehicleDetailCard({
 
           {/* Timestamps & Metadata Grid */}
           <div className="grid gap-3 rounded-lg border border-border bg-zinc-950 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3 sm:p-5 tabular-nums">
+            {!historyPresentation?.hideTimeline && <>
             <div>
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <Clock className="h-3.5 w-3.5 text-zinc-500" />
-                First Recorded
+                {copy?.("history-detail-timeline","detectedLabel") ?? "First Recorded"}
               </span>
               <p className="mt-1 font-medium text-white">
                 {formatLocalDateTime(listing.detectedAt)}
@@ -251,7 +255,7 @@ export function VehicleDetailCard({
             <div>
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <ShieldCheck className="h-3.5 w-3.5 text-zinc-500" />
-                Last Checked
+                {copy?.("history-detail-timeline","verifiedLabel") ?? "Last Checked"}
               </span>
               <p className="mt-1 font-medium text-white">
                 {formatLocalDateTime(listing.lastVerifiedAt)}
@@ -259,12 +263,13 @@ export function VehicleDetailCard({
             </div>
             {listing.soldOutAt && (
               <div>
-                <span className="text-muted-foreground">Confirmed Unavailable</span>
+                <span className="text-muted-foreground">{copy?.("history-detail-timeline","soldOutLabel") ?? "Confirmed Unavailable"}</span>
                 <p className="mt-1 font-medium text-red-300">
                   {formatLocalDateTime(listing.soldOutAt)}
                 </p>
               </div>
             )}
+            </>}
             <div>
               <span className="text-muted-foreground">Current Stock</span>
               <p
@@ -273,7 +278,7 @@ export function VehicleDetailCard({
                   listing.isAvailable ? "text-emerald-400" : "text-red-400"
                 )}
               >
-                {listing.isAvailable ? "Available in Store" : "Sold Out"}<ListingPrice id={listing.id} inStock={listing.isAvailable} inline />
+                {listing.isAvailable ? (copy?.("history-detail-badge","availableLabel") ?? "Available in Store") : (copy?.("history-detail-badge","soldOutLabel") ?? "Sold Out")}<ListingPrice id={listing.id} inStock={listing.isAvailable} inline />
               </p>
             </div>
             <div>
@@ -304,15 +309,15 @@ export function VehicleDetailCard({
           </div>
 
           {/* Full Description */}
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Vehicle Description
-            </h3>
+          {!historyPresentation?.hideDescription && <div className="space-y-2">
+            {!historyPresentation?.hideDescriptionHeading && <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {copy?.("history-detail-description-heading","text") ?? "Vehicle Description"}
+            </h3>}
             <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-300">
               {presentation.effective.fullDescription ||
-                "No store description is available for this vehicle."}
+                (copy?.("history-detail-description","text") ?? "No store description is available for this vehicle.")}
             </p>
-          </div>
+          </div>}
 
           {/* Action Footer */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">

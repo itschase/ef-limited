@@ -1,15 +1,20 @@
 import { Lock, RefreshCw, SearchX } from "lucide-react";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { getSurfaceCardClass } from "./pageLayoutPresets";
+import type { NativeErrorLayout } from "../../../shared/nativeErrorLayout";
 
 export function RouteState({
   missing = false,
   kind,
   graph,
+  nativeLayout,
 }: {
   missing?: boolean;
   kind?: "not_found" | "unavailable" | "denied";
   graph?: SiteGraphDocument;
+  nativeLayout?: NativeErrorLayout;
 }) {
   const resolvedKind = kind ?? (missing ? "not_found" : "unavailable");
   const authored = graph?.errorVariants?.[resolvedKind];
@@ -42,13 +47,18 @@ export function RouteState({
       ? authored.secondaryActionLabel
       : "Go to homepage";
   const IconComp = resolvedKind === "denied" ? Lock : SearchX;
+  const width = nativeLayout?.width === "narrow" ? "max-w-sm" : nativeLayout?.width === "wide" ? "max-w-lg" : "max-w-md";
+  const padding = nativeLayout?.spacing === "compact" ? "p-4" : nativeLayout?.spacing === "spacious" ? "p-8" : "p-6";
+  const centered = nativeLayout?.alignment === "center";
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-background p-5">
-      <div className="w-full max-w-md rounded-xl border border-border bg-card p-6">
+      <div className={cn("w-full rounded-xl border", width, padding,
+        nativeLayout?.surface ? getSurfaceCardClass(nativeLayout.surface) : "border-border bg-card",
+        centered && "text-center")}>
         <IconComp
           aria-hidden="true"
-          className="mb-4 h-6 w-6 text-muted-foreground"
+          className={cn("mb-4 h-6 w-6 text-muted-foreground", centered && "mx-auto")}
         />
         <p className="text-xs text-muted-foreground">
           Everfall Limited Watcher
@@ -63,7 +73,7 @@ export function RouteState({
             {body}
           </p>
         ) : null}
-        <div className="mt-5 flex flex-wrap gap-2">
+        <div className={cn("mt-5 flex flex-wrap gap-2", centered && "justify-center")}>
           {resolvedKind === "unavailable" && primaryLabel && (
             <Button size="sm" onClick={() => window.location.reload()}>
               <RefreshCw className="h-4 w-4" />

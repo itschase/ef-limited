@@ -1,4 +1,5 @@
-import { useSiteContent } from "@/lib/useSiteContent";
+import { useSitePresentation } from "@/lib/useSiteContent";
+import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -30,7 +31,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export function HistoryPage() {
-  const siteCopy = useSiteContent();
+  const { site: siteCopy, presentation } = useSitePresentation();
+  const history = resolveHistoryNativePresentation(presentation?.source, presentation?.graph);
+  const { browse, detail } = history;
+  const detailBackLabel = detail("history-detail-back","label");
+  const archiveCopy = (isDetail: boolean) => {
+    const get = isDetail ? detail : browse;
+    const id = isDetail ? "history-detail-archive-notice" : "history-archive-notice";
+    return { title: get(id,"sectionTitle"), message: get(id,"sectionSubtitle"), retryLabel: get(id + "-retry","label") };
+  };
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { packageId?: string };
   const activePackageId = params.packageId ? params.packageId.trim() : "";
@@ -109,12 +118,14 @@ export function HistoryPage() {
 
   // Expanded individual historical listing view (/history/{packageId})
   if (activePackageId) {
-    const inspectedListing = detailQuery.data?.listing || cachedListing;
+    const receivedListing = detailQuery.data?.listing;
+    const inspectedListing = receivedListing?.id === activePackageId ? receivedListing : cachedListing;
     const detailError = detailQuery.error as ApiError | Error | null;
     const isInvalidOrMissing =
       detailError instanceof ApiError &&
       (detailError.status === 400 || detailError.status === 404);
 
+    const stateId = isInvalidOrMissing ? "history-detail-missing" : "history-detail-unavailable";
     const detailContent =
       detailQuery.isLoading && !inspectedListing ? (
         <div className="space-y-4">
@@ -125,8 +136,9 @@ export function HistoryPage() {
         </div>
       ) : inspectedListing ? (
         <>
-          {detailQuery.data?.archiveFallback && <SavedArchiveNotice savedAt={detailQuery.data.archiveSavedAt} fetching={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} />}
-          <VehicleDetailCard listing={inspectedListing} onClose={closeInspect} isAdmin={Boolean(session?.user?.isAdmin)} />
+          {detailQuery.data?.archiveFallback && <SavedArchiveNotice {...archiveCopy(true)} savedAt={detailQuery.data.archiveSavedAt} fetching={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} />}
+          <VehicleDetailCard listing={inspectedListing} onClose={closeInspect} closeLabel={detailBackLabel}
+            isAdmin={Boolean(session?.user?.isAdmin)} historyPresentation={history} />
         </>
       ) : (
         <div className="space-y-4">
@@ -137,23 +149,23 @@ export function HistoryPage() {
             onClick={closeInspect}
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to Limited Drop History
+            {detailBackLabel ?? "Back to Limited Drop History"}
           </Button>
           <Card className="mx-auto max-w-2xl p-8 text-center">
             <AlertCircle className="mx-auto mb-3 h-10 w-10 text-red-400" />
             <h2 className="text-lg font-bold text-white">
               {detailError instanceof ApiError && detailError.status === 400
                 ? "Invalid Package ID"
-                : isInvalidOrMissing ? "Historical Listing Not Found" : "Couldn’t load vehicle history"}
+                : detail(stateId,"sectionTitle") ?? (isInvalidOrMissing ? "Historical Listing Not Found" : "Couldn’t load vehicle history")}
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              {detailError?.message ||
-                `We couldn’t find vehicle #${activePackageId} in the archive.`}
+              {detail(stateId,"sectionSubtitle") ?? (detailError?.message ||
+                `We couldn’t find vehicle #${activePackageId} in the archive.`)}
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <Button asChild>
                 <Link to="/history" search={filters}>
-                  Return to Drop History
+                  {detail(stateId + "-return","label") ?? "Return to Drop History"}
                 </Link>
               </Button>
               {!isInvalidOrMissing && (
@@ -161,12 +173,12 @@ export function HistoryPage() {
                   variant="outline"
                   onClick={() => void detailQuery.refetch()}
                 >
-                  Retry
+                  {detail(stateId + "-retry","label") ?? "Retry"}
                 </Button>
               )}
               {!isAuthenticated && (
                 <Button variant="ghost" asChild>
-                  <Link to="/">Return Home</Link>
+                  <Link to="/">{detail(stateId + "-home","label") ?? "Return Home"}</Link>
                 </Button>
               )}
             </div>
@@ -200,11 +212,10 @@ export function HistoryPage() {
         <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="mb-6 border-b border-border pb-4">
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Limited Drop History
+              {detail("history-detail-guest-heading","text") ?? "Limited Drop History"}
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Preserved archive record for an Everfall Limited Edition vehicle
-              drop.
+              {detail("history-detail-guest-heading","subheading") ?? "Preserved archive record for an Everfall Limited Edition vehicle drop."}
             </p>
           </div>
           {detailContent}
@@ -219,8 +230,8 @@ export function HistoryPage() {
     return (
       <PublicLayout>
         <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-          <h1 className="text-2xl font-bold">Limited Drop History</h1>
-          <SavedArchiveNotice savedAt={archive?.archiveSavedAt} fetching={guestArchive.isFetching} onRetry={() => void guestArchive.refetch()} />
+          <h1 className="text-2xl font-bold">{browse("history-header","text") ?? "Limited Drop History"}</h1>
+          <SavedArchiveNotice {...archiveCopy(false)} savedAt={archive?.archiveSavedAt} fetching={guestArchive.isFetching} onRetry={() => void guestArchive.refetch()} />
           {archive && (
             <div className="grid gap-6 sm:grid-cols-2">
               {archive.listings.map(item => <VehicleCard key={item.id} listing={item} onInspect={openInspect} />)}
@@ -233,10 +244,10 @@ export function HistoryPage() {
 
   return (
     <AppShell
-      title={siteCopy.historyHeading}
-      description={siteCopy.historyDescription}
+      title={browse("history-header","text") ?? siteCopy.historyHeading}
+      description={browse("history-header","description") ?? siteCopy.historyDescription}
     >
-      {data?.archiveFallback && <SavedArchiveNotice savedAt={data.archiveSavedAt} fetching={isFetching} onRetry={() => void refetch()} />}
+      {data?.archiveFallback && <SavedArchiveNotice {...archiveCopy(false)} savedAt={data.archiveSavedAt} fetching={isFetching} onRetry={() => void refetch()} />}
       {/* Filters & Search */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <Tabs
@@ -254,12 +265,12 @@ export function HistoryPage() {
           }}
         >
           <TabsList className="h-auto flex-wrap">
-            <TabsTrigger value="all">All ({counts.all})</TabsTrigger>
+            <TabsTrigger value="all">{browse("history-filter-bar","allLabel") ?? "All"} ({counts.all})</TabsTrigger>
             <TabsTrigger value="in_stock" disabled={data?.archiveFallback}>
-              {data?.archiveFallback ? "Live stock unavailable" : `In Stock (${counts.inStock})`}
+              {data?.archiveFallback ? (browse("history-filter-bar","staleInStockLabel") ?? "Live stock unavailable") : `${browse("history-filter-bar","inStockLabel") ?? "In Stock"} (${counts.inStock})`}
             </TabsTrigger>
             <TabsTrigger value="sold_out">
-              Sold Out ({counts.soldOut})
+              {browse("history-filter-bar","soldOutLabel") ?? "Sold Out"} ({counts.soldOut})
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -271,7 +282,7 @@ export function HistoryPage() {
             onChange={(e) => {
               setSearchInput(e.target.value);
             }}
-            placeholder="Search by vehicle name or ID..."
+            placeholder={browse("history-filter-bar","searchPlaceholder") ?? "Search by vehicle name or ID..."}
             className="pl-9"
           />
         </div>
@@ -287,7 +298,7 @@ export function HistoryPage() {
       ) : isError && !data ? (
         <Card className="p-8 text-center">
           <p className="text-sm text-red-400">
-            {(error as Error)?.message || "Failed to load historical archive."}
+            {browse("history-unavailable-copy","sectionSubtitle") ?? ((error as Error)?.message || "Failed to load historical archive.")}
           </p>
           <Button
             variant="secondary"
@@ -295,13 +306,13 @@ export function HistoryPage() {
             className="mt-4"
             onClick={() => void refetch()}
           >
-            Retry
+            {browse("history-unavailable-copy-retry","label") ?? "Retry"}
           </Button>
         </Card>
       ) : items.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="text-sm text-muted-foreground">
-            {data?.archiveFallback && status === "in_stock" ? "Live stock is temporarily unavailable. Select All to see saved vehicles." : "No vehicles match your search. Try another name or vehicle ID."}
+            {data?.archiveFallback && status === "in_stock" ? (browse("history-collection","staleInStockEmptyText") ?? "Live stock is temporarily unavailable. Select All to see saved vehicles.") : (browse("history-empty-copy","text") ?? "No vehicles match your search. Try another name or vehicle ID.")}
           </p>
         </Card>
       ) : (
@@ -343,7 +354,7 @@ export function HistoryPage() {
                     })
                   }
                 >
-                  Previous
+                  {browse("history-collection","previousPageLabel") ?? "Previous"}
                 </Button>
                 <Button
                   variant="outline"
@@ -356,7 +367,7 @@ export function HistoryPage() {
                     })
                   }
                 >
-                  Next
+                  {browse("history-collection","nextPageLabel") ?? "Next"}
                 </Button>
               </div>
             </div>

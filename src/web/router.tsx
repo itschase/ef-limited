@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type PublicPresentationResponse } from "@/lib/api";
+import { resolveNativeErrorLayout } from "../shared/nativeErrorLayout";
 import { normalizeHistorySearch } from "../shared/historySearch";
 import { RouteState } from "@/components/common/RouteState";
 import {
@@ -18,7 +19,8 @@ function GraphRouteState({ kind }: { kind?: "not_found" | "unavailable" | "denie
     retry: false,
     refetchOnWindowFocus: false,
   });
-  return <RouteState kind={kind} graph={data?.graph} />;
+  return <RouteState kind={kind} graph={data?.graph}
+    nativeLayout={resolveNativeErrorLayout(data?.source, data?.graph, kind ?? "unavailable")} />;
 }
 const HomePage = lazyRouteComponent(
   () => import("@/features/homepage/HomePage"),

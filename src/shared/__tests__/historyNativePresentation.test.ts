@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createDefaultPresentationConfig } from "../presentation";
+import { migratePresentationToGraph } from "../graphMigration";
+import { executeDeleteNode } from "../graphCommands";
+import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, historyNativeMarker,
+  projectHistoryNativeProps, resolveHistoryNativePresentation } from "../historyNativePresentation";
+
+const baseline = () => migratePresentationToGraph(createDefaultPresentationConfig());
+
+test("native History only accepts exact scoped authored display fields from the active publication", () => {
+  const graph = baseline();
+  const browse = graph.documents[HISTORY_BROWSE_DOC].nodes;
+  const detail = graph.documents[HISTORY_DETAIL_DOC].nodes;
+  browse["history-header"].props.text = "Fixture imported but not edited";
+  browse["history-filter-bar"].props = {
+    allLabel: "Whole archive", historyNative_allLabel: true,
+    queryParameters: ["other"], historyNative_queryParameters: true,
+  };
+  detail["history-detail-description-heading"].props = { text: "A particular vehicle", [historyNativeMarker("text")]: true };
+  const output = resolveHistoryNativePresentation("published", graph);
+  assert.equal(output.browse("history-header", "text"), undefined);
+  assert.equal(output.browse("history-filter-bar", "allLabel"), "Whole archive");
+  assert.equal(output.detail("history-detail-description-heading", "text"), "A particular vehicle");
+  assert.equal(output.browse("history-detail-description-heading", "text"), undefined);
+  assert.deepEqual(projectHistoryNativeProps(HISTORY_BROWSE_DOC,browse["history-filter-bar"],browse), {
+    allLabel: "Whole archive", historyNative_allLabel: true,
+  });
+  assert.equal(resolveHistoryNativePresentation("current", graph).browse("history-filter-bar", "allLabel"), undefined);
+  assert.equal(resolveHistoryNativePresentation("packaged", graph).detail("history-detail-description-heading", "text"), undefined);
+  detail["history-detail-root"].visibleAudiences = ["admin"];
+  assert.equal(output.detail("history-detail-description-heading", "text"), undefined);
+});
+
+test("published History gallery, timeline, and description preserve default on missing nodes and honor deliberate blank", () => {
+  const graph = baseline();
+  const doc = graph.documents[HISTORY_DETAIL_DOC];
+  const gallery = doc.nodes["history-detail-gallery"];
+  delete doc.nodes[gallery.id];
+  assert.equal(resolveHistoryNativePresentation("published", graph).hideGallery, false);
+  doc.nodes[gallery.id] = gallery;
+  const removed = executeDeleteNode(graph, { documentId: doc.id, nodeId: gallery.id });
+  assert.equal(removed.ok, true);
+  const updated = removed.graph.documents[doc.id].nodes;
+  updated["history-detail-description"].disposition = "explicit_blank";
+  updated["history-detail-root"].props.showTimeline = false;
+  updated["history-detail-root"].props.historyNative_showTimeline = true;
+  const view = resolveHistoryNativePresentation("published", removed.graph);
+  assert.equal(view.hideGallery, true);
+  assert.equal(view.hideTimeline, true);
+  assert.equal(view.hideDescription, true);
+  assert.equal(resolveHistoryNativePresentation("published", graph).hideGallery, false);
+  assert.deepEqual(projectHistoryNativeProps(doc.id, updated["history-detail-root"],updated), {
+    showTimeline: false, historyNative_showTimeline: true, historyNative_hideGallery: true,
+  });
+  updated["history-detail-member-price"].props.historyNative_label = true;
+  assert.deepEqual(projectHistoryNativeProps(doc.id,updated["history-detail-member-price"],updated),{});
+});

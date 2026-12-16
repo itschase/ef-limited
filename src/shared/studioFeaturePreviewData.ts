@@ -41,8 +41,8 @@ export function projectStudioGalleryArtwork(
   return {
     banner: getStudioLocalMediaPath(source.banner, trustedOrigin) ?? null,
     widget: Object.fromEntries(
-      Object.entries(source.widget)
-        .filter(([id]) => /^\d{1,64}$/.test(id))
+      Object.entries(source.widget ?? {})
+        .filter(([id, art]) => /^\d{1,64}$/.test(id) && art && typeof art === "object")
         .map(([id, art]) => [id, {
           url: getStudioLocalMediaPath(art.url, trustedOrigin) ?? null,
           slot: Number.isInteger(art.slot) ? art.slot : null,

@@ -1,3 +1,4 @@
+import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { Link } from "@tanstack/react-router";
@@ -15,14 +16,18 @@ import { Card } from "@/components/ui/card";
 
 export function AboutPageSections({
   about,
+  nativeLayout,
   previewMode = false,
 }: {
   about: AboutPageContentConfig;
+  nativeLayout?: NativeEditorialLayout;
   previewMode?: boolean;
 }) {
-  const spacing = getSpacingClasses(about.spacingPreset);
-  const alignment = getHeaderAlignmentClasses(about.sectionAlignment);
-  const surfaceCls = getSurfaceCardClass(about.surfaceStyle);
+  const spacing = getSpacingClasses(nativeLayout?.spacing ?? about.spacingPreset);
+  const sectionAlignment = nativeLayout?.alignment ?? about.sectionAlignment;
+  const alignment = getHeaderAlignmentClasses(sectionAlignment);
+  const surfaceCls = getSurfaceCardClass(nativeLayout?.surface ?? about.surfaceStyle);
+  const width = nativeLayout?.width === "narrow" ? "max-w-3xl" : nativeLayout?.width === "wide" ? "max-w-6xl" : undefined;
 
   const visibleSteps = (about.workflowSteps || []).filter((s) => s.enabled !== false);
   const builtinOrder: AboutSectionKey[] = about.initializedBlank
@@ -43,7 +48,7 @@ export function AboutPageSections({
 
           <div
             className={cn(
-              "relative mx-auto max-w-4xl px-4 sm:px-6 lg:px-8",
+              "relative mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-4xl",
               spacing.heroPadding,
               alignment.container
             )}
@@ -60,7 +65,7 @@ export function AboutPageSections({
             <p
               className={cn(
                 "mt-4 max-w-2xl text-base leading-relaxed text-zinc-300 sm:text-lg",
-                about.sectionAlignment !== "left" && "mx-auto"
+                sectionAlignment !== "left" && "mx-auto"
               )}
             >
               {about.subheading}
@@ -105,7 +110,7 @@ export function AboutPageSections({
     if (key === "mission") {
       if (about.showMission === false) return null;
       return (
-        <section key="mission" className={cn("mx-auto max-w-5xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+        <section key="mission" className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
           <Card className={cn("p-6 sm:p-8", surfaceCls)}>
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-zinc-950">
@@ -128,7 +133,7 @@ export function AboutPageSections({
     if (key === "workflow") {
       if (about.showWorkflow === false || visibleSteps.length === 0) return null;
       return (
-        <section key="workflow" className={cn("mx-auto max-w-5xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}>
+        <section key="workflow" className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
           <h2 className={cn("text-2xl font-bold tracking-tight text-white", alignment.container === "text-center" && "sm:text-left")}>
             {about.workflowHeading}
           </h2>
@@ -167,7 +172,7 @@ export function AboutPageSections({
       return (
         <section
           key="architecture_disclaimer"
-          className={cn("mx-auto max-w-5xl px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}
+          className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}
         >
           <div className={cn("grid gap-6", showArch && showDisc ? "md:grid-cols-2" : "grid-cols-1")}>
             {showArch && (

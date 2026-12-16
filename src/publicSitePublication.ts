@@ -1,3 +1,9 @@
+import { projectNativeErrorLayoutProps } from "./shared/nativeErrorLayout";
+import { projectNativeEditorialLayoutProps } from "./shared/nativeEditorialLayout";
+import { PUBLIC_SHELL_ID, projectPublicNativeShellProps } from "./shared/nativePublicShell";
+import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps } from "./shared/historyNativePresentation";
+import { HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, projectHomeReleaseProps } from "./shared/homeReleasePresentation";
+import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps } from "./shared/featuresWidgetPresentation";
 import {
   createDefaultPresentationConfig,
   normalizeHeroConfig,
@@ -225,7 +231,21 @@ function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
         "sharedClassIds", "headingLevel", "decorative", "altText", "visibleAudiences", "tokenContextId"),
       styles: publicStyles(node.styles), responsiveStyles: publicStyles(node.responsiveStyles),
       containerRules: publicStyles(node.containerRules), interactionStyles: publicStyles(node.interactionStyles),
-      props: publicProps(node.props),
+      props: {
+        ...publicProps(node.props),
+        ...projectNativeEditorialLayoutProps(graph, node),
+        ...projectNativeErrorLayoutProps(graph, node),
+        ...(graph.shells?.[PUBLIC_SHELL_ID]?.nodes === source
+          ? projectPublicNativeShellProps(graph.shells[PUBLIC_SHELL_ID], node) : {}),
+        ...(graph.documents?.[FEATURES_WIDGET_DOCUMENT]?.nodes[id] === node
+          ? projectFeaturesPreviewNodeProps(node, graph.documents[FEATURES_WIDGET_DOCUMENT].nodes) : {}),
+        ...(graph.documents?.[HOME_RELEASE_DOCUMENT]?.nodes[id] === node
+          ? projectHomeReleaseProps(node, graph.documents[HOME_RELEASE_DOCUMENT].nodes) : {}),
+        ...([HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC].reduce<GraphNode["props"]>((out, docId) => {
+          const nodes = graph.documents?.[docId]?.nodes;
+          return nodes?.[id] === node ? projectHistoryNativeProps(docId, node, nodes) : out;
+        }, {})),
+      },
     };
     target[id] = clean;
     if (node.binding) clean.binding = pick(node.binding, "providerId", "collectionId", "queryId", "fieldPath",
@@ -241,6 +261,14 @@ function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
     if (node.action) clean.action = pick(node.action, "actionId", "label", "target", "requiredContext", "minimumAudience");
     if (node.slotOverrides) clean.slotOverrides = Object.fromEntries(Object.entries(node.slotOverrides)
       .map(([name, slot]) => [name, pick(slot, "mode", "disposition")]));
+    if (id === HOME_RELEASE_COLLECTION &&
+        graph.documents?.[HOME_RELEASE_DOCUMENT]?.nodes[id] === node &&
+        clean.slotOverrides?.itemTemplate?.mode === "replace" &&
+        Object.values(source).some(child => child.parentId === id && child.slotName === "itemTemplate")) {
+      // A private/unknown replacement filtered out of the public graph is
+      // not evidence that the editor deliberately left the slot empty.
+      delete clean.slotOverrides.itemTemplate;
+    }
     if (node.tokenContextId) includeTokens(node.tokenContextId);
     for (const classId of node.sharedClassIds ?? []) {
       const style = graph.sharedClasses[classId];
