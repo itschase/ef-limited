@@ -1,3 +1,4 @@
+import { readNativeReleaseSlots, type NativeReleaseSlots } from "../../../shared/nativeReleaseSlots";
 import { ListingPrice } from "./ListingPrice";
 import { useNewDropBadge } from "./useNewDropBadge";
 import { useState } from "react";
@@ -36,6 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 interface VehicleCardProps {
   listing: ListingItem;
   releaseFields?: import("../../../shared/homeReleasePresentation").HomeReleaseCardFields;
+  releaseSlots?: NativeReleaseSlots;
   releaseStyle?: import("../../../shared/homeReleasePresentation").HomeReleaseCardStyle;
   previewMode?: boolean;
   showMemberPrice?: boolean;
@@ -50,7 +52,7 @@ export function StockStatusPill({
   isAvailable,
   isRefreshing,
 }: {
-  isAvailable: boolean;
+  isAvailable: boolean | null | undefined;
   isRefreshing?: boolean;
 }) {
   if (isRefreshing) {
@@ -58,6 +60,14 @@ export function StockStatusPill({
       <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1 text-xs font-medium text-zinc-200 backdrop-blur-md">
         <Loader2 className="h-3 w-3 animate-spin text-zinc-300" />
         Refreshing
+      </span>
+    );
+  }
+
+  if (typeof isAvailable !== "boolean") {
+    return (
+      <span className="inline-flex items-center rounded-full border border-zinc-700/60 bg-zinc-900/90 px-3 py-1 text-xs font-medium text-zinc-300 backdrop-blur-md">
+        Status Unknown
       </span>
     );
   }
@@ -169,6 +179,7 @@ export function FeatureChipList({
 export function VehicleCard({
   listing,
   releaseFields,
+  releaseSlots,
   releaseStyle,
   previewMode = false,
   showMemberPrice = !previewMode,
@@ -230,6 +241,120 @@ export function VehicleCard({
     onInspect(listing);
   };
 
+  const stockKnown = typeof listing.isAvailable === "boolean";
+  const slots = readNativeReleaseSlots(releaseSlots);
+  const badgeSlot = releaseFields?.badge === false ? "hidden"
+    : releaseFields?.media === false && (!slots?.badge || slots.badge === "media") ? "after-title"
+    : slots?.badge ?? "media";
+  const metadataSlot = slots?.metadata ?? "after-summary";
+  const badge = (
+    <div
+      data-preview-region="vehicle-stock"
+      className={badgeSlot === "media" ? "pointer-events-none absolute right-3 top-3 z-10"
+        : badgeSlot === "before-title" ? "mb-2" : "mt-2"}
+    >
+      <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} />
+    </div>
+  );
+  const metadata = (
+    <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsExpanded((prev) => !prev);
+        }}
+        className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 transition hover:text-white cursor-pointer"
+      >
+        <ChevronDown
+          className={cn(
+            "h-3.5 w-3.5 transition-transform duration-200",
+            isExpanded && "rotate-180"
+          )}
+        />
+        <span>
+          {isExpanded ? "Hide Metadata & Specs" : "View Metadata & Specs"}
+        </span>
+      </button>
+
+      {isExpanded && (
+        <div className="mt-3 rounded-lg border border-border/80 bg-zinc-950/90 p-3.5 text-xs text-muted-foreground space-y-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                Package ID
+              </span>
+              <span className="font-mono font-medium text-zinc-200">
+                {listing.id}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                Store Status
+              </span>
+              <span className="font-mono font-medium text-zinc-200">
+                {listing.lastHttpStatus
+                  ? `HTTP ${listing.lastHttpStatus}`
+                  : stockKnown ? "Verified Active" : "Status Unknown"}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                Current Stock
+              </span>
+              <span
+                className={cn(
+                  "font-medium",
+                  !stockKnown ? "text-muted-foreground" : listing.isAvailable ? "text-emerald-400" : "text-red-400"
+                )}
+              >
+                {!stockKnown ? "Status Unknown" : listing.isAvailable ? "Available in Store" : "Sold Out"}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                Saved Photos
+              </span>
+              <span className="font-medium text-zinc-200">
+                {images.length} angle{images.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            {presentation.effective.tradingRestriction && (
+              <div>
+                <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                  Trading
+                </span>
+                <span className="font-medium text-zinc-200">
+                  {presentation.effective.tradingRestriction}
+                </span>
+              </div>
+            )}
+            {presentation.effective.deliveryInfo && (
+              <div>
+                <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                  Delivery
+                </span>
+                <span className="font-medium text-zinc-200">
+                  Garage Auto-Delivery
+                </span>
+              </div>
+            )}
+            {listing.soldOutAt && (
+              <div className="col-span-2">
+                <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
+                  Confirmed Sold Out
+                </span>
+                <span className="font-medium text-red-300">
+                  {formatLocalDateTime(listing.soldOutAt)}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <Card
       className={cn(
@@ -286,12 +411,7 @@ export function VehicleCard({
           </div>
         )}
 
-        {releaseFields?.badge !== false && <div data-preview-region="vehicle-stock" className="pointer-events-none absolute right-3 top-3 z-10">
-          <StockStatusPill
-            isAvailable={listing.isAvailable}
-            isRefreshing={isRefreshing}
-          />
-        </div>}
+        {badgeSlot === "media" && badge}
 
         {images.length > 1 && (
           <>
@@ -369,6 +489,7 @@ export function VehicleCard({
         releaseStyle?.density === "comfortable" && "p-6"
       )}>
         <div>
+          {badgeSlot === "before-title" && badge}
           <div data-preview-region="vehicle-title" className="flex items-start justify-between gap-3">
             {releaseFields?.title === false ? (
               releaseFields?.media === false && onInspect ? <button type="button" onClick={handleCardInspect}
@@ -418,15 +539,12 @@ export function VehicleCard({
             </Tooltip>
           </div>
 
-          {releaseFields?.media === false && releaseFields.badge !== false && (
-            <div data-preview-region="vehicle-stock" className="mt-2">
-              <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} />
-            </div>
-          )}
+          {badgeSlot === "after-title" && badge}
           {/* Normalized Features (Quantity Limited -> Custom Sound -> Custom Options) */}
 
           <div data-preview-region="vehicle-features"><FeatureChipList features={cardFeatures} className="mt-2.5" /></div>
 
+          {metadataSlot === "before-times" && metadata}
           {/* Timestamps */}
           <div data-preview-region="vehicle-times" className="mt-3 space-y-1 text-xs text-muted-foreground tabular-nums">
             <div className="flex items-center gap-1.5">
@@ -439,110 +557,15 @@ export function VehicleCard({
             </div>
           </div>
 
+          {badgeSlot === "after-times" && badge}
+          {metadataSlot === "before-summary" && metadata}
+
           {/* Concise Normalized Summary */}
           {releaseFields?.summary !== false && <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-zinc-300">
             {conciseSummary}
           </p>}
 
-          {/* Expandable Metadata Disclosure */}
-          <div className="mt-3" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsExpanded((prev) => !prev);
-              }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 transition hover:text-white cursor-pointer"
-            >
-              <ChevronDown
-                className={cn(
-                  "h-3.5 w-3.5 transition-transform duration-200",
-                  isExpanded && "rotate-180"
-                )}
-              />
-              <span>
-                {isExpanded ? "Hide Metadata & Specs" : "View Metadata & Specs"}
-              </span>
-            </button>
-
-            {isExpanded && (
-              <div className="mt-3 rounded-lg border border-border/80 bg-zinc-950/90 p-3.5 text-xs text-muted-foreground space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                      Package ID
-                    </span>
-                    <span className="font-mono font-medium text-zinc-200">
-                      {listing.id}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                      Store Status
-                    </span>
-                    <span className="font-mono font-medium text-zinc-200">
-                      {listing.lastHttpStatus
-                        ? `HTTP ${listing.lastHttpStatus}`
-                        : "Verified Active"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                      Current Stock
-                    </span>
-                    <span
-                      className={cn(
-                        "font-medium",
-                        listing.isAvailable ? "text-emerald-400" : "text-red-400"
-                      )}
-                    >
-                      {listing.isAvailable
-                        ? "Available in Store"
-                        : "Sold Out"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                      Saved Photos
-                    </span>
-                    <span className="font-medium text-zinc-200">
-                      {images.length} angle{images.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  {presentation.effective.tradingRestriction && (
-                    <div>
-                      <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                        Trading
-                      </span>
-                      <span className="font-medium text-zinc-200">
-                        {presentation.effective.tradingRestriction}
-                      </span>
-                    </div>
-                  )}
-                  {presentation.effective.deliveryInfo && (
-                    <div>
-                      <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                        Delivery
-                      </span>
-                      <span className="font-medium text-zinc-200">
-                        Garage Auto-Delivery
-                      </span>
-                    </div>
-                  )}
-                  {listing.soldOutAt && (
-                    <div className="col-span-2">
-                      <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                        Confirmed Sold Out
-                      </span>
-                      <span className="font-medium text-red-300">
-                        {formatLocalDateTime(listing.soldOutAt)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          {metadataSlot === "after-summary" && metadata}
         </div>
 
         {/* Footer Action Row (No redundant Inspect button — title & card open modal) */}
@@ -551,7 +574,7 @@ export function VehicleCard({
           className="mt-5 border-t border-border pt-4"
           onClick={(e) => e.stopPropagation()}
         >
-          {listing.isAvailable ? (
+          {listing.isAvailable === true ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
@@ -587,7 +610,11 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              {stockKnown ? (
+                <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              ) : (
+                <span className="text-sm font-semibold text-muted-foreground">Status Unknown</span>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a

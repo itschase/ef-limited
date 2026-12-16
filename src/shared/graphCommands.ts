@@ -2,9 +2,11 @@ import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout, type NativeError
 import type { ErrorDocVariant } from "./pageGraph";
 import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
 import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
-import { HOME_RELEASE_DOCUMENT, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
+import { HOME_RELEASE_COLLECTION, HOME_RELEASE_DOCUMENT, getHomeReleaseCardCountOverride, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
 import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
+import { getNativeHomeSectionDocument, sanitizeNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
+import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
 import type {
@@ -1140,7 +1142,8 @@ export function getStudioNativeHomeAnchor(graph: SiteGraphDocument, group: "hero
 const nativeHomeFields = {
   hero: ["badgeText", "badgeStyle", "fontSizePreset", "gradientStart", "gradientEnd", "gradientAngle", "textWeight", "highlightColor", "alignment", "spacing"],
   monitoring: ["layout", "title", "scheduledLabel", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"],
-  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseCardSurface"],
+  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseCardSurface",
+    "homeReleaseBadgePlacement", "homeReleaseMetadataPlacement", "homeReleaseCount"],
 } as const;
 
 /** A layout command scoped to the existing public Home owners; never changes content ownership or actions. */
@@ -1156,6 +1159,43 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
   }
   const anchor = getStudioNativeHomeAnchor(graph, group);
   if (!anchor) return { ok: false, graph, selectedNodeId, error: "The native Home element is not available in this draft." };
+  if (group === "cards" && field === "homeReleaseCount") {
+    const feed = graph.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_COLLECTION];
+    if (feed.binding?.providerId !== "releases" || feed.binding.requiredAudience !== "anonymous") {
+      return { ok: false, graph, selectedNodeId, error: "The native Home release feed is not available." };
+    }
+    if (value !== null && (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 10)) {
+      return { ok: false, graph, selectedNodeId, error: "Choose a whole count from 1 to 10." };
+    }
+    if (getHomeReleaseCardCountOverride(graph) === (value ?? undefined)) return { ok: true, graph, selectedNodeId };
+    const next = cloneGraph(graph);
+    const target = next.documents[HOME_RELEASE_DOCUMENT].nodes[feed.id];
+    if (value === null) {
+      const raw = target.props.homeReleaseInheritedCount;
+      const inherited = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+      if (inherited) {
+        if (typeof inherited.itemLimit === "number") target.props.itemLimit = inherited.itemLimit;
+        else delete target.props.itemLimit;
+        target.binding = { ...feed.binding };
+        if (typeof inherited.bindingLimit === "number") target.binding.limit = inherited.bindingLimit;
+        else delete target.binding.limit;
+      }
+      delete target.props.homeReleaseInheritedCount;
+      delete target.props.homeReleaseCountAuthored;
+    } else {
+      if (getHomeReleaseCardCountOverride(graph) === undefined) {
+        target.props.homeReleaseInheritedCount = {
+          ...(typeof feed.props.itemLimit === "number" ? { itemLimit: feed.props.itemLimit } : {}),
+          ...(typeof feed.binding.limit === "number" ? { bindingLimit: feed.binding.limit } : {}),
+        };
+      }
+      target.props.homeReleaseCountAuthored = true;
+      target.props.itemLimit = value;
+      target.binding = { ...feed.binding, limit: value };
+    }
+    return makeCommandResult("Edit Home release count", HOME_RELEASE_DOCUMENT, graph, next,
+      [feed.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
+  }
   const prop = group === "cards" ? undefined : nativeHomePresentationAnchors[group].prop;
   const sanitizer = (input: unknown): Record<string, unknown> => ({
     ...(group === "hero" ? sanitizeNativeHomeHero(input)
@@ -1181,6 +1221,51 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
   }
   return makeCommandResult("Edit Home " + group + " appearance", HOME_RELEASE_DOCUMENT, graph, next,
     [anchor.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
+}
+
+export function executeSetNativeHomeMonitoringInstances(graph: SiteGraphDocument, params: {
+  instances: NativeMonitoringInstance[] | null;
+  selectedNodeId?: string | null;
+}): CommandResult {
+  const { instances, selectedNodeId = null } = params;
+  const anchor = getNativeHomePresentationAnchor(graph, "monitoring");
+  if (!anchor) {
+    return { ok: false, graph, selectedNodeId, error: "The native Home monitoring area is unavailable in this draft." };
+  }
+  const prop = nativeHomePresentationAnchors.monitoring.prop;
+  const current = sanitizeNativeHomeMonitoring(anchor.props[prop]) ?? {};
+  const authored = instances === null ? undefined : sanitizeMonitoringInstances(instances);
+  if (instances !== null && authored === undefined) {
+    return { ok: false, graph, selectedNodeId, error: "Choose valid monitoring card placements." };
+  }
+  if (JSON.stringify(current.instances) === JSON.stringify(authored)) return { ok: true, graph, selectedNodeId };
+  const next = cloneGraph(graph);
+  const node = next.documents[HOME_RELEASE_DOCUMENT].nodes[anchor.id];
+  if (authored === undefined) delete current.instances;
+  else current.instances = authored;
+  if (Object.keys(current).length) node.props[prop] = current;
+  else delete node.props[prop];
+  return makeCommandResult("Edit Home monitoring cards", HOME_RELEASE_DOCUMENT, graph, next,
+    [node.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
+}
+
+export function executeSetNativeHomeSections(graph: SiteGraphDocument, params: {
+  sections: NativeHomeSections | null;
+  selectedNodeId?: string | null;
+}): CommandResult {
+  const { sections, selectedNodeId = null } = params;
+  const doc = getNativeHomeSectionDocument(graph);
+  if (!doc) return { ok: false, graph, selectedNodeId, error: "The native Home layout is unavailable in this draft." };
+  const authored = sections === null ? undefined : sanitizeNativeHomeSections(sections);
+  if (sections !== null && !authored) {
+    return { ok: false, graph, selectedNodeId, error: "Choose a valid Home section layout." };
+  }
+  if (JSON.stringify(doc.nativeHomeSections) === JSON.stringify(authored)) return { ok: true, graph, selectedNodeId };
+  const next = cloneGraph(graph);
+  if (authored) next.documents[doc.id].nativeHomeSections = authored;
+  else delete next.documents[doc.id].nativeHomeSections;
+  return makeCommandResult("Edit Home section layout", doc.id, graph, next,
+    [], [doc.id], selectedNodeId, selectedNodeId);
 }
 
 /** A scoped visual edit; native Features remains the owner of copy and all interactions. */

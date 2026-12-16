@@ -435,7 +435,8 @@ export function StudioInspectors({
             {historyFields.length > 0 && (
               <fieldset className="space-y-2 rounded-md border border-border p-2">
                 <legend className="px-1 text-xs font-medium">History page presentation{applicability.history && <NativePublicationLabel />}</legend>
-                {historyFields.map(({ prop, label, type }) => {
+                {historyFields.map((spec) => {
+                  const { prop, label, type } = spec;
                   const id = uid + "-history-" + prop;
                   const commit = (value: string | boolean) => onUpdateNode({
                     nodeId: node.id,
@@ -447,6 +448,44 @@ export function StudioInspectors({
                       <Switch id={id} checked={node.props[prop] !== false} onCheckedChange={commit} />
                     </div>
                   );
+                  if (spec.type === "choice") {
+                    const inherited = "__inherit__";
+                    const choices = spec.choices;
+                    const stored = node.props[historyNativeMarker(prop)] === true ? node.props[prop] : undefined;
+                    const value = typeof stored === "string" && choices.includes(stored) ? stored : inherited;
+                    const choiceLabels: Record<string, string> = {
+                      media: "Over the vehicle image",
+                      "before-title": "Before the title",
+                      "after-title": "After the title",
+                      "after-times": "After the timestamps",
+                      "before-times": "Before the timestamps",
+                      "before-summary": "Before the summary",
+                      "after-summary": "After the summary",
+                      hidden: "Hidden",
+                    };
+                    return (
+                      <div key={prop} className="space-y-1">
+                        <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                        <Select value={value} disabled={node.locked} onValueChange={(next) => {
+                          if (next === inherited) {
+                            onUpdateNode({
+                              nodeId: node.id,
+                              label: `Reset ${label.toLowerCase()}`,
+                              patchProps: { [prop]: null, [historyNativeMarker(prop)]: false },
+                            });
+                          } else if (choices.includes(next)) {
+                            commit(next);
+                          }
+                        }}>
+                          <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={inherited}>Use original placement</SelectItem>
+                            {choices.map(choice => <SelectItem key={choice} value={choice}>{choiceLabels[choice] ?? choice}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
                   const value = typeof node.props[prop] === "string" ? node.props[prop] : "";
                   return (
                     <div key={prop} className="space-y-1">

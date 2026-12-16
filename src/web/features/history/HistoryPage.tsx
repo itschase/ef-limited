@@ -274,7 +274,10 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
           <SavedArchiveNotice {...archiveCopy(false)} savedAt={archive?.archiveSavedAt} fetching={guestArchive.isFetching} onRetry={() => void guestArchive.refetch()} />
           {archive && (
             <div className="grid gap-6 sm:grid-cols-2">
-              {projectListings(archive.listings).map(item => <VehicleCard key={item.id} listing={item} onInspect={openInspect} previewMode={Boolean(studio)} />)}
+              {projectListings(archive.listings).map(item => (
+                <VehicleCard key={item.id} listing={item} releaseSlots={history.cardSlots}
+                  onInspect={openInspect} previewMode={Boolean(studio)} />
+              ))}
             </div>
           )}
         </div>
@@ -357,6 +360,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
               <VehicleCard
                 key={item.id}
                 listing={item}
+                releaseSlots={history.cardSlots}
                 onInspect={openInspect}
                 previewMode={Boolean(studio)}
                 showMemberPrice={!studio || isAuthenticated}

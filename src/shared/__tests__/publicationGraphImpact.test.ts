@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
-import { ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft } from "../../publicSitePublication";
+import { ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView } from "../../publicSitePublication";
 import { handleApiRequest } from "../../api";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
-import { executeSetNativeFeaturesAppearance, executeSetNativeHomePresentation } from "../graphCommands";
+import { executeSetNativeFeaturesAppearance, executeSetNativeHomePresentation, executeSetNativeHomeSections } from "../graphCommands";
 
 function storage() {
   const state = new Map<string, { value: ArrayBuffer; metadata: unknown }>();
@@ -95,4 +95,29 @@ test("review fails conservative on shared and route structure, while rejecting d
   assert.equal(history?.unverifiedChanges,1);
   if (shared) assert.equal(report?.routes.find(item => item.routeId === "shared")?.unverifiedChanges,1);
   assert.ok(!JSON.stringify(report).includes("Fixture "));
+});
+
+test("Home section changes remain private until publish and review counts only valid public layout changes", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const edit = executeSetNativeHomeSections(initial, {
+    sections: { order: ["listings", "hero"], hidden: ["telemetry", "extra:stale"] },
+  });
+  assert.ok(edit.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: edit.graph });
+  const review = reviewPublicationGraphImpact(saved);
+  assert.ok(review);
+  const route = review.routes.find(item => item.routeId === "route-home");
+  assert.equal(route?.projectedChanges, 1);
+  assert.equal(route?.nonPublishedChanges, 0);
+  assert.equal(route?.unverifiedChanges, 0);
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-home"]?.nativeHomeSections, undefined);
+  assert.deepEqual(saved.draft?.graph?.documents["doc-home"]?.nativeHomeSections?.hidden, ["telemetry", "extra:stale"]);
+  const published = await publishSite(env, saved.revision);
+  const active = publicSiteView(published.published);
+  assert.deepEqual(active.graph?.documents["doc-home"]?.nativeHomeSections, {
+    order: ["listings", "hero"], hidden: ["telemetry"],
+  });
 });

@@ -1590,6 +1590,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               serverRevision={presentationRes?.publication?.revision}
               publishedGraph={publishedGraph ?? savedGraph}
               savedGraph={savedGraph}
+              nativeHomePage={presentationRes?.bundle?.pages?.home ?? pagesDraft.home}
               onOpenPageFields={(page) => {
                 if (graphDirty || saveMutation.isPending) return;
                 setActiveTab(page === "changelog" ? "site" : page);

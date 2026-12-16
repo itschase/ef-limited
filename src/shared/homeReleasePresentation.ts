@@ -1,3 +1,4 @@
+import { readNativeReleaseSlots, type NativeReleaseSlots } from "./nativeReleaseSlots";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
 
 export const HOME_RELEASE_DOCUMENT = "doc-home";
@@ -26,10 +27,20 @@ export type HomeReleaseCardStyle = {
 export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): GraphNode["props"] {
   const style = readCardStyle(input);
   const clean: GraphNode["props"] = {};
+  const slots = readCardSlots(input);
+  if (slots?.badge !== undefined) clean.homeReleaseBadgePlacement = slots.badge;
+  if (slots?.metadata !== undefined) clean.homeReleaseMetadataPlacement = slots.metadata;
   if (style.mediaFit !== undefined) clean.homeReleaseMediaFit = style.mediaFit;
   if (style.density !== undefined) clean.homeReleaseCardDensity = style.density;
   if (style.surface !== undefined) clean.homeReleaseCardSurface = style.surface;
   return clean;
+}
+
+function readCardSlots(input: GraphNode["props"]) {
+  return readNativeReleaseSlots({
+    badge: input?.homeReleaseBadgePlacement,
+    metadata: input?.homeReleaseMetadataPlacement,
+  });
 }
 
 function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
@@ -48,6 +59,7 @@ export interface HomeReleasePresentation {
   limit?: number;
   cardFields?: HomeReleaseCardFields;
   cardStyle?: HomeReleaseCardStyle;
+  cardSlots?: NativeReleaseSlots;
 }
 
 const blank = (node: GraphNode) => node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted";
@@ -99,6 +111,11 @@ export function getHomeReleaseCardTemplate(graph: SiteGraphDocument): GraphNode 
       heading.slotOverrides?.default?.mode === "blank" || feed.slotOverrides?.itemTemplate?.mode === "blank") return;
   return card;
 }
+export function getHomeReleaseCardCountOverride(graph: SiteGraphDocument): number | undefined {
+  if (!getHomeReleaseCardTemplate(graph)) return;
+  return readLimit(graph.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_COLLECTION]);
+}
+
 export function homeReleaseDeletionMarker(node: GraphNode, owner: GraphNode | undefined) {
   return template(owner) ? fieldRule(node)?.marker : undefined;
 }
@@ -154,6 +171,8 @@ export function resolveHomeReleasePresentation(
         (fieldRule(node) === rule && publicAudience(node) && blank(node))) fields[rule.field] = false;
   }
   view.cardFields = fields;
+  const slots = readCardSlots(card.props);
+  if (slots) view.cardSlots = slots;
   const style = readCardStyle(card.props);
   if (Object.keys(style).length) view.cardStyle = style;
   return view;

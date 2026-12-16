@@ -1,8 +1,14 @@
 import type { GraphNode, SiteGraphDocument, PageGraphDocument } from "./pageGraph";
+import { readNativeReleaseSlots, releaseBadgeSlots, releaseMetadataSlots } from "./nativeReleaseSlots";
 
 export const HISTORY_BROWSE_DOC = "doc-history";
 export const HISTORY_DETAIL_DOC = "doc-history-detail";
-type Descriptor = { prop: string; label: string; type: "text" | "boolean"; allowEmpty?: boolean };
+const browseCardTemplate = "history-listings-item-template";
+type Descriptor = { prop: string; label: string } & (
+  | { type: "text"; allowEmpty?: boolean }
+  | { type: "boolean" }
+  | { type: "choice"; choices: readonly string[] }
+);
 const text = (prop: string, label: string, allowEmpty = false): Descriptor => ({ prop, label, type: "text", allowEmpty });
 const rule = (kind: GraphNode["kind"], parentId: string | null, slot: string, ...fields: Descriptor[]) =>
   ({ kind, parentId, slot, fields });
@@ -11,6 +17,9 @@ const browse = {
   "history-filter-bar": rule("filter_bar", null, "root", text("allLabel","All filter"), text("inStockLabel","In Stock filter"),
     text("soldOutLabel","Sold Out filter"), text("searchPlaceholder","Search placeholder"), text("staleInStockLabel","Unavailable live stock filter")),
   "history-collection": rule("collection", null, "root", text("previousPageLabel","Previous page label"), text("nextPageLabel","Next page label"), text("staleInStockEmptyText","Saved archive stock notice")),
+  [browseCardTemplate]: rule("release_card", "history-collection", "itemTemplate",
+    { prop: "historyCardBadgePlacement", label: "Status badge placement", type: "choice", choices: releaseBadgeSlots },
+    { prop: "historyCardMetadataPlacement", label: "Metadata and specs placement", type: "choice", choices: releaseMetadataSlots }),
   "history-empty-copy": rule("text","history-collection","empty",text("text","No results message")),
   "history-archive-notice": rule("section","history-collection","stale",text("sectionTitle","Saved archive heading"),text("sectionSubtitle","Saved archive message")),
   "history-archive-notice-retry": rule("button","history-archive-notice","default",text("label","Retry live history label")),
@@ -67,6 +76,7 @@ function validValue(props: GraphNode["props"], spec: Descriptor) {
   if (props?.[historyNativeMarker(spec.prop)] !== true) return;
   const value = props[spec.prop];
   if (spec.type === "boolean") return typeof value === "boolean" ? value : undefined;
+  if (spec.type === "choice") return typeof value === "string" && spec.choices.includes(value) ? value : undefined;
   return typeof value === "string" && (spec.allowEmpty || value.trim().length > 0) &&
     value.length <= 1000 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(value) ? value : undefined;
 }
@@ -109,6 +119,7 @@ function findDocument(source: string | undefined, graph: SiteGraphDocument | und
 function visibleNode(doc: PageGraphDocument | undefined, id: string): GraphNode | undefined {
   const node = doc?.nodes?.[id];
   if (!doc || !node || node.id !== id || !matches(doc.id,node) || !hasPublicAudience(node) || blank(node)) return;
+  if (id === browseCardTemplate && doc.nodes["history-collection"]?.slotOverrides?.itemTemplate?.mode === "blank") return;
   return (node.parentId ? visibleNode(doc,node.parentId) : doc.rootNodeIds.includes(id)) ? node : undefined;
 }
 
@@ -124,6 +135,7 @@ export function resolveHistoryNativePresentation(source: string | undefined, gra
     const value = node && spec ? validValue(node.props,spec) : undefined;
     return typeof value === "string" ? value : undefined;
   };
+  const browse = bind(findDocument(source, graph, HISTORY_BROWSE_DOC));
   const detailDoc = findDocument(source,graph,HISTORY_DETAIL_DOC);
   const root = visibleNode(detailDoc,detailRoot);
   const hideOptional = (id: string, toggle?: string) => {
@@ -135,7 +147,11 @@ export function resolveHistoryNativePresentation(source: string | undefined, gra
     return node.id === id && matches(HISTORY_DETAIL_DOC,node) && hasPublicAudience(node) && blank(node);
   };
   return {
-    browse: bind(findDocument(source,graph,HISTORY_BROWSE_DOC)),
+    browse,
+    cardSlots: readNativeReleaseSlots({
+      badge: browse(browseCardTemplate, "historyCardBadgePlacement"),
+      metadata: browse(browseCardTemplate, "historyCardMetadataPlacement"),
+    }),
     detail: bind(detailDoc),
     hideGallery: hideOptional("history-detail-gallery","showGallery"),
     hideTimeline: hideOptional("history-detail-timeline","showTimeline"),

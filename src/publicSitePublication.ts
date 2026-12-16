@@ -1,6 +1,7 @@
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
 import { migratePresentationToGraph } from "./shared/graphMigration";
 import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
+import { projectNativeHomeSections } from "./shared/nativeHomeSections";
 import { projectNativeHomePresentationProps, resolveNativeHomePresentation } from "./shared/nativeHomePresentation";
 import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
 import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
@@ -153,7 +154,7 @@ function publicProps(props: GraphNode["props"]) {
   return out;
 }
 
-function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
+function sanitizePublicGraph(graph: SiteGraphDocument, home: SitePagesConfig["home"]): SiteGraphDocument {
   const error = (key: keyof SiteGraphDocument["errorVariants"]) =>
     pick(graph.errorVariants[key], "kind", "httpStatus", "heading", "body", "primaryActionLabel",
       "primaryActionHref", "secondaryActionLabel", "documentId");
@@ -333,7 +334,9 @@ function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
         !node.slotName.startsWith(STATE_ONLY_ROOT_SLOT + ":");
     });
     const defaultIds = new Set(defaults);
+    const homeSections = route.builtInKey === "home" ? projectNativeHomeSections(graph, home) : undefined;
     view.documents[doc.id] = {
+      ...(homeSections ? { nativeHomeSections: homeSections } : {}),
       id: doc.id, routeId: id, nodes, salvagedNodes: {}, rootNodeIds: roots(defaults),
       stateBranches: Object.fromEntries(Object.entries(doc.stateBranches ?? {}).map(([key, ids]) => [
         key,
@@ -370,7 +373,7 @@ export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
         customPages: publicLegacyCustomPages(pages, graph),
       },
     },
-    graph: graph ? sanitizePublicGraph(graph) : undefined,
+    graph: graph ? sanitizePublicGraph(graph, pages.home) : undefined,
   };
 }
 
@@ -509,6 +512,11 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
     if (!sameImpactValue(oldRoute,newRoute)) note("unverifiedChanges","route");
     if (!sameImpactValue(oldDoc?.rootNodeIds,newDoc?.rootNodeIds)) note("unverifiedChanges","document.rootNodeIds");
     if (!sameImpactValue(oldDoc?.stateBranches,newDoc?.stateBranches)) note("unverifiedChanges","document.stateBranches");
+    if (route.builtInKey === "home" && !sameImpactValue(oldDoc?.nativeHomeSections, newDoc?.nativeHomeSections)) {
+      note(!baselineNativeAnchored ? "unverifiedChanges" :
+        sameImpactValue(oldPublicDoc?.nativeHomeSections, newPublicDoc?.nativeHomeSections)
+          ? "nonPublishedChanges" : "projectedChanges", "document.nativeHomeSections");
+    }
     for (const id of new Set([...Object.keys(oldDoc?.nodes ?? {}), ...Object.keys(newDoc?.nodes ?? {})])) {
       if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; break; }
       const oldNode = oldDoc?.nodes[id], newNode = newDoc?.nodes[id];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
@@ -45,6 +45,8 @@ import {
   executeUnwrapNode,
   executeUpdateNode,
   executeSetNativeEditorialLayout,
+  executeSetNativeHomeMonitoringInstances,
+  executeSetNativeHomeSections,
   executeSetNativeHomePresentation,
   executeSetNativeFeaturesAppearance,
   getStudioNativeHomeAnchor,
@@ -64,8 +66,12 @@ import { StudioOutlineTree } from "./StudioOutlineTree";
 import { StudioEditorialLayoutControls, StudioNativeLayoutControls } from "./StudioEditorialLayoutControls";
 import { StudioNativeFeaturesControls } from "./StudioNativeFeaturesControls";
 import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
+import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
+import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
 import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
-import { sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
+import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
+import { resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
+import type { HomePageContentConfig } from "../../../shared/presentation";
 import { RouteState } from "@/components/common/RouteState";
 import { getNativeErrorLayoutAnchor, resolveNativeErrorLayout, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { getNativeEditorialLayoutAnchor, resolveNativeEditorialLayout, type NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
@@ -90,6 +96,65 @@ const ORIGINAL_PAGE_NAMES = {
 type OriginalPage = keyof typeof ORIGINAL_PAGE_NAMES;
 export type StudioHistoryRoute = "history" | "history_detail";
 export type StudioHistoryFrame = { width: ResponsivePreviewWidth; scale?: "fit" | "actual"; motion?: "system" | "reduce"; height?: number };
+
+function StudioNativeComparison({
+  viewport,
+  baselineLabel,
+  pageLabel,
+  baseline,
+  draft,
+}: {
+  viewport: StudioHistoryFrame;
+  baselineLabel: string;
+  pageLabel: string;
+  baseline: ReactNode;
+  draft: ReactNode;
+}) {
+  const host = useRef<HTMLElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(1280);
+  const fluid = viewport.width === "fluid";
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element || !fluid) return;
+    const measure = () => {
+      if (element.clientWidth > 0) setCanvasWidth(element.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fluid]);
+
+  // Measure the shared canvas once. Each pane scales the same CSS viewport to fit its own box.
+  const sharedWidth = fluid ? canvasWidth : viewport.width;
+  return (
+    <section ref={host} aria-label={pageLabel + " comparison"} className="min-w-0">
+      <p className="mb-2 text-xs text-muted-foreground">Both previews use a {sharedWidth} px viewport.</p>
+      <div className="grid min-w-0 gap-2 md:grid-cols-2">
+        {[
+          { key: "Baseline", label: baselineLabel, body: baseline, headingColor: "text-zinc-400" },
+          { key: "Draft", label: "Working Draft", body: draft, headingColor: "text-amber-300" },
+        ].map(pane => (
+          <div key={pane.key} aria-label={pane.key + " " + pageLabel} className="min-w-0 overflow-hidden rounded-lg border border-border bg-background">
+            <h3 className={"border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider " + pane.headingColor}>
+              {pane.label}
+            </h3>
+            <ResponsivePreview title={pane.label + " " + pageLabel} width={sharedWidth}
+              height={viewport.height} scaleMode={fluid ? "fit" : viewport.scale} motion={viewport.motion} isolated>
+              <div className="min-h-[640px] bg-background text-foreground">{pane.body}</div>
+            </ResponsivePreview>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 const historyPackageId = (id: string | undefined | null) => id && /^\d{1,64}$/.test(id) ? id : undefined;
 type FeaturesReferenceSection = "metadata_demo" | "galleries" | "widget_showcase" | "archive_showcase";
 const FEATURES_REFERENCE_OPTIONS = {
@@ -200,6 +265,7 @@ export function StudioWorkspace({
   legacyCustomPage,
   nativeCustomPreview,
   nativeHistoryPreview,
+  nativeHomePage,
   onOpenPageFields,
   hasPublishedBaseline,
   workingGraph,
@@ -222,6 +288,7 @@ export function StudioWorkspace({
     frame: StudioHistoryFrame; working?: boolean; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
   nativeHistoryPreview?: (params: { route: StudioHistoryRoute; source: "active" | "saved"; audience: AudienceRole;
     packageId?: string; graph: SiteGraphDocument; frame: StudioHistoryFrame }) => React.ReactNode;
+  nativeHomePage?: HomePageContentConfig;
   onOpenPageFields?: (page: OriginalPage) => void;
   hasPublishedBaseline: boolean;
   workingGraph: SiteGraphDocument;
@@ -580,6 +647,9 @@ export function StudioWorkspace({
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
+  const compareNativeHomeOrError = comparePane && Boolean(activePublishedDocument) && (
+    showNativeHome || (showNativeError && Boolean(errorKind))
+  );
   const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
   const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
@@ -1140,7 +1210,7 @@ export function StudioWorkspace({
                 {dirty && <span className="text-muted-foreground">Save your Studio draft before switching editors.</span>}
               </div>
             )}
-            {activeDocument && (!comparePane || candidateGraph) && (
+            {activeDocument && (!comparePane || candidateGraph || compareNativeHomeOrError) && (
               <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
                 {breakpoint === "desktop" && <label className="flex items-center gap-1.5">
                   Desktop width
@@ -1329,21 +1399,33 @@ export function StudioWorkspace({
                     </div>
                   ))}
                 </section>
+              ) : compareNativeHomeOrError && showNativeHome ? (
+                <StudioNativeComparison
+                  viewport={{ width: previewWidth, ...frame }}
+                  baselineLabel={useSaved ? "Saved draft" : "Published"}
+                  pageLabel="native Home page"
+                  baseline={legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
+                  draft={legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
+                />
+              ) : compareNativeHomeOrError && errorKind ? (
+                <StudioNativeComparison
+                  viewport={{ width: previewWidth, ...frame }}
+                  baselineLabel={useSaved ? "Saved draft" : "Published"}
+                  pageLabel="native error preview"
+                  baseline={<div inert>
+                    <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
+                  </div>}
+                  draft={<div inert>
+                    <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                  </div>}
+                />
               ) : comparePane && activePublishedDocument ? (
                 <div className="grid gap-2 md:grid-cols-2">
                   <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
                     <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       {useSaved ? "Saved draft" : "Published"}
                     </div>
-                    {showNativeError && errorKind ? (
-                      <div inert aria-label="Baseline native error preview" className="[&>main]:min-h-[600px]">
-                        <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
-                      </div>
-                    ) : showNativeHome ? (
-                      <div aria-label="Baseline native Home page">
-                        {legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
-                      </div>
-                    ) : showNativeFeatures ? (
+                    {showNativeFeatures ? (
                       <div aria-label="Baseline native Features page">
                         {legacyPage("features", comparisonSource, "anonymous", featuresReferenceSection, previewWidth, undefined, baseline, frame)}
                       </div>
@@ -1392,10 +1474,6 @@ export function StudioWorkspace({
                       <div aria-label="Draft native custom page">
                         {activeRoute && renderCustom(activeRoute, "saved", workingGraph, { width: previewWidth, ...frame }, true)}
                       </div>
-                    ) : showNativeHome ? (
-                      <div aria-label="Draft native Home page">
-                        {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
-                      </div>
                     ) : showNativeFeatures ? (
                       <div aria-label="Draft native Features page">
                         {legacyPage("features", "saved", "anonymous", featuresReferenceSection, previewWidth, undefined, workingGraph, frame)}
@@ -1411,10 +1489,6 @@ export function StudioWorkspace({
                     ) : showNativeEditorial && editorialPage ? (
                       <div aria-label="Draft native editorial page">
                         {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
-                      </div>
-                    ) : showNativeError && errorKind ? (
-                      <div inert aria-label="Draft native error preview" className="[&>main]:min-h-[600px]">
-                        <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
                       </div>
                     ) : <GraphRenderer
                       document={activeDocument}
@@ -1520,14 +1594,33 @@ export function StudioWorkspace({
           {builtInKey === "home" && !workingGraph.isSyntheticSandbox && (["hero", "monitoring", "cards"] as const).map(group => {
             const anchor = getStudioNativeHomeAnchor(workingGraph, group);
             if (!anchor) return null;
+            const monitoring = group === "monitoring"
+              ? sanitizeNativeHomeMonitoring(anchor.props[nativeHomePresentationAnchors.monitoring.prop])
+              : undefined;
             const values = group === "hero" ? sanitizeNativeHomeHero(anchor.props[nativeHomePresentationAnchors.hero.prop])
-              : group === "monitoring" ? sanitizeNativeHomeMonitoring(anchor.props[nativeHomePresentationAnchors.monitoring.prop])
-                : sanitizeHomeReleaseCardStyleProps(anchor.props);
-            return <StudioNativeHomeControls key={group} group={group} values={{ ...values }}
-              onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
-                group, field, value, selectedNodeId,
-              }))} />;
+              : group === "monitoring" ? monitoring
+                : { ...sanitizeHomeReleaseCardStyleProps(anchor.props), homeReleaseCount: getHomeReleaseCardCountOverride(workingGraph) };
+            return (
+              <div key={group} className="grid min-w-0 gap-2">
+                <StudioNativeHomeControls group={group} values={{ ...values }}
+                  onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
+                    group, field, value, selectedNodeId,
+                  }))} />
+                {group === "monitoring" && (
+                  <StudioMonitoringInstances instances={monitoring?.instances}
+                    onChange={instances => applyCommand(executeSetNativeHomeMonitoringInstances(workingGraph, {
+                      instances, selectedNodeId,
+                    }))} />
+                )}
+              </div>
+            );
           })}
+          {builtInKey === "home" && nativeHomePage && !workingGraph.isSyntheticSandbox && (
+            <StudioNativeHomeSections home={nativeHomePage} sections={resolveNativeHomeSections(workingGraph)}
+              onChange={sections => applyCommand(executeSetNativeHomeSections(workingGraph, {
+                sections, selectedNodeId,
+              }))} />
+          )}
           {builtInKey === "features" && !workingGraph.isSyntheticSandbox && (
             <StudioNativeFeaturesControls graph={workingGraph} onEdit={(section, field, value) =>
               applyCommand(executeSetNativeFeaturesAppearance(workingGraph, { section, field, value, selectedNodeId }))} />

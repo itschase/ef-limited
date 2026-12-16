@@ -1,3 +1,5 @@
+import { resolveNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
+import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
 import { DEFAULT_HERO_CONFIG, normalizeHeroAppearance, type HeroAppearance, type HeroConfig, type PageLayoutSpacing, type PageSectionAlignment } from "./presentation";
 import type { MonitoringAppearance } from "./website";
@@ -18,11 +20,12 @@ export interface NativeHomeHero extends Partial<Pick<HeroAppearance, "gradientSt
 
 const monitoringLabels = ["title", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"] as const;
 export type NativeHomeMonitoring = Partial<Record<typeof monitoringLabels[number] | "scheduledLabel", string>> &
-  { layout?: MonitoringAppearance["layout"] };
+  { layout?: MonitoringAppearance["layout"]; instances?: NativeMonitoringInstance[] };
 
 export interface NativeHomePresentation {
   hero?: NativeHomeHero;
   monitoring?: NativeHomeMonitoring;
+  sections?: NativeHomeSections;
 }
 
 const asObject = (input: unknown): Record<string, unknown> | undefined =>
@@ -61,6 +64,8 @@ export function sanitizeNativeHomeMonitoring(input: unknown): NativeHomeMonitori
   const props = asObject(input);
   if (!props) return;
   const clean: NativeHomeMonitoring = {};
+  const instances = sanitizeMonitoringInstances(field(props, "instances"));
+  if (instances !== undefined) clean.instances = instances;
   const layout = field(props,"layout");
   if (layout === "cards" || layout === "inline" || layout === "stacked") clean.layout = layout;
   for (const key of [...monitoringLabels, "scheduledLabel"] as const) {
@@ -96,7 +101,8 @@ export function resolveNativeHomePresentation(
   if (source !== "published") return;
   const hero = sanitizeNativeHomeHero(getNativeHomePresentationAnchor(graph,"hero")?.props?.nativeHomeHero);
   const monitoring = sanitizeNativeHomeMonitoring(getNativeHomePresentationAnchor(graph,"monitoring")?.props?.nativeHomeMonitoring);
-  return hero || monitoring ? { hero, monitoring } : undefined;
+  const sections = resolveNativeHomeSections(graph);
+  return hero || monitoring || sections ? { hero, monitoring, ...(sections ? { sections } : {}) } : undefined;
 }
 
 export function projectNativeHomePresentationProps(graph: SiteGraphDocument, node: GraphNode): GraphNode["props"] {

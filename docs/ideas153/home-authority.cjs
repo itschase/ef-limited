@@ -1,0 +1,135 @@
+// Node 24, node --import tsx docs/ideas153/home-authority.cjs [--seal]
+// Only synthetic inputs. The original seal must be made before editing product code.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const { createDefaultPresentationConfig } = require('../../src/shared/presentation.ts');
+const { migratePresentationToGraph } = require('../../src/shared/graphMigration.ts');
+const { projectPublicSite, publicSiteView } = require('../../src/publicSitePublication.ts');
+const seal = process.argv.includes('--seal');
+const path = process.env.EF_HOME_BASELINE || 'design-plans/r01-home-fixture.json';
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const origin = 'http://127.0.0.1:53986';
+const active = createDefaultPresentationConfig();
+active.version = 1;
+active.updatedAt = 1796000000000;
+active.hero.autoRotate = false;
+active.pages.home.listingsLimit = 3;
+active.pages.home.showCommunity = true;
+active.pages.home.communityCtaUrl = '';
+const saved = structuredClone(active);
+saved.pages.home.sectionTitle = 'Private fixture releases';
+const heartbeat = {lastCheckedAt:1796000000000,lastSuccessAt:1796000000000,scheduledIntervalMs:600000,
+  botStatus:'online',monitorHealth:{state:'verification_successful',label:'Verified'}};
+const listings = Array.from({length:6}, (_,i) => ({id:String(8100001+i),name:'Fixture car '+(i+1),
+  description:'A driver’s choice '+(i+1), images:['/icon.webp','/icon.webp?second'],url:'https://example.invalid/car/'+i,
+  isAvailable:i%2===0,detectedAt:1796000000000-i,lastVerifiedAt:1796000000000,
+  soldOutAt:i%2?1796000000000:null,lastHttpStatus:200,readiness:'ready'}));
+const errors = [], forbidden = [];
+let graph = seal ? undefined : migratePresentationToGraph(active);
+const projection = () => publicSiteView(projectPublicSite({...active,graph}));
+async function open(browser, width, role='guest', route='/') {
+  const page = await browser.newPage({viewport:{width,height:950},deviceScaleFactor:1,hasTouch:true,
+    locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce',serviceWorkers:'block'});
+  page.setDefaultTimeout(15000);
+  await page.clock.setFixedTime(new Date('2026-12-16T03:00:00Z'));
+  page.on('pageerror',e=>errors.push(e.message));
+  const reads=[];
+  await page.context().route('**/*',async r=>{
+    const q=r.request(),u=new URL(q.url()),p=u.pathname;
+    if(!['GET','HEAD'].includes(q.method())){forbidden.push(q.method()+' '+p);return r.abort();}
+    if(u.origin!==origin)return r.abort();
+    if(!p.startsWith('/api/'))return r.continue();
+    reads.push(p);
+    const json=p==='/api/session'?role==='guest'?{authenticated:false,user:null}:
+      {authenticated:true,user:{id:'123456789012345678',username:'Fixture',isAdmin:role==='owner'}}:
+      p==='/api/admin/pages-editor'&&role==='owner'?{bundle:saved,activeBundle:active,publication:{revision:1,active:{publishedAt:1796000000000},history:[],changes:[],changedPages:[]}}:
+      p==='/api/public/presentation'?{...projection(),source:'published',publicOrigin:origin}:
+      p==='/api/public/heartbeat'?heartbeat:
+      p==='/api/listing-prices'&&role==='member'?{prices:{8100001:{currency:'USD',amount:45.5}}}:
+      p==='/api/public/home-listings'||p==='/api/public/listings'?{...heartbeat,listings}:{};
+    return r.fulfill({json});
+  });
+  await page.goto(origin+route,{waitUntil:'domcontentloaded',timeout:60000});
+  return {page,reads};
+}
+async function snapshot(page) {
+  await page.waitForFunction(() => document.querySelectorAll('[data-preview-region="vehicle-images"]').length === 3);
+  return page.locator('main').first().evaluate(async m=>{
+    const doc=m.ownerDocument,w=doc.defaultView;
+    await doc.fonts.ready;
+    const loaded=await doc.fonts.load('600 32px "Plus Jakarta Sans"');
+    const c=doc.createElement('canvas').getContext('2d');
+    c.font='600 32px "Plus Jakarta Sans"';
+    await Promise.all([...m.querySelectorAll('img')].filter(i=>i.complete).map(i=>i.decode().catch(()=>{})));
+    await Promise.race([new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r))),new Promise(r=>w.setTimeout(r,1000))]);
+    const box=n=>{const b=n.getBoundingClientRect();return [b.x,b.y+w.scrollY,b.width,b.height].map(Math.round)};
+    return {width:w.innerWidth,faces:loaded.filter(f=>f.status==='loaded').length,
+      glyph:c.measureText('Label Home 2026: quick WAVE and www').width,
+      words:m.innerText,invite:!!m.querySelector('#home-community-heading'),
+      cards:m.querySelectorAll('[data-preview-region="vehicle-images"]').length,
+      atoms:[...m.querySelectorAll('section,h1,h2,h3,a,button,img,[data-preview-region]')].map(n=>
+        [n.tagName,n.dataset.previewRegion,n.getAttribute('href'),n.getAttribute('aria-label'),n.getAttribute('alt'),n.getAttribute('src'),box(n),w.getComputedStyle(n).fontSize])};
+  });
+}
+async function run(browser) {
+  const result={base:'45ef0012b19c1988773d00738f71c0327f9bff07',browser:browser.version(),
+    fixture:hash({listings,heartbeat}),active:hash(active.pages),saved:hash(saved.pages),guest:[]};
+  for(const width of [375,768,1280]){
+    console.log('Opening Home at',width,'pixels');
+    const {page,reads}=await open(browser,width);
+    console.log('Capturing settled fixture at',width,'pixels');
+    const info=await snapshot(page);
+    assert.ok(info.faces>0);
+    assert.equal(info.invite,false);
+    assert.equal(info.cards,3);
+    assert.ok(!reads.includes('/api/listing-prices'));
+    assert.ok(!info.words.includes(saved.pages.home.sectionTitle));
+    result.guest.push(info);
+    console.log(width,info.cards,info.glyph,hash(info));
+    await page.context().close();
+  }
+  assert.deepEqual(forbidden,[]);assert.deepEqual(errors,[]);
+  if(seal)fs.writeFileSync(path,JSON.stringify(result,null,2)+'\n',{flag:'wx'});
+  else {
+    const comparison = process.env.EF_HOME_CANDIDATE;
+    if (comparison) fs.writeFileSync(comparison, JSON.stringify(result,null,2)+'\n');
+    assert.deepEqual(JSON.parse(JSON.stringify(result)),JSON.parse(fs.readFileSync(path)));
+    const {executeSetNativeHomePresentation,executeSetNativeHomeSections,executeSetNativeHomeMonitoringInstances} =
+      require('../../src/shared/graphCommands.ts');
+    const {defaultMonitoringInstances} = require('../../src/shared/nativeMonitoring.ts');
+    const command = result => {
+      assert.equal(result.ok,true,result.error);
+      graph = result.graph;
+    };
+    command(executeSetNativeHomePresentation(graph,{group:'cards',field:'homeReleaseCount',value:6}));
+    command(executeSetNativeHomePresentation(graph,{group:'cards',field:'homeReleaseBadgePlacement',value:'after-title'}));
+    command(executeSetNativeHomeSections(graph,{sections:{order:['listings','hero']}}));
+    const [schedule,status] = defaultMonitoringInstances();
+    command(executeSetNativeHomeMonitoringInstances(graph,{instances:[{...schedule,placement:'afterListings'},status]}));
+    const edited=await open(browser,1280);
+    await edited.page.waitForFunction(()=>document.querySelectorAll('[data-preview-region="vehicle-images"]').length===6);
+    const after=edited.page.locator('[data-home-monitoring="afterListings"]');
+    assert.match(await after.innerText(), /Scheduled Store Check/);
+    assert.doesNotMatch(await after.innerText(), /Store Monitoring/);
+    const first=edited.page.locator('[data-preview-region="vehicle-images"]').first();
+    assert.equal(await first.locator('[data-preview-region="vehicle-stock"]').count(),0);
+    assert.equal(await edited.page.locator('[data-preview-region="vehicle-stock"]').count(),6);
+    assert.ok(!edited.reads.includes('/api/listing-prices'));
+    assert.deepEqual(forbidden,[]);
+    assert.deepEqual(errors,[]);
+    await edited.page.context().close();
+    console.log('PASS intentional projected Home edits: six cards, badges outside images, independently relocated schedule.');
+  }
+}
+(async()=>{
+  const server=await (await import('vite')).createServer({configLoader:'runner',envFile:false,logLevel:'error',
+    server:{host:'127.0.0.1',port:53986,strictPort:true,hmr:false}});
+  let browser;
+  try{
+    await server.listen();
+    browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+    await run(browser);
+  }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
+})().catch(e=>{console.error(String(e).slice(0,1500),errors);process.exitCode=1});
