@@ -15,6 +15,9 @@ test("route-aware preview pairs distinguish archive, empty, and unavailable with
     ["member", "default"], ["anonymous", "denied"],
   ]);
   assert.ok(getStudioPreviewScenarios("about").every(({ state }) => state !== "stale"));
+  assert.deepEqual(getStudioPreviewScenarios("changelog").map(({ audience, state }) => [audience, state]), [
+    ["anonymous", "default"], ["member", "default"],
+  ]);
 });
 
 test("preview scenarios switch one transient role/state pair with a visible current selection", () => {

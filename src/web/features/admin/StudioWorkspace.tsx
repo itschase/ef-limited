@@ -249,6 +249,7 @@ export function StudioWorkspace({
   const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>("desktop");
   const [comparePane, setComparePane] = useState(false);
   const [showHomeComposition, setShowHomeComposition] = useState(false);
+  const [showChangelogComposition, setShowChangelogComposition] = useState(false);
   const [showFeaturesComposition, setShowFeaturesComposition] = useState(false);
   const [showHistoryComposition, setShowHistoryComposition] = useState(false);
   const [upgradeReview, setUpgradeReview] = useState<{
@@ -388,6 +389,12 @@ export function StudioWorkspace({
     !showHistoryComposition && previewState === "default" && hasAudienceAccess(previewAudience, activeRoute.minAudience));
   const historyId = historyPackageId(standalonePreviewId !== null && typeof window !== "undefined"
     ? new URLSearchParams(window.location.search).get("vehicle") : undefined) ?? historyPackageId(detailId) ?? historyPackageId(detailRecord?.id);
+  const nativeChangelog = builtInKey === "changelog" && !workingGraph.isSyntheticSandbox &&
+    activeRoute.id === "route-changelog" && activeRoute.documentId === "doc-changelog" &&
+    activeRoute.path === "/changelog" && activeRoute.enabled === true;
+  const showNativeChangelog = nativeChangelog && !showChangelogComposition && previewState === "default";
+  const changelogAudience = nativeChangelog && hasAudienceAccess(previewAudience, activeRoute.minAudience)
+    ? previewAudience : "anonymous";
   const publicRoute = publishedGraph.routes[activeRouteId];
   const livePath = (() => {
     if (workingGraph.isSyntheticSandbox || !activeRoute) return undefined;
@@ -422,8 +429,9 @@ export function StudioWorkspace({
   const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
   const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
-    hasAudienceAccess("anonymous", activeRoute.minAudience) &&
-    (!builtInKey || builtInKey === "home" || builtInKey === "features" || Boolean(nativeHistoryRoute && nativeHistoryPreview) || Boolean(editorialPage) || Boolean(errorKind)));
+    ((nativeChangelog && activeRoute.minAudience === "member") ||
+      (hasAudienceAccess("anonymous", activeRoute.minAudience) &&
+       (!builtInKey || builtInKey === "home" || builtInKey === "features" || Boolean(nativeHistoryRoute && nativeHistoryPreview) || Boolean(editorialPage) || Boolean(errorKind)))));
   const savedPreviewHref = supportsSavedPreview && activeRoute
     ? "/admin/pages?savedPreview=" + encodeURIComponent(activeRoute.id) +
       (isListingDetail && historyId ? "&vehicle=" + encodeURIComponent(historyId) : "") : undefined;
@@ -570,6 +578,9 @@ export function StudioWorkspace({
         </main> : nativeHistoryRoute ? (
           renderHistory("saved", workingGraph, "anonymous",
             { width: "fluid", height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+        ) : nativeChangelog ? (
+          legacyPage("changelog", "saved", "member", undefined, "fluid", undefined, workingGraph,
+            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : builtInKey === "features" || editorialPage ? (
           legacyPage(editorialPage ?? "features", "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph,
             { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
@@ -1007,6 +1018,7 @@ export function StudioWorkspace({
                         ? "Features uses the existing page layout and examples. Section appearance changes do not replace copy, data, or interactions."
                         : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
                           ? "History uses the existing archive and detail layouts. Search, paging, and gallery controls stay native; access rules remain unchanged."
+                          : nativeChangelog ? "Changelog uses the native member feed. Release note authoring stays in Manage Release Notes."
                           : editorialPage ? "This preview uses the existing public layout. The layout controls do not rewrite published text, dates, or contact details."
                             : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
               </p>
@@ -1147,6 +1159,18 @@ export function StudioWorkspace({
                 Composition and simulated states are for testing. They do not replace the native archive.
               </p>
             )}
+            {nativeChangelog && !candidateGraph && (
+              <label className="mb-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={showChangelogComposition}
+                  onChange={event => setShowChangelogComposition(event.currentTarget.checked)} />
+                Show experimental Changelog composition
+              </label>
+            )}
+            {nativeChangelog && !showNativeChangelog && (
+              <p role="status" className="mb-2 text-xs text-amber-300">
+                Composition is for testing and does not replace the member feed.
+              </p>
+            )}
             {!candidateGraph && errorAnchor && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showNativeError} onChange={event => {
@@ -1256,6 +1280,11 @@ export function StudioWorkspace({
                       <div aria-label="Baseline native History page">
                         {renderHistory(comparisonSource, baseline, previewAudience, { width: previewWidth, ...frame })}
                       </div>
+                    ) : showNativeChangelog ? (
+                      <div aria-label="Baseline native Changelog page">
+                        {legacyPage("changelog", comparisonSource, hasAudienceAccess(changelogAudience, baselineRoute.minAudience) ? changelogAudience : "anonymous",
+                          undefined, previewWidth, undefined, baseline, frame)}
+                      </div>
                     ) : showNativeEditorial && editorialPage ? (
                       <div aria-label="Baseline native editorial page">
                         {legacyPage(editorialPage, comparisonSource, "anonymous", undefined, previewWidth,
@@ -1296,6 +1325,10 @@ export function StudioWorkspace({
                       <div aria-label="Draft native History page">
                         {renderHistory("saved", workingGraph, previewAudience, { width: previewWidth, ...frame })}
                       </div>
+                    ) : showNativeChangelog ? (
+                      <div aria-label="Draft native Changelog page">
+                        {legacyPage("changelog", "saved", changelogAudience, undefined, previewWidth, undefined, workingGraph, frame)}
+                      </div>
                     ) : showNativeEditorial && editorialPage ? (
                       <div aria-label="Draft native editorial page">
                         {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
@@ -1320,6 +1353,10 @@ export function StudioWorkspace({
                       simulatedNowMs={simulatedNowMs}
                     />}
                   </div>
+                </div>
+              ) : showNativeChangelog ? (
+                <div aria-label="Native Changelog page preview">
+                  {legacyPage("changelog", "saved", changelogAudience, undefined, previewWidth, undefined, workingGraph, frame)}
                 </div>
               ) : showNativeEditorial && editorialPage ? (
                 <div aria-label="Native editorial page preview">

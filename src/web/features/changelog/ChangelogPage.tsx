@@ -3,27 +3,50 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { apiFetch } from "@/lib/api";
 import { useSession } from "@/features/auth/useAuthActions";
-import { AppShell } from "@/components/layout/AppShell";
+import { AppShell, HistorySignInGate, WorkspacePageBody } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PublicReleaseNote } from "../../../shared/releaseNotes";
 import { ReleaseNoteCard } from "./ReleaseNoteCard";
+import type { AudienceRole } from "../../../shared/pageGraph";
+import type { SiteContentConfig } from "../../../shared/siteContent";
+
 export function ChangelogPage() {
   const siteCopy = useSiteContent();
-  const { data: session } = useSession();
+  return <ChangelogSurface site={siteCopy} />;
+}
+
+export function ChangelogStudioReference({ audience, site }: { audience: AudienceRole; site: SiteContentConfig }) {
+  return <ChangelogSurface site={site} previewAudience={audience} />;
+}
+
+function ChangelogSurface({ site, previewAudience }: { site: SiteContentConfig; previewAudience?: AudienceRole }) {
+  const { data: session, isLoading: sessionLoading } = useSession();
+  const preview = previewAudience !== undefined;
+  const member = Boolean(session?.user) && (!preview || (session?.authenticated === true && previewAudience !== "anonymous"));
+  const Frame = preview ? WorkspacePageBody : AppShell;
   const notes = useQuery<{ entries: PublicReleaseNote[] }>({
-    queryKey: ["release-notes"],
+    queryKey: preview ? ["studio-release-notes", member ? session?.user?.id : "anonymous"] : ["release-notes"],
     queryFn: () => apiFetch("/api/changelog"),
-    enabled: Boolean(session?.user),
+    enabled: member,
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
+  if (preview && previewAudience !== "anonymous" && sessionLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background text-muted-foreground">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
+    );
+  }
+  if (preview && !member) return <HistorySignInGate />;
+
   return (
-    <AppShell
-      title={siteCopy.changelogHeading}
-      description={siteCopy.changelogDescription}
+    <Frame
+      title={site.changelogHeading}
+      description={site.changelogDescription}
       actions={
         <>
           <Button
@@ -34,7 +57,7 @@ export function ChangelogPage() {
           >
             {notes.isFetching ? "Refreshing…" : "Refresh Changelog"}
           </Button>
-          {session?.user?.isAdmin && (
+          {!preview && session?.user?.isAdmin && (
             <Button size="sm" variant="outline" asChild>
               <Link to="/admin/changelog">Manage Release Notes</Link>
             </Button>
@@ -70,6 +93,6 @@ export function ChangelogPage() {
           )}
         </div>
       )}
-    </AppShell>
+    </Frame>
   );
 }
