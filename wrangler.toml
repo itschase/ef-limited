@@ -113,3 +113,21 @@ class_name = "ReleaseQueue"
 [[env.staging.durable_objects.bindings]]
 name = "NOTIFICATION_ROLES"
 class_name = "NotificationRoles"
+
+# Long-lived Pages Studio branch Preview. Run wrangler preview --name preview
+# --ignore-base-config from the preview branch. Do not use wrangler deploy here.
+# OAuth secrets are set only for this Preview, never in this file.
+[previews.vars]
+EF_OWNER_PREVIEW = "true"
+PUBLIC_ORIGIN = "https://preview-everfall-limited-watcher.itschase.workers.dev"
+DISCORD_PROFILE_ACTIVITY_PAUSED = "true"
+EF_BOT_BANNER_ENABLED = "false"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "everfall-pages-owner-preview-db"
+database_id = "45fb4ffb-ab6b-4eee-a6fb-316c31b20835"
+
+[[previews.r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "everfall-pages-owner-preview-media"

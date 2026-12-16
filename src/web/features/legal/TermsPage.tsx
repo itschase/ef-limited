@@ -1,3 +1,4 @@
+import { resolveNativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, PublicPresentationResponse } from "@/lib/api";
 import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
@@ -21,6 +22,7 @@ export function TermsPage() {
       <LegalPageSections
         kind="terms"
         config={config}
+        nativeLayout={resolveNativeEditorialLayout(data?.source, data?.graph, "terms")}
         creator={session?.creatorProfile}
       />
     </PublicLayout>

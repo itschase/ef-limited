@@ -18,6 +18,8 @@ import type {
   ValueDisposition,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
+import { historyNativeFields, historyNativeMarker } from "../../../shared/historyNativePresentation";
+import { projectFeaturesWidgetProps } from "../../../shared/featuresWidgetPresentation";
 import { collectChildSlotNames, resolveComponentDefinition } from "../../../shared/graphResolution";
 import { planStudioComponentUpgrade } from "../../../shared/studioComponentUpgrade";
 import { compileNodeStyles } from "../../../shared/styleCompiler";
@@ -146,6 +148,10 @@ export function StudioInspectors({
   onUpdateCuratedAnnotation: (listingId: string, patch: { editorialBadge?: string; ownerNote?: string; attribution?: string }) => void;
 }) {
   const uid = useId();
+  const historyFields = document && node ? historyNativeFields(document.id, node.id) : [];
+  const historyFieldNames = new Set(historyFields.map(field => field.prop));
+  const isHomeReleaseSection = document?.routeId === "route-home" && node?.id === "home-listings-section";
+  const isHomeReleaseCollection = document?.routeId === "route-home" && node?.id === "home-listings-collection";
   const [responsive, setResponsive] = useState(false);
   const variantDefinition = resolveComponentDefinition(graph, node?.definitionRef).definition;
   const [reviewedUpgrade, setReviewedUpgrade] = useState<string | null>(null);
@@ -382,7 +388,7 @@ export function StudioInspectors({
             )}
 
             {/* Common text / heading props */}
-            {typeof node.props.text === "string" && (
+            {!historyFieldNames.has("text") && typeof node.props.text === "string" && (
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-primary-text`} className="text-[11px]">Primary Text</Label>
                 <ComposedTextarea
@@ -395,7 +401,91 @@ export function StudioInspectors({
               </div>
             )}
 
-            {typeof node.props.heading === "string" && (
+            {node.kind === "section" && ([
+              ["sectionBadge", "Section badge", "homeReleaseBadgeAuthored"],
+              ["sectionTitle", "Section title", "homeReleaseTitleAuthored"],
+              ["sectionSubtitle", "Section subtitle", "homeReleaseSubtitleAuthored"],
+            ] as const).map(([field, label, homeIntent]) => {
+              const value = node.props[field];
+              if (typeof value !== "string") return null;
+              const inputId = uid + "-" + field;
+              return (
+                <div key={field} className="space-y-1">
+                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>
+                  <ComposedTextarea id={inputId} rows={field === "sectionSubtitle" ? 3 : 1}
+                    value={value}
+                    onCommit={(copy) => onUpdateNode({ nodeId: node.id, patchProps: isHomeReleaseSection ? { [field]: copy, [homeIntent]: true } : { [field]: copy } })}
+                    className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </div>
+              );
+            })}
+
+            {historyFields.length > 0 && (
+              <fieldset className="space-y-2 rounded-md border border-border p-2">
+                <legend className="px-1 text-xs font-medium">History page presentation</legend>
+                {historyFields.map(({ prop, label, type }) => {
+                  const id = uid + "-history-" + prop;
+                  const commit = (value: string | boolean) => onUpdateNode({
+                    nodeId: node.id,
+                    patchProps: { [prop]: value, [historyNativeMarker(prop)]: true },
+                  });
+                  if (type === "boolean") return (
+                    <div key={prop} className="flex items-center justify-between gap-2">
+                      <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                      <Switch id={id} checked={node.props[prop] !== false} onCheckedChange={commit} />
+                    </div>
+                  );
+                  const value = typeof node.props[prop] === "string" ? node.props[prop] : "";
+                  return (
+                    <div key={prop} className="space-y-1">
+                      <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                      <ComposedInput id={id} value={value} maxLength={1000} onCommit={commit} className="h-8 text-xs" />
+                    </div>
+                  );
+                })}
+              </fieldset>
+            )}
+            {(node.props.featuresExampleMode === "widget" || node.props.featuresExampleMode === "in_stock" || node.props.featuresExampleMode === "sold_out") && ([
+              ["exampleTitle", node.props.featuresExampleMode === "widget" ? "Widget title" : "Announcement title prefix", 200],
+              ["exampleSubtitle", node.props.featuresExampleMode === "widget" ? "Widget subtitle" : "Availability heading", 500],
+              ["exampleFooter", "Example footer", 500],
+            ] as const).map(([field, label, maxLength]) => {
+              const inputId = uid + "-" + field;
+              const value = typeof node.props[field] === "string" ? node.props[field] : "";
+              const mode = node.props.featuresExampleMode;
+              const projected = mode === "widget" || mode === "in_stock" || mode === "sold_out"
+                ? projectFeaturesWidgetProps(node.props, mode) : {};
+              const invalid = Boolean(value.trim() && projected[field] === undefined);
+              return (
+                <div key={field} className="space-y-1">
+                  <Label htmlFor={inputId} className="text-[11px]">{label}</Label>
+                  <ComposedInput id={inputId} className="h-8 text-xs"
+                    value={value}
+                    maxLength={maxLength}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? inputId + "-error" : undefined}
+                    placeholder="Use Discord template text"
+                    onCommit={(next) => onUpdateNode({ nodeId: node.id, patchProps: { [field]: next } })} />
+                  {invalid && <p id={inputId + "-error"} className="text-xs text-destructive">
+                    Use text without links or angle brackets. This preview uses the Discord template until the override is valid.
+                  </p>}
+                </div>
+              );
+            })}
+            {typeof node.props.exampleAccentColor === "string" && (
+              <div className="space-y-1">
+                <Label htmlFor={uid + "-example-accent"} className="text-[11px]">Example accent (#RRGGBB)</Label>
+                <ComposedInput id={uid + "-example-accent"} className="h-8 text-xs"
+                  value={node.props.exampleAccentColor}
+                  placeholder="Use Discord template color"
+                  onCommit={(exampleAccentColor) => {
+                    if (!exampleAccentColor || /^#[a-f\d]{6}$/i.test(exampleAccentColor))
+                      onUpdateNode({ nodeId: node.id, patchProps: { exampleAccentColor } });
+                  }} />
+              </div>
+            )}
+            {!historyFieldNames.has("heading") && typeof node.props.heading === "string" && (
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-heading-copy`} className="text-[11px]">Heading Copy</Label>
                 <ComposedInput
@@ -407,7 +497,7 @@ export function StudioInspectors({
               </div>
             )}
 
-            {typeof node.props.body === "string" && (
+            {!historyFieldNames.has("body") && typeof node.props.body === "string" && (
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-body-copy`} className="text-[11px]">Body Copy</Label>
                 <ComposedTextarea
@@ -438,7 +528,7 @@ export function StudioInspectors({
             )}
 
             {/* Link / CTA fields (C19) */}
-            {(node.kind === "link" || node.kind === "button" || typeof node.props.href === "string") && (
+            {!historyFieldNames.has("label") && (node.kind === "link" || node.kind === "button" || typeof node.props.href === "string") && (
               <div className="grid gap-2 rounded-lg border border-border bg-zinc-950/60 p-2.5">
                 <div className="space-y-1">
                   <Label htmlFor={`${uid}-action-label`} className="text-[11px]">Action / Link Label</Label>
@@ -896,25 +986,19 @@ export function StudioInspectors({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
-                    <Label htmlFor={`${uid}-limit`} className="text-[10px]">Items Limit (1–48)</Label>
-                    <Input
-                      id={`${uid}-limit`}
-                      type="number"
-                      min={1}
-                      max={48}
-                      className="h-7 text-xs"
-                      value={node.binding.limit ?? 3}
-                      onChange={(e) =>
+                    <Label htmlFor={`${uid}-limit`} className="text-[10px]">
+                      {isHomeReleaseCollection ? "Home cards (1-10)" : "Items Limit (1–48)"}
+                    </Label>
+                    <Input id={`${uid}-limit`} type="number" min={1} max={isHomeReleaseCollection ? 10 : 48}
+                      className="h-7 text-xs" value={node.binding.limit ?? 3}
+                      onChange={(e) => {
+                        const limit = Math.max(1, Math.min(isHomeReleaseCollection ? 10 : 48, Math.round(Number(e.target.value) || 3)));
                         onUpdateNode({
                           nodeId: node.id,
-                          patchFields: {
-                            binding: {
-                              ...node.binding!,
-                              limit: Math.max(1, Math.min(48, Number(e.target.value) || 3)),
-                            },
-                          },
-                        })
-                      }
+                          patchProps: isHomeReleaseCollection ? { itemLimit: limit, homeReleaseCountAuthored: true } : undefined,
+                          patchFields: { binding: { ...node.binding!, limit } },
+                        });
+                      }}
                     />
                   </div>
                   <div className="space-y-1">

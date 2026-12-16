@@ -16,6 +16,7 @@ export function WebsiteNavigation({
   className,
   pills,
   onNavigate,
+  mobileLabels = false,
 }: {
   links: WebsiteLink[];
   placement: NavPlacement;
@@ -23,6 +24,7 @@ export function WebsiteNavigation({
   className?: string;
   pills?: boolean;
   onNavigate?: () => void;
+  mobileLabels?: boolean;
 }) {
   const preview = useContext(WebsitePreviewContext);
   return (
@@ -42,7 +44,7 @@ export function WebsiteNavigation({
           const classes = cn(
             "inline-flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             placement !== "footer" && "[&.active]:bg-secondary [&.active]:text-foreground",
-            placement === "header" && "max-sm:size-11 max-sm:shrink-0 max-sm:justify-center max-sm:px-0",
+            placement === "header" && !mobileLabels && "max-sm:size-11 max-sm:shrink-0 max-sm:justify-center max-sm:px-0",
             placement === "footer" && "min-h-7 px-0 py-1 text-[10pt] hover:bg-transparent hover:underline",
             pills && "border border-border",
           );
@@ -50,7 +52,7 @@ export function WebsiteNavigation({
             <>
               {placement !== "footer" && <SiteIcon name={item.icon} className="h-4 w-4 shrink-0" />}
               {placement === "header" && item.icon === "none" && <SiteIcon name="file-text" className="size-4 shrink-0 sm:hidden" />}
-              <span className={cn("min-w-0 break-words", placement === "header" && "max-sm:sr-only")}>{item.label}</span>
+              <span className={cn("min-w-0 break-words", placement === "header" && !mobileLabels && "max-sm:sr-only")}>{item.label}</span>
             </>
           );
           return item.url.startsWith("/") ? (

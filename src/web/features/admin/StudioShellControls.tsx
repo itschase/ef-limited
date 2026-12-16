@@ -6,6 +6,7 @@ type LinkProperty = "links" | "navigation";
 
 export type StudioShellEdit =
   | { type: "mobile"; value: ShellTemplate["mobileNavMode"] }
+  | { type: "inherit-mobile" }
   | { type: "navigation"; value: ShellTemplate["navigationStyle"] }
   | { type: "width"; value: ShellTemplate["maxWidth"] }
   | { type: "sticky"; value: boolean }
@@ -26,23 +27,59 @@ function isRegionNode(shell: ShellTemplate, nodeId: string) {
   return shell.headerNodeIds.includes(nodeId) || shell.footerNodeIds.includes(nodeId);
 }
 
+const publicNavbarId = "shell-public-navbar";
+const publicLinkNodeIds = new Set([publicNavbarId, "shell-public-mobile-menu", "shell-public-footer"]);
+const layoutMarkers = {
+  mobile: "publicShellMobileAuthored",
+  navigation: "publicShellNavigationAuthored",
+  width: "publicShellWidthAuthored",
+  sticky: "publicShellStickyAuthored",
+} as const;
+
+function hasNativeShell(shell: ShellTemplate) {
+  return shell.id === "shell-public" && shell.kind === "public" && shell.headerNodeIds.includes(publicNavbarId) &&
+    shell.nodes[publicNavbarId]?.kind === "navbar";
+}
+function markLayout(shell: ShellTemplate, edit: keyof typeof layoutMarkers): ShellTemplate {
+  if (!hasNativeShell(shell)) return shell;
+  const node = shell.nodes[publicNavbarId];
+  const marker = layoutMarkers[edit];
+  if (node.props[marker] === true) return shell;
+  return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props: { ...node.props, [marker]: true } } } };
+}
+
+function supportsNativeLinks(shell: ShellTemplate, nodeId: string, property: LinkProperty) {
+  return hasNativeShell(shell) && publicLinkNodeIds.has(nodeId) && property === "links";
+}
+function nativeLink(link: Record<string, unknown> | null) {
+  return canRenameShellLink(link) && link.audience === "everyone" && link.enabled !== false &&
+    typeof link.url === "string" && link.url.length > 0;
+}
 // Applies presentation-only draft settings. Existing node/content/link objects survive
 // all other edits unchanged. No destinations, audiences or actions are regenerated.
 export function applyStudioShellEdit(shell: ShellTemplate, edit: StudioShellEdit): ShellTemplate {
-  if (edit.type === "mobile") return edit.value === shell.mobileNavMode ? shell : { ...shell, mobileNavMode: edit.value };
-  if (edit.type === "width") return edit.value === shell.maxWidth ? shell : { ...shell, maxWidth: edit.value };
+  if (edit.type === "inherit-mobile") {
+    if (!hasNativeShell(shell)) return shell;
+    const node = shell.nodes[publicNavbarId];
+    if (node.props.publicShellMobileAuthored !== true) return shell;
+    const props = { ...node.props };
+    delete props.publicShellMobileAuthored;
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
+  }
+  if (edit.type === "mobile") return markLayout(edit.value === shell.mobileNavMode ? shell : { ...shell, mobileNavMode: edit.value }, edit.type);
+  if (edit.type === "width") return markLayout(edit.value === shell.maxWidth ? shell : { ...shell, maxWidth: edit.value }, edit.type);
   if (edit.type === "sticky" || edit.type === "navigation") {
     const property = edit.type === "sticky" ? "stickyHeader" : "navigationStyle";
-    if (shell[property] === edit.value) return shell;
+    if (shell[property] === edit.value) return markLayout(shell, edit.type);
     const name = edit.type === "sticky" ? "sticky" : "navStyle";
     const nodes = { ...shell.nodes };
     for (const id of shell.headerNodeIds) {
       const node = nodes[id];
       if (node?.kind === "navbar") nodes[id] = { ...node, props: { ...node.props, [name]: edit.value } };
     }
-    return edit.type === "sticky"
+    return markLayout(edit.type === "sticky"
       ? { ...shell, nodes, stickyHeader: edit.value }
-      : { ...shell, nodes, navigationStyle: edit.value };
+      : { ...shell, nodes, navigationStyle: edit.value }, edit.type);
   }
   const node = shell.nodes[edit.nodeId];
   if (!node || node.locked || !isRegionNode(shell, edit.nodeId) || node.disposition === "intentionally_deleted") return shell;
@@ -65,17 +102,27 @@ export function applyStudioShellEdit(shell: ShellTemplate, edit: StudioShellEdit
       link != null && typeof link === "object" && link.id === edit.linkId);
     if (matches.length !== 1) return shell;
     const { link, index } = matches[0];
-    if (!canRenameShellLink(link) || link.label !== edit.expectedLabel) return shell;
+    const publishable = supportsNativeLinks(shell, node.id, edit.property);
+    if (!canRenameShellLink(link) || link.label !== edit.expectedLabel || (publishable && !nativeLink(link))) return shell;
     const next = [...links];
     next[index] = { ...link, label: edit.label };
-    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props: { ...node.props, [edit.property]: next } } } };
+    const previous = node.props.publicShellLabelEdits;
+    const edited = Array.isArray(previous) ? previous.filter((id): id is string => typeof id === "string") : [];
+    const props = { ...node.props, [edit.property]: next,
+      ...(publishable ? { publicShellLabelEdits: [...new Set([...edited, link.id])] } : {}),
+    };
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
   }
   if (edit.type === "move-link") {
     const links = node.props[edit.property];
     if (!Array.isArray(links)) return shell;
     const sorted = moved(links, edit.index, edit.delta);
-    if (!sorted) return shell;
-    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props: { ...node.props, [edit.property]: sorted } } } };
+    const publishable = supportsNativeLinks(shell, node.id, edit.property);
+    if (!sorted || (publishable && (!nativeLink(links[edit.index]) || !nativeLink(links[edit.index + edit.delta])))) return shell;
+    const props = { ...node.props, [edit.property]: sorted,
+      ...(publishable ? { publicShellOrderAuthored: true } : {}),
+    };
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
   }
   const hidden = node.disposition === "explicit_blank";
   if (edit.visible !== hidden) return shell;
@@ -140,21 +187,25 @@ export function StudioShellControls({
     const next = applyStudioShellEdit(shell, edit);
     if (next !== shell) onChange(next, message);
   };
+  const nativeShell = hasNativeShell(shell);
+  const nativeMobileChoice = nativeShell && shell.nodes[publicNavbarId].props.publicShellMobileAuthored !== true ? "inherit" : shell.mobileNavMode;
   const selectClass = "rounded-md border border-input bg-background px-2 py-1 text-sm";
   const buttonClass = "rounded-md border border-input px-2 py-1 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40";
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-4 rounded-lg border border-border p-3">
-      <legend className="px-1 text-sm font-semibold">Shared navigation and footer</legend>
+    <fieldset disabled={disabled} className="min-w-0 space-y-4 border-t border-border p-3">
+      <legend className="sr-only">Shared navigation and footer</legend>
       <p className="text-xs text-muted-foreground">
-        Editing {shell.name} changes its shared draft, not the active site. Existing links keep their destinations and access rules.
+        Editing {shell.name} changes its shared draft, not the active site. Published public layout settings and approved link labels or order keep native destinations and access rules. Component visibility and placement stay preview-only.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3">
         <label className="grid gap-1 text-xs">
           Mobile navigation
-          <select className={selectClass} value={shell.mobileNavMode} onChange={(event) => {
+          <select className={selectClass} value={nativeMobileChoice} onChange={(event) => {
             const value = event.currentTarget.value;
+            if (value === "inherit") submit({ type: "inherit-mobile" }, "Use current site mobile navigation");
             if (value === "drawer" || value === "inline" || value === "none") submit({ type: "mobile", value }, "Change mobile navigation");
           }}>
+            {nativeShell && <option value="inherit">Use current site layout</option>}
             <option value="drawer">Drawer</option><option value="inline">Inline</option><option value="none">Hidden</option>
           </select>
         </label>
@@ -182,8 +233,8 @@ export function StudioShellControls({
         </label>
       </div>
       {(["headerNodeIds", "footerNodeIds"] as const).map((region) => (
-        <div key={region} className="space-y-2">
-          <h3 className="text-xs font-semibold">{region === "headerNodeIds" ? "Header" : "Footer"}</h3>
+        <details key={region} className="space-y-2 rounded-md border border-border p-2">
+          <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{region === "headerNodeIds" ? "Header" : "Footer"}</summary>
           {shell[region].length ? (
             <ol className="space-y-2">
               {shell[region].map((id, index) => {
@@ -219,6 +270,8 @@ export function StudioShellControls({
                         <ol key={property} aria-label={node.name + " " + property} className="ml-3 space-y-1 border-l border-border pl-2">
                           {value.map((item, linkIndex) => {
                             const entry = item && typeof item === "object" ? item as Record<string, unknown> : null;
+                            const nativeLinks = supportsNativeLinks(shell, id, property);
+                            const eligible = !nativeLinks || nativeLink(entry);
                             const text = typeof entry?.label === "string" && entry.label ? entry.label : "Link " + (linkIndex + 1);
                             return (
                               <li key={typeof entry?.id === "string" ? entry.id : linkIndex} className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -228,13 +281,13 @@ export function StudioShellControls({
                                     const direction = delta < 0 ? "up" : "down";
                                     return <button key={delta} type="button" className={buttonClass}
                                       aria-label={"Move link " + text + " " + direction}
-                                      disabled={locked || linkIndex + delta < 0 || linkIndex + delta >= value.length}
+                                      disabled={locked || !eligible || linkIndex + delta < 0 || linkIndex + delta >= value.length || (nativeLinks && !nativeLink(value[linkIndex + delta]))}
                                       onClick={() => submit({ type: "move-link", nodeId: id, property, index: linkIndex, delta }, "Move link " + text + " " + direction)}>
                                       {delta < 0 ? "Up" : "Down"}
                                     </button>;
                                   })}
                                 </div>
-                                {canRenameShellLink(entry) && (
+                                {eligible && canRenameShellLink(entry) && (
                                   <ShellLinkLabelEditor label={entry.label} disabled={locked || disabled}
                                     onApply={(expectedLabel, label) => submit(
                                       { type: "link-label", nodeId: id, property, linkId: entry.id, expectedLabel, label },
@@ -252,7 +305,7 @@ export function StudioShellControls({
               })}
             </ol>
           ) : <p className="text-xs text-muted-foreground">No components in this region.</p>}
-        </div>
+        </details>
       ))}
     </fieldset>
   );

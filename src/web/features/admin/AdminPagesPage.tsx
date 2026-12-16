@@ -73,9 +73,11 @@ import {
   type HeroAppearance,
   normalizeSitePagesConfig,
 } from "../../../shared/presentation";
-import { migratePresentationToGraph } from "../../../shared/graphMigration";
+import { migratePresentationToGraph, upgradeStudioFeatureExamples } from "../../../shared/graphMigration";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { StudioWorkspace } from "./StudioWorkspace";
+import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExample";
+import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
 import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioChangelogReference, StudioLegalReference } from "./StudioPolicyReference";
@@ -86,6 +88,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
+import { CreatorContactCard } from "@/features/about/CreatorContactCard";
 import { AboutPageSections } from "@/features/about/AboutPageSections";
 import { useSession } from "@/features/auth/useAuthActions";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
@@ -661,7 +664,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     ])) as unknown as SitePagesConfig);
 
     const incomingGraph =
-      presentationRes.bundle.graph ??
+      presentationRes.bundle.graph ? upgradeStudioFeatureExamples(presentationRes.bundle.graph) :
       migratePresentationToGraph({
         hero: incoming.hero,
         pages: incoming.pages,
@@ -691,7 +694,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   const savedGraph = useMemo(
     () =>
-      presentationRes?.bundle?.graph ??
+      presentationRes?.bundle?.graph ? upgradeStudioFeatureExamples(presentationRes.bundle.graph) :
       migratePresentationToGraph({
         hero: savedNormalizedHero,
         pages: savedNormalizedPages,
@@ -701,8 +704,30 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   const publishedGraph = useMemo(() => {
     const active = presentationRes?.activeBundle;
-    return active?.graph ?? (active ? migratePresentationToGraph(active) : undefined);
+    return active?.graph ? upgradeStudioFeatureExamples(active.graph) : (active ? migratePresentationToGraph(active) : undefined);
   }, [presentationRes?.activeBundle]);
+
+  const featureExampleData = (source: "saved" | "active") => {
+    const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+    const listings = listingsData?.listings ?? [];
+    const origin = typeof window === "undefined" ? undefined : window.location.origin;
+    const widget = bundle?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
+    const inStock = bundle?.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
+    const soldOut = bundle?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
+    const activeVersion = presentationRes?.publication?.active?.version;
+    const request = galleryPreviewRequest(listings, widget, inStock, soldOut);
+    const cached = activeVersion === undefined ? undefined : queryClient.getQueryData<GalleryPreviewArtwork>(
+      ["public-gallery-artwork", request.ids, request.banner, listingsData?.catalogVersion, activeVersion],
+    );
+    return {
+      listings: projectStudioFeatureListings(listings, origin),
+      galleryArtwork: projectStudioGalleryArtwork(cached, origin),
+      widget,
+      in_stock: inStock,
+      sold_out: soldOut,
+      monitorStatus: listingsData?.monitorStatus || null,
+    };
+  };
 
   const graphDirty = useMemo(
     () =>
@@ -1475,6 +1500,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   return (
     <AppShell
       requireAdmin
+      fullWidth={editorMode === "studio"}
       title="Pages & Content Editor"
       description="Edit page content, sections, icons, and appearance with live previews."
       actions={
@@ -1550,7 +1576,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
           </div>
 
           {editorMode === "studio" && graphDraft ? (
-            <StudioWorkspace
+            <StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
+              featureExampleData={featureExampleData}
               key={legalPreviewSession?.user?.id}
               accountId={accountId}
               serverRevision={presentationRes?.publication?.revision}
@@ -1571,7 +1598,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                   </WebsiteBoundary>
                 </WebsitePreviewContext.Provider>;
               }}
-              legacyPage={(page, source, audience, focusSection, viewportWidth) => {
+              legacyPage={(page, source, audience, focusSection, viewportWidth, nativeLayout) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
@@ -1587,7 +1614,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 ) : undefined;
                 return <WebsitePreviewContext.Provider value={bundle.pages.site}>
                   <WebsiteBoundary>
-                    {page === "about" ? <AboutPageSections about={bundle.pages.about} previewMode />
+                    {page === "about" ? <>
+                      <AboutPageSections about={bundle.pages.about} nativeLayout={nativeLayout} previewMode />
+                      {bundle.pages.site.showCreatorContact && legalPreviewSession?.creatorProfile && (
+                        <CreatorContactCard creator={legalPreviewSession.creatorProfile} heading={bundle.pages.site.creatorContactHeading} sectionWidth={nativeLayout?.width} previewMode />
+                      )}
+                    </>
                     : page === "features" ? <StudioFeaturesReference
                         featuresCopy={bundle.pages.features}
                         scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
@@ -1602,7 +1634,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         galleryArtwork={cachedArtwork}
                       />
                     : page === "terms" || page === "privacy" ? <StudioLegalReference
-                        kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile}
+                        kind={page} config={bundle.pages[page]} creator={legalPreviewSession?.creatorProfile} nativeLayout={nativeLayout}
                       />
                     : page === "changelog" ? <StudioChangelogReference
                         heading={bundle.pages.site.changelogHeading}
@@ -1636,7 +1668,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 }
                 saveMutation.mutate({ tab: activeTab, graph });
               }}
-            />
+            /></StudioFeatureExamples.Provider>
           ) : (
           <Tabs
             value={activeTab}

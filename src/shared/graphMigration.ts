@@ -326,6 +326,41 @@ function addNode(
   return node.id;
 }
 
+function importStudioFeatureExamples(doc: PageGraphDocument) {
+    for (const [parentId, modes] of [
+      ["features-previews", ["in_stock", "sold_out", "widget"]],
+      ["features-widget_showcase", ["widget"]],
+    ] as const) {
+      const owner = doc.nodes[parentId];
+      if (!owner || owner.props.featuresExamplesImported === true) continue;
+      owner.props = { ...owner.props, featuresExamplesImported: true };
+      if (Object.values(doc.nodes).some(node => node.parentId === parentId && node.slotName === "default")) continue;
+      for (const mode of modes) addNode(doc, {
+        id: parentId + "-" + mode,
+        name: mode === "in_stock" ? "In Stock" : mode === "sold_out" ? "Sold Out" : "Live Widget",
+        kind: "widget_preview",
+        parentId,
+        slotName: "default",
+        originTag: "migrated_legacy",
+        props: { featuresExampleMode: mode, exampleAccentColor: "", exampleTitle: "", exampleSubtitle: "", exampleFooter: "" },
+      });
+    }
+
+}
+
+export function upgradeStudioFeatureExamples(graph: SiteGraphDocument): SiteGraphDocument {
+  const source = graph.documents["doc-features"];
+  if (!source || !["features-previews", "features-widget_showcase"].some(id =>
+    source.nodes[id] && source.nodes[id].props.featuresExamplesImported !== true
+  )) return graph;
+  const doc = { ...source, nodes: { ...source.nodes } };
+  for (const id of ["features-previews", "features-widget_showcase"]) {
+    if (doc.nodes[id]) doc.nodes[id] = { ...doc.nodes[id] };
+  }
+  importStudioFeatureExamples(doc);
+  return { ...graph, documents: { ...graph.documents, [doc.id]: doc } };
+}
+
 function addReleaseCard(doc: PageGraphDocument, feedId: string, prefix: string) {
   const cardTemplateId = addNode(doc, {
     id: prefix + "-item-template",
@@ -925,6 +960,7 @@ export function migratePresentationToGraph(
         originTag: "migrated_legacy", props: { text: line(11) },
       });
     }
+    importStudioFeatureExamples(featuresDoc);
     if (feature.showSlashCommands !== false) addNode(featuresDoc, {
       id: "features-slash-commands", name: "Discord Slash Commands", parentId: null, slotName: "root",
       kind: "section", originTag: "migrated_legacy", props: {

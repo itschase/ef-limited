@@ -16,6 +16,7 @@ test("custom-page migration preserves native visible order and a hidden section'
     buttonLabel: id + " label", buttonUrl: "/history",
   });
   const sections = [sec("end-first", "end"), sec("start-later", "start"), sec("hidden", "start", false)];
+  sections[0].body += "\nFixture preserved line\n\nFixture second paragraph";
   bundle.pages!.site.customPages = [{
     id: "editorial-test", slug: "test", enabled: true, title: "Existing title", description: "",
     sections,
@@ -41,5 +42,7 @@ test("custom-page migration preserves native visible order and a hidden section'
   assert.ok(preview.indexOf("Fixture edited body") < preview.indexOf("end-first exact body"));
   const original = renderToStaticMarkup(createElement(GraphRenderer, { graph, document, previewMode: true }));
   assert.match(original, /start-later exact body/);
+  const published = renderToStaticMarkup(createElement(GraphRenderer, { graph, document }));
+  assert.match(published, /end-first exact body\nFixture preserved line<\/p><p[^>]+>Fixture second paragraph<\/p>/);
   assert.deepEqual(bundle.pages!.site.customPages[0].sections, sections);
 });

@@ -69,6 +69,7 @@ function BotHealthBadge({ status, online, offline }: { status: BotStatus; online
 }
 
 export function HomePageSections({
+  releasePresentation,
   homePageCopy,
   siteContent = DEFAULT_SITE_CONTENT,
   heroConfig,
@@ -99,6 +100,7 @@ export function HomePageSections({
   previewReplayNonce = 0,
 }: {
   homePageCopy: HomePageContentConfig;
+  releasePresentation?: import("../../../shared/homeReleasePresentation").HomeReleasePresentation;
   siteContent?: SiteContentConfig;
   heroConfig?: HeroConfig;
   communityJoinUrl?: string | null;
@@ -135,10 +137,12 @@ export function HomePageSections({
   const alignment = getHeaderAlignmentClasses(homePageCopy.sectionAlignment);
   const surfaceCls = getSurfaceCardClass(homePageCopy.surfaceStyle);
 
-  const recentLimit =
+  const recentLimit = releasePresentation?.limit ?? (
     typeof homePageCopy.listingsLimit === "number" && homePageCopy.listingsLimit > 0
-      ? Math.min(12, Math.round(homePageCopy.listingsLimit))
-      : 3;
+      ? Math.min(12, Math.round(homePageCopy.listingsLimit)) : 3);
+  const releaseBadge = releasePresentation?.copy?.sectionBadge ?? homePageCopy.sectionBadge;
+  const releaseTitle = releasePresentation?.copy?.sectionTitle ?? homePageCopy.sectionTitle;
+  const releaseSubtitle = releasePresentation?.copy?.sectionSubtitle ?? homePageCopy.sectionSubtitle;
   const recentListings = [...listings].sort((a, b) => b.detectedAt - a.detectedAt).slice(0, recentLimit);
   const inStockCount = listings.filter((c) => c.isAvailable).length;
   const soldOutCount = listings.filter((c) => !c.isAvailable).length;
@@ -303,7 +307,7 @@ export function HomePageSections({
         }
 
         if (sectionKey === "listings") {
-          if (!showListings) return null;
+          if (!showListings || releasePresentation?.hideSection) return null;
           return (
             <section
               key="listings"
@@ -311,15 +315,15 @@ export function HomePageSections({
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    {homePageCopy.sectionBadge}
-                  </p>
-                  <h2 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                    {homePageCopy.sectionTitle}
-                  </h2>
-                  <p className="mt-1.5 text-sm text-muted-foreground">
-                    {homePageCopy.sectionSubtitle}
-                  </p>
+                  {releasePresentation?.copy?.sectionBadge !== "" && <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    {releaseBadge}
+                  </p>}
+                  {releasePresentation?.copy?.sectionTitle !== "" && <h2 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                    {releaseTitle}
+                  </h2>}
+                  {releasePresentation?.copy?.sectionSubtitle !== "" && <p className="mt-1.5 text-sm text-muted-foreground">
+                    {releaseSubtitle}
+                  </p>}
                   <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-zinc-300 tabular-nums">
                       {(isFetching || isStatusFetching) && hasListingsData ? (
@@ -371,7 +375,7 @@ export function HomePageSections({
                 </Card>
               )}
 
-              {isLoading ? (
+              {releasePresentation?.hideCards ? null : isLoading ? (
                 <div className="mt-8 grid gap-6 md:grid-cols-3" aria-busy="true" aria-label="Loading vehicles">
                   {[0, 1, 2].map((skeleton) => (
                     <Skeleton key={skeleton} className="h-[420px] w-full rounded-xl" />
@@ -412,6 +416,7 @@ export function HomePageSections({
                         <VehicleCard
                           previewMode={previewMode}
                           listing={car}
+                          releaseFields={releasePresentation?.cardFields}
                           isRefreshing={false}
                           onInspect={previewMode ? undefined : onInspectListing}
                           editImagesHref={

@@ -19,6 +19,7 @@ import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
 import { FeaturesPageSections } from "./FeaturesPageSections";
+import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { getStoreCheckIntervalMs } from "../../../shared/appConfig";
 
 export function FeaturesPage() {
@@ -132,6 +133,8 @@ export function FeaturesPage() {
         inStockTemplate={inStockTemplate}
         soldOutTemplate={soldOutTemplate}
         widgetTemplate={widgetTemplate}
+        previewTabs={resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate)}
+        widgetShowcase={resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate)}
         galleryArtwork={galleryArtwork}
         monitorStatus={monitorStatus}
         publicOrigin={publicOrigin}

@@ -37,6 +37,7 @@ export function AppShell({
   description,
   actions,
   requireAdmin = false,
+  fullWidth = false,
   children,
 }: {
   title: string;
@@ -44,6 +45,7 @@ export function AppShell({
   description?: string;
   actions?: ReactNode;
   requireAdmin?: boolean;
+  fullWidth?: boolean;
   children: ReactNode;
 }) {
   useSessionSync();
@@ -281,7 +283,7 @@ export function AppShell({
           tabIndex={-1}
           className={cn(
             "workspace-content @container/main mx-auto w-full min-w-0 flex-1 px-3 py-4 outline-none sm:px-5 sm:py-5 lg:px-6",
-            viewPreferences.width === "wide" ? "max-w-[1600px]" : "max-w-6xl",
+            fullWidth ? "max-w-none" : viewPreferences.width === "wide" ? "max-w-[1600px]" : "max-w-6xl",
           )}
         >
           <div className="page-heading mb-4 flex flex-col gap-3 border-b border-border/60 pb-4 @3xl/main:flex-row @3xl/main:items-start @3xl/main:justify-between">

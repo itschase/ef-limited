@@ -35,6 +35,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
 import { HomePageSections } from "./HomePageSections";
 
 export function HomePage() {
@@ -133,6 +134,7 @@ export function HomePage() {
   return (
     <PublicLayout>
       <HomePageSections
+        releasePresentation={resolveHomeReleasePresentation(presentationData?.source, presentationData?.graph)}
         homePageCopy={homePageCopy}
         communityJoinUrl={presentationData?.joinUrl}
 
