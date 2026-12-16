@@ -2,6 +2,7 @@ import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps } from "./fea
 import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps } from "./historyNativePresentation";
 import { HOME_RELEASE_COLLECTION, HOME_RELEASE_DOCUMENT, projectHomeReleaseProps } from "./homeReleasePresentation";
 import { projectNativeHomeSections } from "./nativeHomeSections";
+import { HOME_MONITORING_CODEC, HOME_MONITORING_DOC, HOME_MONITORING_NODE, isHomeMonitoringCard } from "./homeMonitoringNodes";
 import { projectNativeHomePresentationProps } from "./nativeHomePresentation";
 import { projectNativeErrorLayoutProps } from "./nativeErrorLayout";
 import { projectNativeEditorialLayoutProps } from "./nativeEditorialLayout";
@@ -123,6 +124,10 @@ export function projectVisitorGraph(graph: SiteGraphDocument, home: HomePageCont
     const node = source[id];
     if (!node || Object.hasOwn(target, id) || node.originTag === "synthetic_fixture" ||
         (node.visibleAudiences?.length && !node.visibleAudiences.includes("anonymous"))) return;
+    // Native Home serializes the safe card presentation once on the monitoring
+    // anchor. Child editors and their structural metadata are not visitor nodes.
+    if (source === graph.documents[HOME_MONITORING_DOC]?.nodes &&
+        source[HOME_MONITORING_NODE]?.props[HOME_MONITORING_CODEC] === 1 && isHomeMonitoringCard(node)) return;
     if (node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted") {
       target[id] = { ...pick(node, "id", "kind", "parentId", "slotName", "order", "disposition"), name: "", props: {} };
       return;

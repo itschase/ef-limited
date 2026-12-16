@@ -3,6 +3,9 @@ import { migratePresentationToGraph } from "./shared/graphMigration";
 import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
 import { projectVisitorGraph } from "./shared/publicGraphProjection";
 import { projectNativeHomePresentationProps, resolveNativeHomePresentation } from "./shared/nativeHomePresentation";
+import { HOME_MONITORING_CODEC, HOME_MONITORING_INHERITED_TOPOLOGY, HOME_MONITORING_DOC, HOME_MONITORING_NODE, isHomeMonitoringCard } from "./shared/homeMonitoringNodes";
+import { monitoringAt, monitoringPlacements } from "./shared/nativeMonitoring";
+import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "./shared/nativeHomeSections";
 import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
 import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
 import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps, resolveHistoryNativePresentation, historyNativeFields } from "./shared/historyNativePresentation";
@@ -124,6 +127,31 @@ const asImpactRecord = (value: unknown): Record<string, unknown> => value && typ
 const impactValue = (value: unknown, path: string[]) => path.reduce((entry, key) =>
   Object.hasOwn(asImpactRecord(entry), key) ? asImpactRecord(entry)[key] : undefined, value);
 const sameImpactValue = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function homeMonitoringLayoutImpact(content: PublicSiteContent) {
+  const native = resolveNativeHomePresentation("published", content.graph);
+  const home = content.pages.home;
+  const order = resolveHomeSectionOrder(home, native?.sections)
+    .filter(key => !isNativeHomeSectionHidden(native?.sections, key));
+  if (home.showTelemetry === false || !order.includes("telemetry")) return null;
+  const instances = native?.monitoring?.instances;
+  const cards = monitoringPlacements.map(placement => monitoringAt(instances, placement,
+    home.showScheduledCheck !== false, content.pages.site.monitoring.showStatus)
+    .map(({ id: _id, placement: _placement, hidden: _hidden, ...appearance }) => appearance));
+  const legacy = native?.sections === undefined && instances === undefined;
+  const hero = order.indexOf("hero");
+  const paired = home.showHero !== false && order.indexOf("telemetry") === hero + 1 &&
+    (legacy || (hero >= 0 && cards[0].length > 0));
+  // An inherited empty frame can affect placement and spacing even with no visible cards.
+  const frame = paired ? (hero < 0 ? "omitted" : "hero") : legacy || cards[0].length ? "standalone" : "none";
+  return [frame, cards];
+}
+
+const homeMonitoringNodeKeys = new Set(["id", "kind", "name", "parentId", "slotName", "order", "disposition", "props", "originTag"]);
+const isPlainHomeMonitoringNode = (node: GraphNode | undefined, id: string) =>
+  node?.id === id && isHomeMonitoringCard(node) && node.originTag === "authored" &&
+  Object.keys(node).every(key => homeMonitoringNodeKeys.has(key)) &&
+  Object.keys(node.props).every(key => key === "nativeHomeMonitoringItem");
 
 function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, content: PublicSiteContent): unknown {
   switch (route.builtInKey) {
@@ -254,12 +282,26 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         sameImpactValue(oldPublicDoc?.nativeHomeSections, newPublicDoc?.nativeHomeSections)
           ? "nonPublishedChanges" : "projectedChanges", "document.nativeHomeSections");
     }
+    const monitoringOwner = baselineNativeAnchored && route.builtInKey === "home" && oldDoc?.id === HOME_MONITORING_DOC &&
+      oldDoc.nodes[HOME_MONITORING_NODE]?.kind === "counters" &&
+      newDoc?.nodes[HOME_MONITORING_NODE]?.kind === "counters";
+    const cardsChanged = monitoringOwner && !sameImpactValue(
+      resolveNativeHomePresentation("published", publicBefore.graph)?.monitoring?.instances,
+      resolveNativeHomePresentation("published", publicAfter.graph)?.monitoring?.instances,
+    );
+    if (cardsChanged && !sameImpactValue(homeMonitoringLayoutImpact(publicBefore), homeMonitoringLayoutImpact(publicAfter)))
+      note("projectedChanges", "document.homeMonitoringCards");
     for (const id of new Set([...Object.keys(oldDoc?.nodes ?? {}), ...Object.keys(newDoc?.nodes ?? {})])) {
       if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; break; }
       const oldNode = oldDoc?.nodes[id], newNode = newDoc?.nodes[id];
       if (sameImpactValue(oldNode,newNode)) continue;
       const pubOld = oldPublicDoc?.nodes[id], pubNew = newPublicDoc?.nodes[id];
-      if (!oldNode || !newNode) { note("unverifiedChanges", "nodes." + id); continue; }
+      if (!oldNode || !newNode) {
+        if (!(monitoringOwner && isPlainHomeMonitoringNode(oldNode ?? newNode, id)))
+          note("unverifiedChanges", "nodes." + id);
+        continue;
+      }
+      if (monitoringOwner && isPlainHomeMonitoringNode(oldNode, id) && isPlainHomeMonitoringNode(newNode, id)) continue;
       const oldProps = isNative ? nativeImpactProps(oldRoute ?? route,publicBefore.graph,id) : pubOld?.props;
       const newProps = isNative ? nativeImpactProps(newRoute ?? route,publicAfter.graph,id) : pubNew?.props;
       const walk = (left: unknown,right: unknown,path: string[]) => {
@@ -276,6 +318,12 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         const key = path[0];
         // Pure editor metadata is not a saved rendering edit.
         if (["originTag", "legacySourceKey", "locked", "schemaVersion"].includes(key)) return;
+        if (monitoringOwner && id === HOME_MONITORING_NODE && key === "props" &&
+            ((path[1] === HOME_MONITORING_CODEC && [undefined, 1].includes(left as number | undefined) &&
+                [undefined, 1].includes(right as number | undefined)) ||
+              (path[1] === HOME_MONITORING_INHERITED_TOPOLOGY && [undefined, 1].includes(left as number | undefined) &&
+                [undefined, 1].includes(right as number | undefined)) ||
+              (path[1] === "nativeHomeMonitoring" && path[2] === "instances"))) return;
         const projected = key === "props" ? !sameImpactValue(impactValue(oldProps,path.slice(1)), impactValue(newProps,path.slice(1))) :
           !sameImpactValue(impactValue(pubOld,path),impactValue(pubNew,path));
         if (isNative) {

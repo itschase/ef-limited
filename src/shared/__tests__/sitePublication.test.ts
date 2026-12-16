@@ -1323,3 +1323,33 @@ test("Home monitoring nodes survive save and activation without changing copy or
   assert.deepEqual(restored.pages, original.pages);
   assert.deepEqual(resolveNativeHomeMonitoring((await readSiteState(env))?.state.draft.graph)?.instances, []);
 });
+
+test("publication review distinguishes equivalent Home monitoring adoption from a visible move", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeAdoptNativeHomeMonitoringDefaults, executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
+  const { publicSiteView, reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const seed = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, seed.revision);
+  const adoption = executeAdoptNativeHomeMonitoringDefaults(draftGraph, {});
+  assert.equal(adoption.ok, true);
+  const staged = await saveSiteDraft(env, baseline.revision, { graph: adoption.graph });
+  assert.deepEqual(reviewPublicationGraphImpact(staged)?.routes, []);
+  const initialPublic = publicSiteView(baseline.published);
+  const published = await publishSite(env, staged.revision);
+  assert.deepEqual(publicSiteView(published.published).graph?.documents["doc-home"].nodes,
+    initialPublic.graph?.documents["doc-home"].nodes);
+  const moved = executeMoveNode(adoption.graph, { documentId: "doc-home", nodeId: "home-monitoring-card--home-scheduled-store-check",
+    targetParentId: "home-telemetry", targetSlotName: "afterListings", targetIndex: 0 });
+  assert.equal(moved.ok, true);
+  const moveDraft = await saveSiteDraft(env, published.revision, { graph: moved.graph });
+  const home = reviewPublicationGraphImpact(moveDraft)?.routes.find(route => route.path === "/");
+  assert.deepEqual([home?.projectedChanges, home?.nonPublishedChanges, home?.unverifiedChanges], [1,0,0]);
+  const movedActive = await publishSite(env, moveDraft.revision);
+  const explicit = executeSetNativeHomeMonitoringInstances(moved.graph, { instances: [
+    { id: "home-store-monitoring", kind: "status", placement: "telemetry" },
+    { id: "home-scheduled-store-check", kind: "schedule", placement: "afterListings" },
+  ] });
+  assert.equal(explicit.ok, true);
+  const reordered = await saveSiteDraft(env, movedActive.revision, { graph: explicit.graph });
+  assert.deepEqual(reviewPublicationGraphImpact(reordered)?.routes, []);
+});

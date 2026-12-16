@@ -48,6 +48,7 @@ import {
   executeUpdateNode,
   executeSetNativeEditorialLayout,
   executeSetNativeHomeMonitoringInstances,
+  executeAdoptNativeHomeMonitoringDefaults,
   executeSetNativeHomeSections,
   executeSetNativeHomePresentation,
   executeSetNativeFeaturesAppearance,
@@ -72,6 +73,7 @@ import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
 import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
 import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
 import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
+import { HOME_MONITORING_CODEC } from "../../../shared/homeMonitoringNodes";
 import { resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
 import type { HomePageContentConfig } from "../../../shared/presentation";
 import { StudioNativeErrorPreview } from "./StudioErrorLayouts";
@@ -1794,6 +1796,10 @@ export function StudioWorkspace({
                   }))} />
                 {group === "monitoring" && (
                   <StudioMonitoringInstances instances={monitoring?.instances}
+                    adoptedDefaults={anchor.props[HOME_MONITORING_CODEC] === 1 && monitoring?.instances === undefined}
+                    onAdopt={monitoring?.instances === undefined && !Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)
+                      ? () => applyCommand(executeAdoptNativeHomeMonitoringDefaults(workingGraph, { selectedNodeId }))
+                      : undefined}
                     onChange={instances => applyCommand(executeSetNativeHomeMonitoringInstances(workingGraph, {
                       instances, selectedNodeId,
                     }))} />

@@ -1,4 +1,4 @@
-import { HOME_MONITORING_CODEC, readHomeMonitoringNodes } from "./homeMonitoringNodes";
+import { HOME_MONITORING_CODEC, readHomeMonitoringNodes, retainsInheritedHomeMonitoringTopology } from "./homeMonitoringNodes";
 import { resolveNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
 import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
@@ -103,7 +103,9 @@ export function resolveNativeHomeMonitoring(graph: SiteGraphDocument | undefined
   if (!Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)) return monitoring;
   const { instances: _legacy, ...appearance } = monitoring ?? {};
   const instances = readHomeMonitoringNodes(graph, anchor);
-  return instances !== undefined ? { ...appearance, instances } : Object.keys(appearance).length ? appearance : undefined;
+  if (instances !== undefined && !retainsInheritedHomeMonitoringTopology(graph, anchor, instances))
+    return { ...appearance, instances };
+  return Object.keys(appearance).length ? appearance : undefined;
 }
 
 export function resolveNativeHomePresentation(

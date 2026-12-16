@@ -68,9 +68,11 @@ function InstanceFields({ card, update }: { card: Instance; update: (patch: Part
   </fieldset>;
 }
 
-export function StudioMonitoringInstances({ instances, onChange }: {
+export function StudioMonitoringInstances({ instances, onChange, onAdopt, adoptedDefaults = false }: {
   instances?: Instance[];
   onChange: (instances: Instance[] | null) => void;
+  onAdopt?: () => void;
+  adoptedDefaults?: boolean;
 }) {
   const cards = instances ?? defaultMonitoringInstances();
   const [selected, setSelected] = useState<string>();
@@ -142,6 +144,13 @@ export function StudioMonitoringInstances({ instances, onChange }: {
     <summary className="cursor-pointer font-semibold">Monitoring cards</summary>
     <div className="mt-2 grid gap-2">
       <p className="text-muted-foreground">Drag to an area or select a card and choose its placement. Alt + Up or Down changes order within the area. Page visibility still applies.</p>
+      {onAdopt && <div className="grid gap-1">
+        <p id="studio-monitoring-adopt-help" className="text-muted-foreground">
+          Add the two existing cards to the Outline without changing how Home looks.
+        </p>
+        <Button type="button" size="sm" variant="outline" aria-describedby="studio-monitoring-adopt-help"
+          onClick={() => { onAdopt(); select(cards[0]?.id); }}>Edit existing cards in Outline</Button>
+      </div>}
       {(["schedule", "status"] as const).map(kind =>
         <Button key={kind} type="button" size="sm" variant="outline" disabled={full}
           onClick={() => add({ kind, placement: "telemetry" })}>Add {names[kind]}</Button>
@@ -216,7 +225,7 @@ export function StudioMonitoringInstances({ instances, onChange }: {
         </div>
         <InstanceFields key={active.id} card={active} update={update} />
       </>}
-      <Button type="button" size="sm" variant="outline" disabled={instances === undefined}
+      <Button type="button" size="sm" variant="outline" disabled={instances === undefined && !adoptedDefaults}
         onClick={() => { onChange(null); select(defaultMonitoringInstances()[0].id); setNotice("Restored original monitoring cards"); }}>
         Restore original pair
       </Button>

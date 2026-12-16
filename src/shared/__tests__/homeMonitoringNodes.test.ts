@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { executeMoveNode, executeSetNativeHomeMonitoringInstances } from "../graphCommands";
+import { executeAdoptNativeHomeMonitoringDefaults, executeMoveNode, executeSetNativeHomeMonitoringInstances } from "../graphCommands";
 import { migratePresentationToGraph } from "../graphMigration";
 import { HOME_MONITORING_CODEC, homeMonitoringNodeId } from "../homeMonitoringNodes";
 import { projectNativeHomePresentationProps, resolveNativeHomeMonitoring } from "../nativeHomePresentation";
-import { hasMonitoringAt } from "../nativeMonitoring";
+import { defaultMonitoringInstances, hasMonitoringAt } from "../nativeMonitoring";
 import { createDefaultPresentationConfig } from "../presentation";
 
 test("versioned Home monitoring projects old config through real children, does not write two authorities", () => {
@@ -93,4 +93,41 @@ test("malformed node rows preserve valid siblings and never revive inherited def
   assert.deepEqual(resolveNativeHomeMonitoring(moved.graph)?.instances, [{ ...third, placement:"end" }]);
   nodes[homeMonitoringNodeId("third")].props.nativeHomeMonitoringItem = { id:"wrong" };
   assert.deepEqual(resolveNativeHomeMonitoring(moved.graph)?.instances, []);
+});
+
+test("explicit adoption is reversible and preserves inherited topology until the ordered defaults change", () => {
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const defaults = defaultMonitoringInstances();
+  const docId = "doc-home", parentId = "home-telemetry";
+  const result = executeAdoptNativeHomeMonitoringDefaults(graph, { selectedNodeId: parentId });
+  assert.equal(result.ok, true);
+  assert.equal(result.graph.documentRevision, graph.documentRevision + 1);
+  assert.equal(result.selectedNodeId, parentId);
+  const adopted: typeof graph = JSON.parse(JSON.stringify(result.graph));
+  for (const card of defaults) assert.equal(adopted.documents[docId].nodes[homeMonitoringNodeId(card.id)].parentId, parentId);
+  assert.equal(hasMonitoringAt(resolveNativeHomeMonitoring(adopted)?.instances, "telemetry", false, false), true);
+  const anchor = adopted.documents[docId].nodes[parentId];
+  assert.deepEqual(projectNativeHomePresentationProps(adopted, anchor), {});
+  const move = (g: typeof graph, slot: string, index: number) => executeMoveNode(g, {
+    documentId:docId, nodeId:homeMonitoringNodeId(defaults[0].id), targetParentId:parentId,
+    targetSlotName:slot, targetIndex:index,
+  }).graph;
+  const end = move(adopted,"end",0);
+  assert.deepEqual(resolveNativeHomeMonitoring(end)?.instances?.find(row => row.id === defaults[0].id)?.placement,"end");
+  assert.equal(hasMonitoringAt(resolveNativeHomeMonitoring(end)?.instances, "telemetry", false, false), false);
+  const reordered = move(end,"telemetry",1);
+  assert.deepEqual(resolveNativeHomeMonitoring(reordered)?.instances,[defaults[1],defaults[0]]);
+  const restored = move(reordered,"telemetry",0);
+  assert.equal(resolveNativeHomeMonitoring(restored)?.instances,undefined);
+  const explicit = executeSetNativeHomeMonitoringInstances(adopted,{instances:defaults}).graph;
+  assert.deepEqual(resolveNativeHomeMonitoring(explicit)?.instances,defaults);
+  assert.equal(executeAdoptNativeHomeMonitoringDefaults(explicit).ok,false);
+  const reset = executeSetNativeHomeMonitoringInstances(explicit,{instances:null}).graph;
+  assert.equal(resolveNativeHomeMonitoring(reset)?.instances,undefined);
+  assert.ok(defaults.every(card => !reset.documents[docId].nodes[homeMonitoringNodeId(card.id)]));
+  assert.equal(executeAdoptNativeHomeMonitoringDefaults(reset).ok,true);
+  const old = structuredClone(graph);
+  old.documents[docId].nodes[parentId].props.nativeHomeMonitoring={instances:[]};
+  assert.equal(executeAdoptNativeHomeMonitoringDefaults(old).ok,false);
+  assert.deepEqual(resolveNativeHomeMonitoring(old)?.instances,[]);
 });

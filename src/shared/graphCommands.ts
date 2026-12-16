@@ -6,8 +6,8 @@ import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_TEMPLATE, homeReleaseBadgeSlotFor
 import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { getNativeHomeSectionDocument, sanitizeNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
-import { HOME_MONITORING_CODEC, homeMonitoringNodeId, isHomeMonitoringCard, makeHomeMonitoringCard } from "./homeMonitoringNodes";
-import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
+import { HOME_MONITORING_CODEC, HOME_MONITORING_INHERITED_TOPOLOGY, homeMonitoringNodeId, isHomeMonitoringCard, makeHomeMonitoringCard } from "./homeMonitoringNodes";
+import { defaultMonitoringInstances, sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import { FEATURES_WIDGET_DOCUMENT, featuresPreviewDeletionMarker } from "./featuresWidgetPresentation";
 import { getStateOnlyRootState, STATE_ONLY_ROOT_SLOT, type RuntimeViewState } from "./pageGraph";
 import type {
@@ -1268,6 +1268,7 @@ export function executeSetNativeHomeMonitoringInstances(graph: SiteGraphDocument
   const node = nodes[anchor.id];
   for (const old of owned) delete nodes[old.id];
   delete current.instances;
+  delete node.props[HOME_MONITORING_INHERITED_TOPOLOGY];
   if (authored === undefined) delete node.props[HOME_MONITORING_CODEC];
   else {
     node.props[HOME_MONITORING_CODEC] = 1;
@@ -1279,6 +1280,26 @@ export function executeSetNativeHomeMonitoringInstances(graph: SiteGraphDocument
     ? node.id : selectedNodeId;
   return makeCommandResult("Edit Home monitoring cards", HOME_RELEASE_DOCUMENT, graph, next,
     [node.id, ...new Set([...owned.map(old => old.id), ...ids])], [HOME_RELEASE_DOCUMENT], selectedNodeId, selection);
+}
+
+/** Opt-in only: structural nodes represent inherited defaults without changing native output. */
+export function executeAdoptNativeHomeMonitoringDefaults(graph: SiteGraphDocument, params: {
+  selectedNodeId?: string | null;
+} = {}): CommandResult {
+  const { selectedNodeId = null } = params;
+  const anchor = getNativeHomePresentationAnchor(graph, "monitoring");
+  if (!anchor || Object.hasOwn(anchor.props, HOME_MONITORING_CODEC) ||
+      sanitizeNativeHomeMonitoring(anchor.props.nativeHomeMonitoring)?.instances !== undefined) {
+    return { ok: false, graph, selectedNodeId, error: "Only inherited Home monitoring cards can be adopted." };
+  }
+  const materialized = executeSetNativeHomeMonitoringInstances(graph, {
+    instances: defaultMonitoringInstances(), selectedNodeId,
+  });
+  if (!materialized.ok) return materialized;
+  materialized.graph.documents[HOME_RELEASE_DOCUMENT].nodes[anchor.id].props[HOME_MONITORING_INHERITED_TOPOLOGY] = 1;
+  return makeCommandResult("Make default Home monitoring cards movable", HOME_RELEASE_DOCUMENT, graph, materialized.graph,
+    [anchor.id, ...defaultMonitoringInstances().map(card => homeMonitoringNodeId(card.id))], [HOME_RELEASE_DOCUMENT],
+    selectedNodeId, materialized.selectedNodeId);
 }
 
 export function executeSetNativeHomeSections(graph: SiteGraphDocument, params: {

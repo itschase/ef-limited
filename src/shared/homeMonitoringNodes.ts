@@ -1,9 +1,10 @@
-import { MAX_MONITORING_INSTANCES, monitoringPlacements, sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
+import { defaultMonitoringInstances, MAX_MONITORING_INSTANCES, monitoringPlacements, sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
 
 export const HOME_MONITORING_DOC = "doc-home";
 export const HOME_MONITORING_NODE = "home-telemetry";
 export const HOME_MONITORING_CODEC = "nativeHomeMonitoringNodes";
+export const HOME_MONITORING_INHERITED_TOPOLOGY = "nativeHomeMonitoringInheritedTopology";
 const itemProp = "nativeHomeMonitoringItem";
 const prefix = "home-monitoring-card--";
 export const homeMonitoringNodeId = (id: string) => prefix + id;
@@ -29,12 +30,28 @@ export function readHomeMonitoringNodes(graph: SiteGraphDocument, anchor: GraphN
         (node.visibleAudiences !== undefined && (!Array.isArray(node.visibleAudiences) ||
           (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) continue;
     const item = node.props[itemProp];
-    if (!item || typeof item !== "object" || !Object.hasOwn(item, "id") ||
-        homeMonitoringNodeId((item as { id: string }).id) !== node.id) continue;
+    if (!item || typeof item !== "object" || Array.isArray(item) || !Object.hasOwn(item, "id")) continue;
+    const rowId = (item as { id: unknown }).id;
+    if (typeof rowId !== "string" || homeMonitoringNodeId(rowId) !== node.id) continue;
     const clean = sanitizeMonitoringInstances([{ ...item, placement: node.slotName }])?.[0];
     if (!clean) continue;
     rows.push(clean);
     if (rows.length === MAX_MONITORING_INSTANCES) break;
   }
   return rows;
+}
+
+/** Explicit adoption preserves the legacy wrapper until the native meaning changes. */
+export function retainsInheritedHomeMonitoringTopology(
+  graph: SiteGraphDocument, anchor: GraphNode, rows: NativeMonitoringInstance[],
+) {
+  if (anchor.props[HOME_MONITORING_CODEC] !== 1 || anchor.props[HOME_MONITORING_INHERITED_TOPOLOGY] !== 1)
+    return false;
+  const defaults = defaultMonitoringInstances();
+  const owned = Object.values(graph.documents[HOME_MONITORING_DOC]?.nodes ?? {}).filter(isHomeMonitoringCard);
+  return owned.length === defaults.length && rows.length === defaults.length && rows.every((row, index) => {
+    const baseline = defaults[index];
+    return row.id === baseline.id && row.kind === baseline.kind && row.placement === baseline.placement &&
+      Object.keys(row).length === Object.keys(baseline).length;
+  });
 }
