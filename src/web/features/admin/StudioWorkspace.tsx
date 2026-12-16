@@ -1,4 +1,6 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
+  updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
 import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
@@ -301,27 +303,38 @@ export function StudioWorkspace({
   onSaveDraft: (graph: SiteGraphDocument) => void;
 }) {
   const recoveryKey = accountId ? "ef-studio-recovery-v3:" + accountId : null;
+  const preferencesKey = accountId && standalonePreviewId === null && !initialFocusHero
+    ? "ef-studio-view-v1:" + accountId : null;
+  const [preferences] = useState(() => {
+    try { return preferencesKey ? parseWorkspacePreferences(window.localStorage.getItem(preferencesKey)) : emptyWorkspacePreferences(); }
+    catch { return emptyWorkspacePreferences(); }
+  });
+  const preferencesRef = useRef(preferences);
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
     if (standalonePreviewId !== null) return Object.hasOwn(workingGraph.routes, standalonePreviewId) ? standalonePreviewId : "";
     if (!initialFocusHero && typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname)) {
       const requested = new URLSearchParams(window.location.search).get("studioRoute");
       if (requested && Object.hasOwn(workingGraph.routes, requested)) return requested;
     }
+    if (preferences.lastRoute && Object.hasOwn(workingGraph.routes, preferences.lastRoute) && !initialFocusHero &&
+        !workingGraph.routes[preferences.lastRoute].isSyntheticFixture) return preferences.lastRoute;
     if (workingGraph.routes["route-home"]) return "route-home";
     return Object.keys(workingGraph.routes)[0] || "route-home";
   });
+  const initialDocumentId = workingGraph.routes[activeRouteId]?.documentId;
+  const initialRoutePreference = workspaceRoutePreference(preferences, activeRouteId, initialDocumentId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() => {
     if (initialFocusHero && workingGraph.documents["doc-home"]?.nodes["home-hero"]) {
       return "home-hero";
     }
-    return null;
+    return initialDocumentId ? restoreWorkspaceSelection(workingGraph.documents[initialDocumentId], initialRoutePreference?.selection) : null;
   });
   const [bookmarkedNodeIds, setBookmarkedNodeIds] = useState<string[]>(["home-hero"]);
   const [undoStack, setUndoStack] = useState<CommandHistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<CommandHistoryEntry[]>([]);
   const [clipboardNodes, setClipboardNodes] = useState<GraphNode[]>([]);
 
-  const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>("desktop");
+  const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>(initialRoutePreference?.breakpoint ?? "desktop");
   const [comparePane, setComparePane] = useState(false);
   const [showHomeComposition, setShowHomeComposition] = useState(false);
   const [showChangelogComposition, setShowChangelogComposition] = useState(false);
@@ -362,7 +375,8 @@ export function StudioWorkspace({
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
 
-  const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null} | null>(null);
+  const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null;
+    view: Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale"> } | null>(null);
   const preSandboxGraphRef = useRef<SiteGraphDocument | null>(null);
   const [localRecovery, setLocalRecovery] = useState<RecoveryPayload | null>(() => {
     try {
@@ -393,7 +407,10 @@ export function StudioWorkspace({
   useEffect(() => {
     if (standalonePreviewId === null && !workingGraph.routes[activeRouteId]) {
       const firstId = Object.keys(workingGraph.routes)[0];
-      if (firstId) setActiveRouteId(firstId);
+      if (firstId) {
+        setActiveRouteId(firstId);
+        setSelectedNodeId(null);
+      }
     }
   }, [workingGraph.routes, activeRouteId, standalonePreviewId]);
 
@@ -419,8 +436,52 @@ export function StudioWorkspace({
   const [detailId, setDetailId] = useState(() => typeof window === "undefined" ? ""
     : historyPackageId(new URLSearchParams(window.location.search).get("vehicle")) ?? "");
   const [enteredHistoryId, setEnteredHistoryId] = useState("");
-  const [previewScale, setPreviewScale] = useState<"fit" | "actual">("fit");
-  const [desktopWidth, setDesktopWidth] = useState<"fluid" | 1280>("fluid");
+  const [previewScale, setPreviewScale] = useState<"fit" | "actual">(initialRoutePreference?.scale ?? "fit");
+  const [desktopWidth, setDesktopWidth] = useState<"fluid" | 1280>(initialRoutePreference?.desktopWidth ?? "fluid");
+  function persistWorkspaceView(route: RouteManifestEntry, patch: Partial<StudioWorkspaceRoutePreference>) {
+    if (!preferencesKey || workingGraph.isSyntheticSandbox || route.isSyntheticFixture) return;
+    const previous = workspaceRoutePreference(preferencesRef.current, route.id, route.documentId);
+    const preference: StudioWorkspaceRoutePreference = {
+      ...defaultWorkspaceView, selection: [], ...previous, ...patch, documentId: route.documentId,
+    };
+    preferencesRef.current = updateWorkspacePreferences(preferencesRef.current, route.id, preference);
+    try {
+      window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(preferencesRef.current));
+    } catch {
+      // A private or full browser store must not prevent editing.
+    }
+  }
+  function selectWorkspaceNode(nodeId: string | null) {
+    setSelectedNodeId(nodeId);
+    if (!activeRoute || !activeDocument || previewState !== "default") return;
+    const trail = workspaceNodeTrail(activeDocument, nodeId);
+    if (!nodeId || restoreWorkspaceSelection(activeDocument, trail) === nodeId)
+      persistWorkspaceView(activeRoute, { selection: trail });
+  }
+  function openWorkspaceRoute(routeId: string, nodeId?: string) {
+    if (!Object.hasOwn(workingGraph.routes, routeId)) return;
+    const route = workingGraph.routes[routeId];
+    const doc = workingGraph.documents[route.documentId];
+    const remembered = workingGraph.isSyntheticSandbox ? undefined :
+      workspaceRoutePreference(preferencesRef.current, routeId, route.documentId);
+    const view = remembered ?? { breakpoint, desktopWidth, scale: previewScale };
+    const selection = nodeId && doc ? workspaceNodeTrail(doc, nodeId) : remembered?.selection ?? [];
+    const fallback = restoreWorkspaceSelection(doc, selection);
+    setActiveRouteId(routeId);
+    setSelectedNodeId(nodeId && doc && Object.hasOwn(doc.nodes, nodeId) ? nodeId : fallback);
+    setBreakpoint(view.breakpoint);
+    setDesktopWidth(view.desktopWidth);
+    setPreviewScale(view.scale);
+    persistWorkspaceView(route, { ...view, selection: fallback && doc ? workspaceNodeTrail(doc, fallback) : [] });
+  }
+  function changeWorkspaceView(patch: Partial<Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale">>) {
+    if (patch.breakpoint) setBreakpoint(patch.breakpoint);
+    if (patch.desktopWidth) setDesktopWidth(patch.desktopWidth);
+    if (patch.scale) setPreviewScale(patch.scale);
+    if (activeRoute) persistWorkspaceView(activeRoute, {
+      breakpoint, desktopWidth, scale: previewScale, ...patch,
+    });
+  }
   const [reducePreviewMotion, setReducePreviewMotion] = useState(false);
   const [simulateServerContext, setSimulateServerContext] = useState(false);
   const [compareSaved, setCompareSaved] = useState(false);
@@ -715,7 +776,7 @@ export function StudioWorkspace({
   const renderCustom = (route: RouteManifestEntry, source: "active" | "saved", graph: SiteGraphDocument,
     dimensions: StudioHistoryFrame, working = false) => nativeCustomPreview?.({
       route, source, graph, frame: dimensions, working,
-      ...(working ? { selectedNodeId, onSelectNode: setSelectedNodeId } : {}),
+      ...(working ? { selectedNodeId, onSelectNode: selectWorkspaceNode } : {}),
     });
 
   const savedPreviewToolbar = useRef<HTMLElement>(null);
@@ -803,7 +864,12 @@ export function StudioWorkspace({
               setUndoStack(previous?.undo ?? []);
               setRedoStack(previous?.redo ?? []);
               setSelectedNodeId(previous?.selected ?? null);
-              if (previous) setActiveRouteId(previous.route);
+              if (previous) {
+                setActiveRouteId(previous.route);
+                setBreakpoint(previous.view.breakpoint);
+                setDesktopWidth(previous.view.desktopWidth);
+                setPreviewScale(previous.view.scale);
+              }
               preSandboxHistory.current = null;
               onChangeGraph(restored);
               toast.info("Exited synthetic sandbox cleanly.");
@@ -926,7 +992,7 @@ export function StudioWorkspace({
                 size="sm"
                 variant={breakpoint === bp ? "secondary" : "ghost"}
                 className="h-6 px-2 text-[11px]"
-                onClick={() => setBreakpoint(bp)}
+                onClick={() => changeWorkspaceView({ breakpoint: bp })}
                 aria-label={title}
                 aria-pressed={breakpoint === bp}
                 title={title}
@@ -973,11 +1039,8 @@ export function StudioWorkspace({
             selectedNodeId={selectedNodeId}
             bookmarkedNodeIds={bookmarkedNodeIds}
             hasClipboard={clipboardNodes.length > 0}
-            onSelectRoute={(routeId) => {
-              setActiveRouteId(routeId);
-              setSelectedNodeId(null);
-            }}
-            onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+            onSelectRoute={openWorkspaceRoute}
+            onSelectNode={selectWorkspaceNode}
             onToggleBookmark={(nodeId) =>
               setBookmarkedNodeIds((prev) =>
                 prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId],
@@ -1243,7 +1306,7 @@ export function StudioWorkspace({
                   <select className="rounded border border-border bg-background p-1"
                     aria-label="Desktop width"
                     value={desktopWidth}
-                    onChange={event => setDesktopWidth(event.currentTarget.value === "1280" ? 1280 : "fluid")}>
+                    onChange={event => changeWorkspaceView({ desktopWidth: event.currentTarget.value === "1280" ? 1280 : "fluid" })}>
                     <option value="fluid">Fit available space</option>
                     <option value="1280">Fixed 1280 px</option>
                   </select>
@@ -1252,8 +1315,9 @@ export function StudioWorkspace({
                   Preview scale
                   <select
                     className="rounded border border-border bg-background p-1"
+                    aria-label="Preview scale"
                     value={previewScale}
-                    onChange={event => setPreviewScale(event.target.value === "actual" ? "actual" : "fit")}
+                    onChange={event => changeWorkspaceView({ scale: event.currentTarget.value === "actual" ? "actual" : "fit" })}
                   >
                     <option value="fit">Fit</option>
                     <option value="actual">Actual size</option>
@@ -1528,7 +1592,7 @@ export function StudioWorkspace({
                       activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
-                      onSelectNode={(id) => setSelectedNodeId(id)}
+                      onSelectNode={selectWorkspaceNode}
                       simulatedNowMs={simulatedNowMs}
                     />}
                   </div>
@@ -1572,7 +1636,7 @@ export function StudioWorkspace({
                       activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
-                      onSelectNode={(id) => setSelectedNodeId(id)}
+                      onSelectNode={selectWorkspaceNode}
                       simulatedNowMs={simulatedNowMs}
                     />}
                   </div>
@@ -1595,7 +1659,7 @@ export function StudioWorkspace({
                   <button
                     type="button"
                     aria-current={selectedNode ? undefined : "location"}
-                    onClick={() => setSelectedNodeId(null)}
+                    onClick={() => selectWorkspaceNode(null)}
                     className="rounded px-1 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {activeRoute.title || activeRoute.path}
@@ -1607,7 +1671,7 @@ export function StudioWorkspace({
                     <button
                       type="button"
                       aria-current={index === selectionTrail.length - 1 ? "location" : undefined}
-                      onClick={() => setSelectedNodeId(part.id)}
+                      onClick={() => selectWorkspaceNode(part.id)}
                       className="min-w-0 rounded px-1 py-0.5 text-start text-muted-foreground [overflow-wrap:anywhere] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=location]:bg-muted aria-[current=location]:font-medium aria-[current=location]:text-foreground"
                     >
                       {part.name || part.kind}
@@ -1766,7 +1830,7 @@ export function StudioWorkspace({
               document={activeDocument}
               previewState={previewState}
               disabled={Boolean(workingGraph.isSyntheticSandbox)}
-              onSelectNode={setSelectedNodeId}
+              onSelectNode={selectWorkspaceNode}
               onPreviewState={setPreviewState}
               onAddElement={(state, kind) => {
                 if (workingGraph.isSyntheticSandbox) return;
@@ -1838,10 +1902,7 @@ export function StudioWorkspace({
         onOpenChange={setFinderOpen}
         onCloseAutoFocus={restoreFinderFocus}
         graph={workingGraph}
-        onSelectRouteAndNode={(routeId, nodeId) => {
-          setActiveRouteId(routeId);
-          setSelectedNodeId(nodeId);
-        }}
+        onSelectRouteAndNode={(routeId, nodeId) => openWorkspaceRoute(routeId, nodeId ?? undefined)}
       />
 
       <StudioRoutesAndErrorsModal
@@ -1900,6 +1961,7 @@ export function StudioWorkspace({
             };
           });
           setActiveRouteId(routeId);
+          setSelectedNodeId(null);
         }}
         onRenameRoute={(routeId, newPath, keepOldPathAsAlias) => {
           const normalized = newPath.startsWith("/") ? newPath : `/pages/${newPath}`;
@@ -1929,8 +1991,7 @@ export function StudioWorkspace({
         onOpenErrorDocument={(routeId) => {
           const route = workingGraph.routes[routeId];
           if (!route || !workingGraph.documents[route.documentId]) return;
-          setActiveRouteId(routeId);
-          setSelectedNodeId(null);
+          openWorkspaceRoute(routeId);
           setPreviewAudience("anonymous");
           setPreviewState("default");
           setRoutesModalOpen(false);
@@ -1981,7 +2042,8 @@ export function StudioWorkspace({
           if (!fx) return;
           if (!workingGraph.isSyntheticSandbox) {
             preSandboxGraphRef.current = structuredClone(workingGraph);
-            preSandboxHistory.current = {undo: undoStack, redo: redoStack, route: activeRouteId, selected: selectedNodeId};
+            preSandboxHistory.current = {undo: undoStack, redo: redoStack, route: activeRouteId, selected: selectedNodeId,
+              view: { breakpoint, desktopWidth, scale: previewScale } };
           }
           setSandboxRecords(fx.sampleRecords || null);
           setUndoStack([]);
