@@ -66,3 +66,24 @@ test("resetting an authored release count restores the legacy collection limit f
   assert.deepEqual(restored.props, original.props);
   assert.deepEqual(restored.binding, original.binding);
 });
+
+test("legacy count override without a receipt resets from the approved page setting", () => {
+  const cfg = createDefaultPresentationConfig();
+  cfg.pages!.home.listingsLimit = 11;
+  const graph = migratePresentationToGraph(cfg);
+  const feed = graph.documents["doc-home"].nodes["home-listings-collection"];
+  feed.binding = { ...feed.binding!, limit: 6 };
+  feed.props.itemLimit = 6;
+  feed.props.homeReleaseCountAuthored = true;
+  const params = { group: "cards" as const, field: "homeReleaseCount", inheritedReleaseCount: 11 };
+  const invalid = executeSetNativeHomePresentation(graph, { ...params, value: 11 });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.graph, graph);
+  const reset = executeSetNativeHomePresentation(graph, { ...params, value: null });
+  assert.equal(reset.ok, true);
+  const restored = reset.graph.documents["doc-home"].nodes[feed.id];
+  assert.equal(restored.binding?.limit, 11);
+  assert.equal(restored.props.itemLimit, 11);
+  assert.equal(restored.props.homeReleaseCountAuthored, undefined);
+  assert.equal(feed.binding.limit, 6);
+});

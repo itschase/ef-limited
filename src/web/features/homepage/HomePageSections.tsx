@@ -1,3 +1,4 @@
+import { inheritedHomeReleaseCardCount } from "../../../shared/homeReleasePresentation";
 import { applyNativeHomeHero, applyNativeHomeMonitoring, type NativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { homeCommunityInviteOverride, normalizeCommunityInvite } from "../../../shared/platformServer";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
@@ -146,9 +147,7 @@ export function HomePageSections({
   const displayHeroConfig = applyNativeHomeHero(heroConfig, nativePresentation?.hero);
   const telemetrySettings = applyNativeHomeMonitoring(site.monitoring, nativePresentation?.monitoring);
 
-  const recentLimit = releasePresentation?.limit ?? (
-    typeof homePageCopy.listingsLimit === "number" && homePageCopy.listingsLimit > 0
-      ? Math.min(12, Math.round(homePageCopy.listingsLimit)) : 3);
+  const recentLimit = releasePresentation?.limit ?? inheritedHomeReleaseCardCount(homePageCopy.listingsLimit);
   const releaseBadge = releasePresentation?.copy?.sectionBadge ?? homePageCopy.sectionBadge;
   const releaseTitle = releasePresentation?.copy?.sectionTitle ?? homePageCopy.sectionTitle;
   const releaseSubtitle = releasePresentation?.copy?.sectionSubtitle ?? homePageCopy.sectionSubtitle;

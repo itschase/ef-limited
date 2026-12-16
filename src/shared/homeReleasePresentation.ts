@@ -168,6 +168,11 @@ export function getHomeReleaseCardTemplate(graph: SiteGraphDocument): GraphNode 
       heading.slotOverrides?.default?.mode === "blank" || feed.slotOverrides?.itemTemplate?.mode === "blank") return;
   return card;
 }
+/** The native legacy page setting may allow more cards than a Studio override. */
+export function inheritedHomeReleaseCardCount(limit: unknown): number {
+  return typeof limit === "number" && limit > 0 ? Math.min(12, Math.round(limit)) : 3;
+}
+
 export function getHomeReleaseCardCountOverride(graph: SiteGraphDocument): number | undefined {
   if (!getHomeReleaseCardTemplate(graph)) return;
   return readLimit(graph.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_COLLECTION]);

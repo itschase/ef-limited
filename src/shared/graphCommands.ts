@@ -1169,6 +1169,7 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
   field: string;
   value: string | number | null;
   selectedNodeId?: string | null;
+  inheritedReleaseCount?: number;
 }): CommandResult {
   const { group, field, value, selectedNodeId = null } = params;
   if (!Object.hasOwn(nativeHomeFields, group) || !(nativeHomeFields[group] as readonly string[]).includes(field)) {
@@ -1208,6 +1209,12 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
         if (typeof inherited.bindingLimit === "number") target.binding.limit = inherited.bindingLimit;
         else delete target.binding.limit;
       }
+      else if (typeof params.inheritedReleaseCount === "number" && Number.isInteger(params.inheritedReleaseCount) &&
+          params.inheritedReleaseCount >= 0 && params.inheritedReleaseCount <= 12) {
+        // Older Studio drafts set a limit without recording the pre-edit binding.
+        target.props.itemLimit = params.inheritedReleaseCount;
+        target.binding = { ...feed.binding, limit: params.inheritedReleaseCount };
+      }
       delete target.props.homeReleaseInheritedCount;
       delete target.props.homeReleaseCountAuthored;
     } else {
@@ -1221,7 +1228,7 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
       target.props.itemLimit = value;
       target.binding = { ...feed.binding, limit: value };
     }
-    return makeCommandResult("Edit Home release count", HOME_RELEASE_DOCUMENT, graph, next,
+    return makeCommandResult(value === null ? "Restore inherited Home release card count" : "Set Home release card count", HOME_RELEASE_DOCUMENT, graph, next,
       [feed.id], [HOME_RELEASE_DOCUMENT], selectedNodeId, selectedNodeId);
   }
   const prop = group === "cards" ? undefined : nativeHomePresentationAnchors[group].prop;

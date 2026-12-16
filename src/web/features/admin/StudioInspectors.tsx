@@ -1037,22 +1037,20 @@ export function StudioInspectors({
                   <Badge variant="outline" className="text-[9px]">v{PROVIDER_CAPABILITY_REGISTRY[node.binding.providerId]?.version || 1}</Badge>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor={`${uid}-limit`} className="text-[10px]">
-                      {isHomeReleaseCollection ? "Home cards (1-10)" : "Items Limit (1–48)"}
-                    </Label>
-                    <Input id={`${uid}-limit`} type="number" min={1} max={isHomeReleaseCollection ? 10 : 48}
-                      className="h-7 text-xs" value={node.binding.limit ?? 3}
-                      onChange={(e) => {
-                        const limit = Math.max(1, Math.min(isHomeReleaseCollection ? 10 : 48, Math.round(Number(e.target.value) || 3)));
-                        onUpdateNode({
-                          nodeId: node.id,
-                          patchProps: isHomeReleaseCollection ? { itemLimit: limit, homeReleaseCountAuthored: true } : undefined,
-                          patchFields: { binding: { ...node.binding!, limit } },
-                        });
-                      }}
-                    />
-                  </div>
+                  {isHomeReleaseCollection ? (
+                    <p className="text-[10px] text-muted-foreground">Set the live Home count in Home release card appearance.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      <Label htmlFor={uid + "-limit"} className="text-[10px]">Items Limit (1-48)</Label>
+                      <Input id={uid + "-limit"} type="number" min={1} max={48}
+                        className="h-7 text-xs" value={node.binding.limit ?? 3}
+                        onChange={event => {
+                          const limit = Math.max(1, Math.min(48, Math.round(Number(event.target.value) || 3)));
+                          onUpdateNode({ nodeId: node.id, patchFields: { binding: { ...node.binding!, limit } } });
+                        }}
+                      />
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <Label htmlFor={`${uid}-sort`} className="text-[10px]">Sort Field</Label>
                     <Select

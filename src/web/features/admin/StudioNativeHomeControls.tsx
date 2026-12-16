@@ -76,8 +76,9 @@ function OverrideField({ id, field, current, effective, onCommit }: {
   );
 }
 
-export function StudioNativeHomeControls({ group, values, onEdit }: {
+export function StudioNativeHomeControls({ group, values, inheritedReleaseCount, onEdit }: {
   group: HomeControlGroup; values: Readonly<Record<string, unknown>>;
+  inheritedReleaseCount?: number;
   onEdit: (key: string, value: string | number | null) => void;
 }) {
   const uid = useId();
@@ -90,6 +91,23 @@ export function StudioNativeHomeControls({ group, values, onEdit }: {
         <legend className="sr-only">{title} settings</legend>
         <p className="text-xs font-medium text-foreground">Publishes here</p>
         <p className="text-xs text-muted-foreground">{help}</p>
+        {group === "cards" && inheritedReleaseCount !== undefined && (
+          <div className="grid gap-1 text-xs">
+            <label htmlFor={uid + "-release-count"}>Home release card count</label>
+            <select id={uid + "-release-count"} aria-describedby={uid + "-release-count-help"}
+              value={typeof values.homeReleaseCount === "number" ? values.homeReleaseCount : ""}
+              onChange={event => onEdit("homeReleaseCount", event.currentTarget.value ? Number(event.currentTarget.value) : null)}
+              className="w-full rounded-md border border-input bg-background px-2 py-1.5">
+              <option value="">Inherit page setting ({inheritedReleaseCount})</option>
+              {Array.from({ length: 10 }, (_, index) => index + 1).map(count =>
+                <option key={count} value={count}>{count}</option>)}
+            </select>
+            <p id={uid + "-release-count-help"} className="text-muted-foreground">
+              Maximum shown: {typeof values.homeReleaseCount === "number" ? values.homeReleaseCount : inheritedReleaseCount}.
+              Actual count depends on the available releases.
+            </p>
+          </div>
+        )}
         {fields.map(field => (
           <OverrideField key={field.key + ":" + String(values[field.key] ?? "")} id={uid + "-" + field.key}
             field={field} current={values[field.key]} effective={effective?.[field.key]} onCommit={value => onEdit(field.key, value)} />

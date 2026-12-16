@@ -75,7 +75,7 @@ import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
 import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
 import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
 import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
-import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
+import { getHomeReleaseCardCountOverride, inheritedHomeReleaseCardCount, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { HOME_MONITORING_CODEC } from "../../../shared/homeMonitoringNodes";
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder, resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
 import type { HomePageContentConfig } from "../../../shared/presentation";
@@ -1884,8 +1884,10 @@ export function StudioWorkspace({
             return (
               <div key={group} className="grid min-w-0 gap-2">
                 <StudioNativeHomeControls group={group} values={{ ...values }}
+                  inheritedReleaseCount={group === "cards" && nativeHomePage ? inheritedHomeReleaseCardCount(nativeHomePage.listingsLimit) : undefined}
                   onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
                     group, field, value, selectedNodeId,
+                    inheritedReleaseCount: nativeHomePage ? inheritedHomeReleaseCardCount(nativeHomePage.listingsLimit) : undefined,
                   }))} />
                 {group === "monitoring" && (
                   <StudioMonitoringInstances instances={monitoring?.instances}
