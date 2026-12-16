@@ -27,6 +27,8 @@ test("native custom resolution respects canonical graph ownership and protects a
   assert.equal(render({path:"/pages/unknown"}).kind,"missing");
   assert.equal(render({graph:undefined}).kind,"legacy");
   assert.equal(render({legacySnapshot:true,requestedRouteId:routeId}).kind,"legacy");
+  assert.equal(render({legacyCustomRouteIds:[routeId]}).kind,"legacy");
+  assert.equal(render({legacyCustomRouteIds:[routeId], pages:[{ ...legacy, id:"unrelated" }]}).kind,"missing");
   assert.equal(render({graph:undefined,requestedRouteId:"route-custom-other"}).kind,"missing");
   route.enabled = false;
   assert.equal(render().kind,"missing");
@@ -35,6 +37,7 @@ test("native custom resolution respects canonical graph ownership and protects a
   route.minAudience = "member";
   assert.equal(render().kind,"missing");
   assert.equal(render({audience:"member"}).kind,"graph");
+  assert.equal(render({legacyCustomRouteIds:[routeId]}).kind,"missing");
   graph.documents[route.documentId].routeId = "route-other";
   assert.equal(render({audience:"member"}).kind,"missing");
 });

@@ -39,7 +39,8 @@ import {
 import { cn, formatLocalDateTime } from "@/lib/utils";
 import { DEFAULT_WIDGET_TEMPLATE, normalizeWidgetTemplateConfig } from "../../../shared/presentation";
 import { useAuthActions, useSession } from "@/features/auth/useAuthActions";
-import { AppShell } from "@/components/layout/AppShell";
+import { AppShell, HistorySignInGate, WorkspacePageBody } from "@/components/layout/AppShell";
+import { useViewPreferences } from "@/components/layout/InterfaceTools";
 import { WidgetPreviewCard } from "@/components/discord/DiscordMessagePreview";
 import { galleryPreviewRequest, resolveWidgetPreviewArtwork } from "../../../shared/galleryPreview";
 import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
@@ -1057,9 +1058,10 @@ function ServerConfigPanel({
   );
 }
 
-function InviteWithSetupMessages({ server, options }: {
+function InviteWithSetupMessages({ server, options, readOnly }: {
   server: ManagedServer;
   options: NonNullable<DashboardServersResponse["setupOptions"]>;
+  readOnly?: boolean;
 }) {
   const disclosureId = useId();
   const consent = useMutation({
@@ -1090,14 +1092,28 @@ function InviteWithSetupMessages({ server, options }: {
         </Tooltip>
       </TooltipProvider>
       <span id={disclosureId + "-details"} className="sr-only">The bot may send you {messages}.</span>
-      <Button variant="secondary" size="sm" aria-describedby={disclosureId + " " + disclosureId + "-details"} disabled={consent.isPending} onClick={() => consent.mutate()}>
+      <Button variant="secondary" size="sm" aria-describedby={disclosureId + " " + disclosureId + "-details"} disabled={consent.isPending} aria-disabled={readOnly || undefined} onClick={readOnly ? undefined : () => consent.mutate()}>
         {consent.isPending ? "Opening Discord…" : "Invite Bot"}
       </Button>
     </div>
   );
 }
 
-export function DashboardPage() {
+function DashboardStudioShell(props: React.ComponentProps<typeof WorkspacePageBody>) {
+  const view = useViewPreferences();
+  return <div data-density={view.density} className="workspace-shell flex min-h-screen bg-background text-foreground">
+    <WorkspacePageBody {...props} width={view.width} />
+  </div>;
+}
+
+type DashboardStudioPreview = {
+  layout?: ReturnType<typeof sanitizeDashboardSummaryLayout>;
+  onSelectSummary?: () => void;
+};
+
+export function DashboardPage({ studioPreview }: { studioPreview?: DashboardStudioPreview } = {}) {
+  const readOnly = Boolean(studioPreview);
+  const Shell = readOnly ? DashboardStudioShell : AppShell;
   const siteCopy = useSiteContent();
   const queryClient = useQueryClient();
   const { startLogin, isLoggingIn } = useAuthActions();
@@ -1107,10 +1123,11 @@ export function DashboardPage() {
     "all" | "active" | "setup_required" | "not_installed"
   >("all");
   const path = useLocation({ select: location => location.pathname });
-  const requested = serverFromPath(path);
+  const requested = readOnly ? null : serverFromPath(path);
   const [expandedGuildId, setExpandedGuildId] = useState<string | null>(requested ?? null);
   const targetCard = useRef<HTMLDivElement>(null);
-  const dashboardKey = ["dashboard-servers", session?.user?.id];
+  const studioAuthorized = session?.user?.isAdmin === true;
+  const dashboardKey = [readOnly ? "studio-dashboard-servers" : "dashboard-servers", session?.user?.id];
 
   useEffect(() => {
     setExpandedGuildId(requested ?? null);
@@ -1120,7 +1137,7 @@ export function DashboardPage() {
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: dashboardKey,
-    enabled: !!session?.user,
+    enabled: !!session?.user && (!readOnly || studioAuthorized),
     queryFn: () => apiFetch<DashboardServersResponse>("/api/dashboard/servers"),
   });
 
@@ -1170,8 +1187,10 @@ export function DashboardPage() {
     }
   };
 
+  if (readOnly && !studioAuthorized) return <HistorySignInGate />;
+
   return (
-    <AppShell
+    <Shell
       title={siteCopy.dashboardHeading}
       titleAvatar={
         session?.user ? (
@@ -1190,7 +1209,8 @@ export function DashboardPage() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => void refreshLive()}
+            aria-disabled={readOnly || undefined}
+            onClick={readOnly ? undefined : () => void refreshLive()}
             disabled={isFetching || isLoggingIn}
           >
             <RefreshCw
@@ -1205,14 +1225,15 @@ export function DashboardPage() {
         <Card className="mb-4 space-y-3 p-4 text-sm" role="status">
           <p>{target ? "Everfall Limited Watcher is not installed on this server." :
             "This server isn't available to your current Discord account. Check your account and Manage Server permission."}</p>
-          <Button variant="outline" size="sm" disabled={isLoggingIn} onClick={() => void startLogin({ refresh: true })}>
+          <Button variant="outline" size="sm" disabled={isLoggingIn} onClick={readOnly ? undefined : () => void startLogin({ refresh: true })}>
             Re-sync Discord permissions
           </Button>
         </Card>
       )}
       <DashboardServerSummary counts={counts}
         layout={!requested && session?.user && !isError && servers.length
-          ? sanitizeDashboardSummaryLayout(data?.summaryLayout) : undefined} />
+          ? (studioPreview ? studioPreview.layout : sanitizeDashboardSummaryLayout(data?.summaryLayout)) : undefined}
+        previewSelection={studioPreview?.onSelectSummary} />
 
       {/* Filter & Search Bar */}
       <div className="mb-5 flex flex-col gap-3 @3xl/main:flex-row @3xl/main:items-center @3xl/main:justify-between">
@@ -1254,7 +1275,8 @@ export function DashboardPage() {
             variant="secondary"
             size="sm"
             className="mt-4"
-            onClick={() => void refetch()}
+            aria-disabled={readOnly || undefined}
+            onClick={readOnly ? undefined : () => void refetch()}
           >
             Retry
           </Button>
@@ -1271,7 +1293,8 @@ export function DashboardPage() {
               variant="outline"
               size="sm"
               className="mt-4"
-              onClick={() => void startLogin({ refresh: true })}
+              aria-disabled={readOnly || undefined}
+              onClick={readOnly ? undefined : () => void startLogin({ refresh: true })}
             >
               Re-sync Discord Permissions
             </Button>
@@ -1354,7 +1377,8 @@ export function DashboardPage() {
                       <Button
                         variant={isExpanded ? "outline" : "secondary"}
                         size="sm"
-                        onClick={() =>
+                        aria-disabled={readOnly || undefined}
+                        onClick={readOnly ? undefined : () =>
                           setExpandedGuildId((curr) =>
                             curr === server.id ? null : server.id,
                           )
@@ -1368,11 +1392,12 @@ export function DashboardPage() {
                         )}
                       </Button>
                     ) : data?.setupOptions?.welcome || data?.setupOptions?.reminder ? (
-                      <InviteWithSetupMessages server={server} options={data.setupOptions} />
+                      <InviteWithSetupMessages server={server} options={data.setupOptions} readOnly={readOnly} />
                     ) : (
                       <Button variant="secondary" size="sm" asChild>
                         <a
-                          href={server.inviteUrl}
+                          aria-disabled={readOnly || undefined}
+                          href={readOnly ? undefined : server.inviteUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                         >
@@ -1421,7 +1446,7 @@ export function DashboardPage() {
         </code>{" "}
         inside Discord, or deploy widgets directly from any server panel above.
       </div>
-    </AppShell>
+    </Shell>
   );
 }
 import { NotificationRoleControl } from "@/components/common/NotificationRoleControl";

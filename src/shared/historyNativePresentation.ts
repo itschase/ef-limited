@@ -3,7 +3,7 @@ import { readNativeReleaseSlots, releaseBadgeSlots, releaseMetadataSlots } from 
 
 export const HISTORY_BROWSE_DOC = "doc-history";
 export const HISTORY_DETAIL_DOC = "doc-history-detail";
-const browseCardTemplate = "history-listings-item-template";
+export const HISTORY_BROWSE_CARD_TEMPLATE = "history-listings-item-template";
 type Descriptor = { prop: string; label: string } & (
   | { type: "text"; allowEmpty?: boolean }
   | { type: "boolean" }
@@ -18,7 +18,7 @@ const browse = {
     text("soldOutLabel","Sold Out filter"), text("searchPlaceholder","Search placeholder"), text("staleInStockLabel","Unavailable live stock filter")),
   "history-collection": rule("collection", null, "root", text("previousPageLabel","Previous page label"), text("nextPageLabel","Next page label"), text("staleInStockEmptyText","Saved archive stock notice"),
     { prop: "historyGridGap", label: "Archive card spacing", type: "choice", choices: ["tight", "roomy"] }),
-  [browseCardTemplate]: rule("release_card", "history-collection", "itemTemplate",
+  [HISTORY_BROWSE_CARD_TEMPLATE]: rule("release_card", "history-collection", "itemTemplate",
     { prop: "historyCardBadgePlacement", label: "Status badge placement", type: "choice", choices: releaseBadgeSlots },
     { prop: "historyCardMetadataPlacement", label: "Metadata and specs placement", type: "choice", choices: releaseMetadataSlots }),
   "history-empty-copy": rule("text","history-collection","empty",text("text","No results message")),
@@ -134,7 +134,7 @@ function findDocument(source: string | undefined, graph: SiteGraphDocument | und
 function visibleNode(doc: PageGraphDocument | undefined, id: string): GraphNode | undefined {
   const node = doc?.nodes?.[id];
   if (!doc || !node || node.id !== id || !matches(doc.id,node) || !hasPublicAudience(node) || blank(node)) return;
-  if (id === browseCardTemplate && doc.nodes["history-collection"]?.slotOverrides?.itemTemplate?.mode === "blank") return;
+  if (id === HISTORY_BROWSE_CARD_TEMPLATE && doc.nodes["history-collection"]?.slotOverrides?.itemTemplate?.mode === "blank") return;
   return (node.parentId ? visibleNode(doc,node.parentId) : doc.rootNodeIds.includes(id)) ? node : undefined;
 }
 
@@ -167,8 +167,8 @@ export function resolveHistoryNativePresentation(source: string | undefined, gra
   return {
     browse,
     cardSlots: readNativeReleaseSlots({
-      badge: browse(browseCardTemplate, "historyCardBadgePlacement"),
-      metadata: browse(browseCardTemplate, "historyCardMetadataPlacement"),
+      badge: browse(HISTORY_BROWSE_CARD_TEMPLATE, "historyCardBadgePlacement"),
+      metadata: browse(HISTORY_BROWSE_CARD_TEMPLATE, "historyCardMetadataPlacement"),
     }),
     detail: readDetail,
     galleryStyle: {

@@ -23,8 +23,11 @@ export function PublishImpactReview({ impact }: { impact?: PublicationGraphImpac
               {route.nonPublishedChanges > 0 && <div className="flex gap-1 font-medium text-foreground"><dt>Draft only</dt><dd>{route.nonPublishedChanges}</dd></div>}
               {route.unverifiedChanges > 0 && <div className="flex gap-1"><dt>Not verified</dt><dd>{route.unverifiedChanges}</dd></div>}
             </dl>
-            {route.examples.length > 0 && (
-              <p className="break-words text-xs text-muted-foreground">Examples to review: {route.examples.join(", ")}</p>
+            {route.examples.includes("legacyCustomRenderer") && (
+              <p className="text-xs text-muted-foreground">This publication would switch this existing custom page from its original layout. Compare it with the live page before publishing.</p>
+            )}
+            {route.examples.some(example => example !== "legacyCustomRenderer") && (
+              <p className="break-words text-xs text-muted-foreground">Examples to review: {route.examples.filter(example => example !== "legacyCustomRenderer").join(", ")}</p>
             )}
           </li>
         ))}

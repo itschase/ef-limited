@@ -7,7 +7,7 @@ export function StudioDashboardSummary({ layout, onChange }: { layout?: Dashboar
   const id = useId();
   return <StudioInspectorDisclosure disclosureId="dashboard-summary" className="min-w-0 rounded-lg border border-border bg-card p-2.5">
     <summary className="cursor-pointer text-xs font-semibold">Dashboard summary</summary>
-    <p id={id + "-help"} className="my-2 text-xs text-muted-foreground">Sample counts only. Changes affect the summary layout, not server settings or access.</p>
+    <p id={id + "-help"} className="my-2 text-xs text-muted-foreground">The sample below shows placement. Use your Server Manager preview to see the layout with your authorized server list. Changes do not affect server settings or access.</p>
     <label htmlFor={id} className="text-xs">Dashboard summary layout</label>
     <select id={id} aria-describedby={id + "-help"} value={layout ?? ""} className="my-2 block min-h-8 w-full rounded border border-border bg-background px-2 text-xs"
       onChange={event => onChange(event.currentTarget.value === "stacked" ? "stacked" : event.currentTarget.value === "setup-first" ? "setup-first" : null)}>

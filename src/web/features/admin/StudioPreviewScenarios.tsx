@@ -41,6 +41,7 @@ export function getStudioPreviewScenarios(routeKey?: string): readonly StudioPre
     case "changelog":
       return [visitor, member];
     case "dashboard":
+      return [visitor, { id: "actual", label: "My Server Manager view", audience: "admin", state: "default" }];
     case "server_settings":
       return [member, denied];
     default:
@@ -65,7 +66,7 @@ export function StudioPreviewScenarios({
       <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         Preview scenarios
       </summary>
-      <p className="mt-2 text-muted-foreground">Simulates a role and state without editing the page or changing access.</p>
+      <p className="mt-2 text-muted-foreground">{routeKey === "dashboard" ? "Choose the signed-out gate or your own authorized server list. Preview cannot manage servers." : "Simulates a role and state without editing the page or changing access."}</p>
       <div aria-label="Preview scenarios" className="mt-2 flex flex-wrap gap-1" role="group">
         {options.map((scenario) => {
           const selected = scenario.audience === currentAudience && scenario.state === currentState;

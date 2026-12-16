@@ -1,5 +1,5 @@
 import { useSitePresentation } from "@/lib/useSiteContent";
-import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
+import { HISTORY_BROWSE_CARD_TEMPLATE, resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { projectStudioFeatureListings } from "../../../shared/studioFeaturePreviewData";
 import { normalizeHistorySearch } from "../../../shared/historySearch";
@@ -305,6 +305,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
             <div className="grid gap-6 sm:grid-cols-2">
               {projectListings(archive.listings).map(item => (
                 <VehicleCard key={item.id} listing={item} releaseSlots={history.cardSlots}
+                  studioSelection={mark(HISTORY_BROWSE_CARD_TEMPLATE)}
                   onInspect={openInspect} previewMode={Boolean(studio)} />
               ))}
             </div>
@@ -391,6 +392,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
                 key={item.id}
                 listing={item}
                 releaseSlots={history.cardSlots}
+                studioSelection={mark(HISTORY_BROWSE_CARD_TEMPLATE)}
                 onInspect={openInspect}
                 previewMode={Boolean(studio)}
                 showMemberPrice={!studio || isAuthenticated}

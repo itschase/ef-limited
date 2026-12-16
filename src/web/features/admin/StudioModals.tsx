@@ -1,3 +1,4 @@
+import { studioRouteCoverage } from "../../../shared/studioPreviewMode";
 import { canDuplicateStudioRoute } from "../../../shared/graphCommands";
 import type { RecoveryEntry } from "../../../shared/studioRecovery";
 import { StudioErrorLayouts } from "./StudioErrorLayouts";
@@ -137,6 +138,14 @@ export function StudioCommandFinderModal({
 }
 
 
+
+const studioRouteCoverageLabels = {
+  native: "Native preview available",
+  "workspace-body": "Native content preview (read-only)",
+  custom: "Custom page preview available",
+  structure: "Structure only",
+  unavailable: "No visitor preview",
+} as const;
 
 export function StudioRoutesAndErrorsModal({
   open,
@@ -322,6 +331,7 @@ export function StudioRoutesAndErrorsModal({
         {/* Existing Routes Shell & Audience Controls */}
         <div className="space-y-1.5 text-xs">
           <div className="font-semibold text-white">Route Inventory ({Object.keys(graph.routes).length})</div>
+          <p className="text-muted-foreground">A listed route is not necessarily an editable native page. Preview coverage does not certify publication parity.</p>
           <div className="max-h-48 space-y-1.5 overflow-y-auto thin-scrollbar pr-1">
             {Object.values(graph.routes)
               .sort((a, b) => a.order - b.order)
@@ -331,6 +341,7 @@ export function StudioRoutesAndErrorsModal({
                     <div className="font-mono text-zinc-100">{route.path}</div>
                     <div className="text-[10px] text-muted-foreground">
                       Min Role: {route.minAudience} · Aliases: {route.aliases.length}
+                      <span className="block">{studioRouteCoverageLabels[studioRouteCoverage(graph, route)]}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

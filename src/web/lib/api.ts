@@ -281,6 +281,7 @@ export interface PublicPresentationResponse {
   hero?: HeroConfig;
   pages?: SitePagesConfig;
   graph?: import("../../shared/pageGraph").SiteGraphDocument;
+  legacyCustomRouteIds?: string[];
 }
 
 export interface HistoryResponse extends SavedArchiveState {
@@ -699,7 +700,7 @@ export interface AdminEmojisResponse {
 }
 
 export interface PresentationBundleResponse {
-  activeBundle?: Pick<PresentationConfigBundle, "hero" | "pages" | "graph"> &
+  activeBundle?: Pick<PresentationConfigBundle, "hero" | "pages" | "graph" | "legacyCustomRouteIds"> &
     Partial<Pick<PresentationConfigBundle, "announcements" | "widgetDefault">>;
   packagedVersion?: number;
   publication?: {

@@ -340,7 +340,7 @@ test("long About copy and custom page bodies survive draft save, publish, and re
   assert.equal(published?.pages.site.customPages[0]?.sections[0]?.body, narrative);
 });
 
-async function graphFixture() {
+async function graphFixture(activate = false) {
   const { bucket } = storage();
   const env = { MEDIA_BUCKET: bucket };
   const { migratePresentationToGraph } = await import("../graphMigration");
@@ -348,6 +348,7 @@ async function graphFixture() {
   const { state } = await ensureSiteState(env, async () => bundle);
   const draftGraph = migratePresentationToGraph(bundle);
   draftGraph.documentRevision++;
+  if (activate) draftGraph.documents['doc-about'].nodes['about-header'].name = 'Fixture: authored navigator label';
   return { state, env, draftGraph };
 }
 
@@ -497,7 +498,7 @@ test("collection returns anonymous records with no member price or writes", asyn
 
 
 test("live restore preserves newer legacy and graph drafts", async () => {
-  const { state, env, draftGraph } = await graphFixture();
+  const { state, env, draftGraph } = await graphFixture(true);
   const graph = await saveSiteDraft(env, state.revision, { graph: draftGraph });
   const published = await publishSite(env, graph.revision);
   assert.ok(published.published.graph);
@@ -1373,7 +1374,7 @@ test("Home empty archive copy publishes only after activation and rolls back wit
     "Fixture: the next draft");
 });
 test("publication review distinguishes equivalent Home monitoring adoption from a visible move", async () => {
-  const { state, env, draftGraph } = await graphFixture();
+  const { state, env, draftGraph } = await graphFixture(true);
   const { executeAdoptNativeHomeMonitoringDefaults, executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
   const { publicSiteView, reviewPublicationGraphImpact } = await import("../../publicSitePublication");
   const seed = await saveSiteDraft(env, state.revision, { graph: draftGraph });
@@ -1436,6 +1437,29 @@ test("native footer impact counts only independently verified consumers, retaini
   assert.equal(malformed.filter(row => row.projectedChanges).length, 0);
   assert.deepEqual(malformed.find(row => row.routeId === "shared")?.examples, ["shells"]);
 });
+test("native History card slot edits remain private until publication and roll back without affecting site copy", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeUpdateNode } = await import("../graphCommands");
+  const { HISTORY_BROWSE_DOC, HISTORY_BROWSE_CARD_TEMPLATE, historyNativeMarker, resolveHistoryNativePresentation } = await import("../historyNativePresentation");
+  const { publicSiteView } = await import("../../publicSitePublication");
+  const original = publicSiteView(state.published);
+  const edit = executeUpdateNode(draftGraph, {
+    documentId: HISTORY_BROWSE_DOC, nodeId: HISTORY_BROWSE_CARD_TEMPLATE,
+    patchProps: { historyCardBadgePlacement: "after-title", [historyNativeMarker("historyCardBadgePlacement")]: true },
+  });
+  assert.ok(edit.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: edit.graph });
+  assert.deepEqual(publicSiteView((await readPublishedSite(env))!), original);
+  const published = await publishSite(env, saved.revision);
+  const next = publicSiteView(published.published);
+  assert.equal(resolveHistoryNativePresentation("published", next.graph).cardSlots?.badge, "after-title");
+  assert.deepEqual(next.pages, original.pages);
+  const restored = await publishSite(env, published.revision, state.active.id);
+  const old = publicSiteView(restored.published);
+  assert.deepEqual(old.graph, original.graph);
+  assert.deepEqual(old.pages, original.pages);
+});
+
 test("native History canvas field uses the same search copy before and after explicit publication", async () => {
   const { state, env, draftGraph } = await graphFixture();
   const { executeUpdateNode } = await import("../graphCommands");
@@ -1544,7 +1568,7 @@ test("R17 Home and Features framing are independent across active revisions and 
 });
 
 test("R21 interrupted rollback to a graphless revision preserves active and newer draft", async () => {
-  const { env, state, draftGraph } = await graphFixture();
+  const { env, state, draftGraph } = await graphFixture(true);
   const baseline = await readPublishedSite(env);
   assert.ok(baseline);
   assert.equal(baseline.graph, undefined);
@@ -1581,7 +1605,7 @@ test("R21 interrupted rollback to a graphless revision preserves active and newe
 });
 
 test("R21 saved legacy and active graph are separate editor sources", async () => {
-  const { env, state, draftGraph } = await graphFixture();
+  const { env, state, draftGraph } = await graphFixture(true);
   const graphDraft = await saveSiteDraft(env, state.revision, { graph: draftGraph });
   const active = await publishSite(env, graphDraft.revision);
 
@@ -1600,7 +1624,7 @@ test("R21 saved legacy and active graph are separate editor sources", async () =
 
 test("R22 reviewed Home and hero publish is scoped, revision-bound, and reversible", async () => {
   const { prepareScopedHomePublish, publishScopedHome } = await import("../../publicSitePublication");
-  const { env, state, draftGraph } = await graphFixture();
+  const { env, state, draftGraph } = await graphFixture(true);
   const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
   const baseline = await publishSite(env, anchored.revision);
   const home = { ...baseline.draft.pages.home, sectionTitle: "Reviewed Home", sectionSubtitle: "" };
@@ -1646,7 +1670,7 @@ test("R22 reviewed Home and hero publish is scoped, revision-bound, and reversib
 
 test("R22 Home review refuses a saved Home graph edit or no effective Home changes", async () => {
   const { prepareScopedHomePublish } = await import("../../publicSitePublication");
-  const { env, state, draftGraph } = await graphFixture();
+  const { env, state, draftGraph } = await graphFixture(true);
   const staged = await saveSiteDraft(env, state.revision, { graph: draftGraph });
   const baseline = await publishSite(env, staged.revision);
   await assert.rejects(() => prepareScopedHomePublish(baseline), /no saved Home or Hero changes/i);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
-import { readSiteState, ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView } from "../../publicSitePublication";
+import { readSiteState, ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView, editorBundle } from "../../publicSitePublication";
 import { handleApiRequest } from "../../api";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
@@ -209,4 +209,83 @@ test("Changelog Studio heading override reviews, publishes, and rolls back only 
   assert.equal(JSON.stringify(payload).includes("Private fixture diagnostic"), false);
   const rolledBack = await publishSite(env, activated.revision, state.active.id);
   assert.equal(publicSiteView(rolledBack.published).pages.site.changelogHeading, baseline);
+});
+test("unchanged first Studio publication keeps native legacy custom routes on their original renderer", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  bundle.pages!.site.customPages = [{ id: "fixture", slug: "fixture", title: "Fixture",
+    description: "Existing route", enabled: true, sections: [] }];
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const migrated = migratePresentationToGraph(state.published);
+  migrated.documentRevision++;
+  const saved = await saveSiteDraft(env, state.revision, { graph: migrated });
+  assert.deepEqual(reviewPublicationGraphImpact(saved), { routes: [], truncated: false });
+  const published = await publishSite(env, saved.revision);
+  const active = publicSiteView(published.published);
+  assert.deepEqual(active.pages, publicSiteView(state.published).pages);
+  assert.equal(active.graph, undefined);
+});
+
+test("first Studio publication still activates a deliberately edited migration graph", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const graph = migratePresentationToGraph(state.published);
+  const changed = executeSetNativeHomePresentation(graph, { group: "hero", field: "badgeText", value: "Deliberate edit" });
+  assert.ok(changed.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: changed.graph });
+  const published = await publishSite(env, saved.revision);
+  assert.ok(published.published.graph);
+  assert.match(JSON.stringify(published.published.graph), /Deliberate edit/);
+});
+
+test("mixed first publication retains only untouched legacy layouts, even after rollback and a newer private draft", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  bundle.pages!.site.customPages = [{ id: "fixture", slug: "fixture", title: "Fixture",
+    description: "Existing route", enabled: true, sections: [] }];
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const graph = migratePresentationToGraph(state.published);
+  const change = executeSetNativeHomePresentation(graph, { group: "hero", field: "badgeText", value: "Home edit" });
+  assert.ok(change.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: change.graph });
+  const routes = reviewPublicationGraphImpact(saved)?.routes ?? [];
+  assert.ok(routes.some(route => route.path === "/" && route.projectedChanges > 0));
+  assert.equal(routes.find(route => route.path === "/pages/fixture"), undefined);
+  assert.equal((await readPublishedSite(env))?.graph, undefined);
+  assert.deepEqual(editorBundle(saved).legacyCustomRouteIds, ["route-custom-fixture"]);
+  const first = await publishSite(env, saved.revision);
+  assert.deepEqual(publicSiteView(first.published).legacyCustomRouteIds, ["route-custom-fixture"]);
+  assert.ok(publicSiteView(first.published).graph?.routes["route-custom-fixture"]);
+  assert.deepEqual(publicSiteView(first.published).pages.site.customPages, state.published.pages.site.customPages);
+  const legacyEditPages = structuredClone(first.draft.pages);
+  legacyEditPages.site.customPages[0].description = "Still native after editing legacy page fields";
+  const legacyDraft = await saveSiteDraft(env, first.revision, { pages: { site: legacyEditPages.site } });
+  assert.deepEqual(editorBundle(legacyDraft).legacyCustomRouteIds, ["route-custom-fixture"]);
+  const legacyEdit = await publishSite(env, legacyDraft.revision);
+  assert.deepEqual(legacyEdit.published.legacyCustomRouteIds, ["route-custom-fixture"]);
+  assert.equal(legacyEdit.published.pages.site.customPages[0].description, "Still native after editing legacy page fields");
+  const next = structuredClone(legacyEdit.published.graph!);
+  next.documents["doc-custom-fixture"].nodes["custom-fixture-title"].props.text = "Edited in Studio";
+  const nextDraft = await saveSiteDraft(env, legacyEdit.revision, { graph: next });
+  assert.equal(editorBundle(nextDraft).legacyCustomRouteIds, undefined);
+  assert.ok(reviewPublicationGraphImpact(nextDraft)?.routes.some(route =>
+    route.path === "/pages/fixture" && route.examples.includes("legacyCustomRenderer")));
+  // A client-supplied top-level field cannot control the active renderer.
+  const forgedDraft = await saveSiteDraft(env, nextDraft.revision, {
+    graph: next, legacyCustomRouteIds: ["route-custom-fixture"],
+  } as Parameters<typeof saveSiteDraft>[2]);
+  const second = await publishSite(env, forgedDraft.revision);
+  assert.equal(second.published.legacyCustomRouteIds, undefined);
+  assert.equal((await readPublishedSite(env))?.legacyCustomRouteIds, undefined);
+  const later = structuredClone(second.published.graph!);
+  later.documents["doc-custom-fixture"].nodes["custom-fixture-title"].props.text = "New private draft";
+  const laterSaved = await saveSiteDraft(env, second.revision, { graph: later });
+  const rollback = await publishSite(env, laterSaved.revision, first.active.id);
+  assert.deepEqual(rollback.published.legacyCustomRouteIds, ["route-custom-fixture"]);
+  assert.equal(rollback.draft.graph?.documents["doc-custom-fixture"].nodes["custom-fixture-title"].props.text, "New private draft");
+  assert.equal(editorBundle(rollback).legacyCustomRouteIds, undefined);
+  const graphless = await publishSite(env, rollback.revision, state.active.id);
+  assert.equal(graphless.published.graph, undefined);
+  assert.equal(graphless.published.legacyCustomRouteIds, undefined);
 });

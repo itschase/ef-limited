@@ -82,6 +82,7 @@ import { StudioWorkspace } from "./StudioWorkspace";
 import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExample";
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
 import { findStudioCustomPageReference, StudioNativeCustomPage } from "./StudioCustomPageReference";
+import { retainedLegacyCustomRouteIds } from "../../../shared/legacyCustomRenderer";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame, StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
@@ -109,6 +110,9 @@ import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } fr
 import { FeaturesPageSections } from "@/features/features/FeaturesPageSections";
 import { AboutPageSections } from "@/features/about/AboutPageSections";
 import { useSession } from "@/features/auth/useAuthActions";
+import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { HistorySignInGate } from "@/components/layout/AppShell";
+import { DASHBOARD_SUMMARY_ANCHOR, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "../../../shared/nativeDashboardSummary";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -673,7 +677,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   const legacyCustomModules = publicCustom && [presentationRes?.bundle,
     ...(standalonePreviewId === null ? [presentationRes?.activeBundle] : [])].some(bundle => {
       const page = activePreviewTarget && findStudioCustomPageReference(bundle?.pages?.site.customPages ?? [], activePreviewTarget);
-      return (!bundle?.graph || (activePreviewTarget?.legacyCustomSource === "active" && bundle === presentationRes?.activeBundle) ||
+      return (!bundle?.graph || Boolean(activePreviewTarget && bundle.legacyCustomRouteIds?.includes(activePreviewTarget.id)) ||
+        (activePreviewTarget?.legacyCustomSource === "active" && bundle === presentationRes?.activeBundle) ||
         (activePreviewTarget?.legacyCustomSource === "saved" && bundle === presentationRes?.bundle)) && Boolean(page?.enabled && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
     });
   const shouldReadReleaseCatalog = !inStudio || shouldReadFeatures ||
@@ -1695,6 +1700,17 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 setActiveTab(page === "changelog" ? "site" : page);
                 setEditorMode("sections");
               }}
+              nativeDashboardPreview={({ source, audience, graph, frame, onSelectNode }) => {
+                const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
+                if (!bundle?.pages) return null;
+                const anchor = getDashboardSummaryAnchor(graph);
+                const user = legalPreviewSession?.user;
+                return <StudioHistoryFrame site={bundle.pages.site} frame={frame} title="Native Server Manager preview">
+                  {audience !== "admin" || !user?.isAdmin ? <HistorySignInGate /> :
+                    <DashboardPage studioPreview={{ layout: sanitizeDashboardSummaryLayout(anchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
+                      onSelectSummary: anchor && onSelectNode ? () => onSelectNode(DASHBOARD_SUMMARY_ANCHOR) : undefined }} />}
+                </StudioHistoryFrame>;
+              }}
               nativeHistoryPreview={({ route, source, audience, packageId, graph, frame, selectedNodeId, onSelectNode }) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
@@ -1716,7 +1732,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               nativeCustomPreview={({ route, source, graph, frame, working, selectedNodeId, onSelectNode }) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
-                const legacySnapshot = !bundle.graph && (!working || !graphDirty);
+                // Compare the Working graph to the same active source as Publish.
+                // Saved and Published get their own server-selected renderer.
+                const active = presentationRes?.activeBundle;
+                const legacySnapshot = working && graphDirty && active
+                  ? retainedLegacyCustomRouteIds(active, { ...bundle, graph }).includes(route.id)
+                  : !bundle.graph || Boolean(bundle.legacyCustomRouteIds?.includes(route.id));
                 const canReadPage = route.enabled && route.minAudience === "anonymous" && !route.isSyntheticFixture;
                 return <StudioNativeCustomPage site={bundle.pages.site} home={bundle.pages.home} route={route} graph={graph}
                   audience="anonymous" listings={canReadPage && !legacySnapshot ? listingsData?.listings : undefined}

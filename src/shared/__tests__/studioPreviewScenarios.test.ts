@@ -14,6 +14,9 @@ test("route-aware preview pairs distinguish archive, empty, and unavailable with
   assert.deepEqual(getStudioPreviewScenarios("server_settings").map(({ audience, state }) => [audience, state]), [
     ["member", "default"], ["anonymous", "denied"],
   ]);
+  assert.deepEqual(getStudioPreviewScenarios("dashboard").map(({ id, audience, state }) => [id, audience, state]), [
+    ["public", "anonymous", "default"], ["actual", "admin", "default"],
+  ]);
   assert.ok(getStudioPreviewScenarios("about").every(({ state }) => state !== "stale"));
   assert.deepEqual(getStudioPreviewScenarios("changelog").map(({ audience, state }) => [audience, state]), [
     ["anonymous", "default"], ["member", "default"],

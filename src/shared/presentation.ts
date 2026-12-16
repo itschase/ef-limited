@@ -483,6 +483,8 @@ export interface PresentationConfigBundle {
   hero: HeroConfig;
   pages?: SitePagesConfig;
   graph?: SiteGraphDocument;
+  /** Server-derived renderer metadata, never an editable graph property. */
+  legacyCustomRouteIds?: string[];
   recentEmojis: DiscordEmojiRef[];
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -8,20 +8,24 @@ export function SummaryGrid({
   columns = 4,
   stacked = false,
   className,
+  previewSelection,
 }: {
   children: ReactNode;
   columns?: 3 | 4;
   stacked?: boolean;
   className?: string;
+  previewSelection?: HTMLAttributes<HTMLDivElement> & { "data-ef-native-selection"?: string };
 }) {
   return (
     <div
+      {...previewSelection}
       data-columns={stacked ? undefined : columns}
       data-summary-stacked={stacked || undefined}
       className={cn(
         "summary-grid grid gap-2.5",
         stacked ? "grid-cols-1" : cn("grid-cols-2", columns === 3 ? "@3xl/main:grid-cols-3" : "@4xl/main:grid-cols-4"),
         className,
+  previewSelection,
       )}
     >
       {children}

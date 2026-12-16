@@ -12,7 +12,7 @@ import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInsp
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
   studioRailLimits, updateWorkspaceRail, type StudioRailId, type StudioRailPreference, updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
-import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
+import { resolveStudioPreviewMode, studioLiveWorkspacePath } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
   Columns2,
@@ -362,6 +362,7 @@ export function StudioWorkspace({
   legacyPage,
   legacyCustomPage,
   nativeCustomPreview,
+  nativeDashboardPreview,
   nativeHistoryPreview,
   nativeHomePage,
   onPreviewReadTarget,
@@ -388,6 +389,8 @@ export function StudioWorkspace({
   legacyCustomPage?: (route: RouteManifestEntry, source: "active" | "saved", frame: StudioHistoryFrame) => React.ReactNode;
   nativeCustomPreview?: (params: { route: RouteManifestEntry; source: "active" | "saved"; graph: SiteGraphDocument;
     frame: StudioHistoryFrame; working?: boolean; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
+  nativeDashboardPreview?: (params: { source: "active" | "saved"; audience: AudienceRole;
+    graph: SiteGraphDocument; frame: StudioHistoryFrame; onSelectNode?: (id: string) => void }) => ReactNode;
   nativeHistoryPreview?: (params: { route: StudioHistoryRoute; source: "active" | "saved"; audience: AudienceRole;
     packageId?: string; graph: SiteGraphDocument; frame: StudioHistoryFrame; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
   nativeHomePage?: HomePageContentConfig;
@@ -826,8 +829,10 @@ export function StudioWorkspace({
   const changelogAudience = nativeChangelog && hasAudienceAccess(previewAudience, activeRoute.minAudience)
     ? previewAudience : "anonymous";
   const publicRoute = publishedGraph.routes[activeRouteId];
+  const liveWorkspacePath = activeRoute ? studioLiveWorkspacePath(workingGraph, activeRoute) : undefined;
   const livePath = (() => {
     if (workingGraph.isSyntheticSandbox || !activeRoute) return undefined;
+    if (liveWorkspacePath) return liveWorkspacePath;
     if (builtInKey === "history_detail") {
       return historyId ? "/history/" + historyId : undefined;
     }
@@ -861,11 +866,14 @@ export function StudioWorkspace({
       : null;
   const hasOriginalReference = Boolean(originalPage || originalCustom);
   const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
-  const framedComparison = Boolean(showNativeFeatures || showNativeHistory || showNativeChangelog || showNativeEditorial || showNativeCustom);
+  const nativeDashboard = Boolean(activeRouteId === "route-dashboard" && activeDocument?.id === DASHBOARD_SUMMARY_DOCUMENT &&
+    getDashboardSummaryAnchor(workingGraph) && nativeDashboardPreview);
+  const showNativeDashboard = nativeDashboard && previewState === "default";
+  const framedComparison = Boolean(showNativeDashboard || showNativeFeatures || showNativeHistory || showNativeChangelog || showNativeEditorial || showNativeCustom);
   const framedLegacyComparison = legacyComparison && (originalPage === "features" || Boolean(editorialPage || originalCustom));
   const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
-    ((nativeChangelog && activeRoute.minAudience === "member") ||
+    (nativeDashboard || (nativeChangelog && activeRoute.minAudience === "member") ||
       (hasAudienceAccess("anonymous", activeRoute.minAudience) &&
        ((!builtInKey && activeRoute.enabled) || builtInKey === "home" || builtInKey === "features" || Boolean(nativeHistoryRoute && nativeHistoryPreview) || Boolean(editorialPage) || Boolean(errorKind)))));
   const savedPreviewHref = supportsSavedPreview && activeRoute
@@ -993,9 +1001,9 @@ export function StudioWorkspace({
   const compareNativeHomeOrError = comparePane && Boolean(activePublishedDocument) && (
     showNativeHome || (showNativeError && Boolean(errorKind))
   );
-  const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
+  const nativeCanvas = !candidateGraph && (showNativeDashboard || showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
-  const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
+  const canReturnToNative = Boolean(nativeDashboard || builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
     nativeChangelog || editorialPage || nativeErrorAvailable || nativeCustom);
   const previewMode = resolveStudioPreviewMode({
     componentComparison: Boolean(candidateGraph), sandbox: Boolean(workingGraph.isSyntheticSandbox),
@@ -1047,6 +1055,11 @@ export function StudioWorkspace({
       frame: dimensions,
       ...(working ? { selectedNodeId, onSelectNode: selectWorkspaceNode } : {}),
     });
+
+  const renderDashboard = (source: "active" | "saved", graph: SiteGraphDocument, audience: AudienceRole,
+    dimensions: StudioHistoryFrame, working = false) => getDashboardSummaryAnchor(graph) ? nativeDashboardPreview?.({
+      source, graph, audience, frame: dimensions, onSelectNode: working ? selectWorkspaceNode : undefined,
+    }) : null;
 
   const renderCustom = (route: RouteManifestEntry, source: "active" | "saved", graph: SiteGraphDocument,
     dimensions: StudioHistoryFrame, working = false) => nativeCustomPreview?.({
@@ -1112,7 +1125,9 @@ export function StudioWorkspace({
         </header>
         {!supportsSavedPreview || !activeRoute || !activeDocument ? <main className="p-6" role="status">
           No saved preview is available for this page.
-        </main> : nativeHistoryRoute ? (
+        </main> : nativeDashboard ? (
+          renderDashboard("saved", workingGraph, "admin", { width: "fluid", height: savedFrameHeight })
+        ) : nativeHistoryRoute ? (
           renderHistory("saved", workingGraph, "anonymous",
             { width: "fluid", height: savedFrameHeight })
         ) : nativeChangelog ? (
@@ -1561,7 +1576,7 @@ export function StudioWorkspace({
                 aria-label="Open saved draft preview in a new tab" aria-describedby="studio-saved-preview-source">Open saved draft ↗</a>}
               {livePath && <a href={livePath} target="_blank" rel="noopener noreferrer"
                 className="rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label="Open live page in a new tab" title="Opens the visitor URL, not the Studio draft">Open published page ↗</a>}
+                aria-label="Open live page in a new tab" title={liveWorkspacePath ? "Opens the original workspace using your real permissions" : "Opens the visitor URL, not the Studio draft"}>{liveWorkspacePath ? "Open live workspace" : "Open published page"} ↗</a>}
               {activeRoute?.initializedBlank && (
                 <Badge variant="outline" className="text-[10px]">
                   Initialized Blank (Zero Resurrection)
@@ -1593,6 +1608,7 @@ export function StudioWorkspace({
                         ? "Features uses the existing page layout and examples. Section appearance changes do not replace copy, data, or interactions."
                         : activeRoute.builtInKey === "history" || activeRoute.builtInKey === "history_detail"
                           ? "History uses the existing archive and detail layouts. Search, paging, and gallery controls stay native; access rules remain unchanged."
+                          : nativeDashboard ? "This read-only preview shows the native Server Manager content. Server controls run only in the live workspace."
                           : nativeChangelog ? "Changelog uses the native member feed. Release note authoring stays in Manage Release Notes."
                           : editorialPage ? "This preview uses the existing public layout. The layout controls do not rewrite published text, dates, or contact details."
                             : "Built-in page: this canvas edits the Studio draft. The live page still uses its existing layout."}
@@ -1840,6 +1856,8 @@ export function StudioWorkspace({
                       <div aria-label="Baseline native Features page">
                         {legacyPage("features", comparisonSource, "anonymous", featuresReferenceSection, previewWidth, undefined, baseline, frame)}
                       </div>
+                    ) : showNativeDashboard ? (
+                      renderDashboard(comparisonSource, baseline, previewAudience, { width: previewWidth, ...frame })
                     ) : showNativeHistory ? (
                       <div aria-label="Baseline native History page">
                         {renderHistory(comparisonSource, baseline, previewAudience, { width: previewWidth, ...frame })}
@@ -1888,6 +1906,8 @@ export function StudioWorkspace({
                           {legacyPage("features", "saved", "anonymous", featuresReferenceSection, previewWidth, undefined, workingGraph, frame)}
                         </NativeCanvasSelectionContext.Provider>
                       </div>
+                    ) : showNativeDashboard ? (
+                      renderDashboard("saved", workingGraph, previewAudience, { width: previewWidth, ...frame }, true)
                     ) : showNativeHistory ? (
                       <div aria-label="Draft native History page">
                         {renderHistory("saved", workingGraph, previewAudience, { width: previewWidth, ...frame }, true)}
@@ -1935,6 +1955,8 @@ export function StudioWorkspace({
                     {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
                   </NativeCanvasSelectionContext.Provider>
                 </div>
+              ) : showNativeDashboard ? (
+                renderDashboard("saved", workingGraph, previewAudience, { width: previewWidth, ...frame }, true)
               ) : showNativeHistory ? (
                 <div aria-label="Native History page preview">
                   {renderHistory("saved", workingGraph, previewAudience, { width: previewWidth, ...frame }, true)}

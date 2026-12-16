@@ -3,6 +3,7 @@ import { DASHBOARD_SUMMARY_ANCHOR, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSu
 import { PUBLIC_SHELL_ID, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, resolveNativePublicShell } from "./shared/nativePublicShell";
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
 import { migratePresentationToGraph } from "./shared/graphMigration";
+import { retainedLegacyCustomRouteIds } from "./shared/legacyCustomRenderer";
 import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
 import { projectVisitorGraph } from "./shared/publicGraphProjection";
 import { projectNativeHomePresentationProps, resolveNativeHomePresentation } from "./shared/nativeHomePresentation";
@@ -43,6 +44,7 @@ export interface PublicSiteContent {
   hero: HeroConfig;
   pages: SitePagesConfig;
   graph?: SiteGraphDocument;
+  legacyCustomRouteIds?: string[];
 }
 export interface SiteRevision {
   id: string;
@@ -107,8 +109,12 @@ function currentPolicyCopy(pages: SitePagesConfig): SitePagesConfig {
 export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
   const pages = currentPolicyCopy(content.pages);
   const graph = content.graph && !content.graph.isSyntheticSandbox ? content.graph : undefined;
+  const visitorGraph = graph ? projectVisitorGraph(graph, pages.home) : undefined;
+  const { legacyCustomRouteIds, ...publicFields } = content;
+  const publicLegacyIds = legacyCustomRouteIds?.filter(id => Boolean(visitorGraph?.routes[id]));
   return {
-    ...content,
+    ...publicFields,
+    ...(publicLegacyIds?.length ? { legacyCustomRouteIds: publicLegacyIds } : {}),
     pages: {
       ...pages,
       site: {
@@ -117,7 +123,7 @@ export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
         customPages: publicLegacyCustomPages(pages, graph),
       },
     },
-    graph: graph ? projectVisitorGraph(graph, pages.home) : undefined,
+    graph: visitorGraph,
   };
 }
 
@@ -237,13 +243,25 @@ function nativeImpactProps(route: RouteManifestEntry, graph: SiteGraphDocument |
   }
 }
 
+/** Only the exact untouched first scaffold can keep the graphless publication unchanged. */
+function isUntouchedFirstGraphDraft(state: SiteEditorState, scaffold: SiteGraphDocument): boolean {
+  const graph = state.draft.graph;
+  return Boolean(!state.published.graph && graph && !graph.isSyntheticSandbox &&
+    sameImpactValue(state.draft.pages, state.published.pages) &&
+    sameImpactValue(state.draft.hero, state.published.hero) &&
+    sameImpactValue({ ...graph, documentRevision: scaffold.documentRevision }, scaffold));
+}
+
 export function reviewPublicationGraphImpact(state: SiteEditorState): PublicationGraphImpact | undefined {
   const saved = state.draft.graph;
   if (!saved || saved.isSyntheticSandbox || sameImpactValue(state.published.graph, saved)) return undefined;
   // Migration is pure. Comparing to the migrated native baseline prevents a first
   // Save from falsely reporting every scaffold property as an author edit.
   const before = state.published.graph ?? migratePresentationToGraph(state.published);
-  if (sameImpactValue(before, saved)) return { routes: [], truncated: false };
+  if (isUntouchedFirstGraphDraft(state, before)) return { routes: [], truncated: false };
+  const previouslyLegacy = new Set(state.published.graph ? state.published.legacyCustomRouteIds :
+    state.published.pages.site.customPages.filter(page => page.enabled).map(page => "route-custom-" + page.id));
+  const retained = new Set(retainedLegacyCustomRouteIds(state.published, state.draft));
   const publicBefore = publicSiteView({ ...state.published, graph: before });
   const publicAfter = publicSiteView({ ...state.published, ...state.draft, graph: saved });
   const output: PublicationGraphImpact = { routes: [], truncated: false };
@@ -255,7 +273,9 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
     if (!route || route.isSyntheticFixture) continue;
     const oldDoc = oldRoute && before.documents[oldRoute.documentId];
     const newDoc = newRoute && saved.documents[newRoute.documentId];
-    if (sameImpactValue(oldRoute, newRoute) && sameImpactValue(oldDoc, newDoc)) continue;
+    const firstCustomRendererChange = Boolean(newRoute && !newRoute.builtInKey && newRoute.enabled &&
+      newRoute.minAudience === "anonymous" && previouslyLegacy.has(routeId) && !retained.has(routeId));
+    if (!firstCustomRendererChange && sameImpactValue(oldRoute, newRoute) && sameImpactValue(oldDoc, newDoc)) continue;
     if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured >= IMPACT_FIELD_LIMIT) {
       output.truncated = true;
       break;
@@ -283,6 +303,7 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
       if (field !== "projectedChanges" && entry.examples.length < 5)
         entry.examples.push(location.replace(/[^a-zA-Z0-9_.-]/g, "?").slice(0, 160));
     };
+    if (firstCustomRendererChange) note("unverifiedChanges","legacyCustomRenderer");
     if (!sameImpactValue(oldRoute,newRoute)) note("unverifiedChanges","route");
     if (!sameImpactValue(oldDoc?.rootNodeIds,newDoc?.rootNodeIds)) note("unverifiedChanges","document.rootNodeIds");
     if (!sameImpactValue(oldDoc?.stateBranches,newDoc?.stateBranches)) note("unverifiedChanges","document.stateBranches");
@@ -628,6 +649,9 @@ export function editorBundle(state: SiteEditorState): PresentationConfigBundle {
   // A graphless saved draft is a legacy source, not a reference to the active graph.
   if (state.draft.graph) bundle.graph = state.draft.graph;
   else delete bundle.graph;
+  const retained = retainedLegacyCustomRouteIds(state.published, state.draft);
+  if (retained.length) bundle.legacyCustomRouteIds = retained;
+  else delete bundle.legacyCustomRouteIds;
   return bundle;
 }
 export function publicationSummary(state: SiteEditorState, detailed = true) {
@@ -852,6 +876,7 @@ export async function publishSite(
       "The website changed in another tab. Reload and review before publishing.",
     );
   let draft = saved.state.draft;
+  let archivedLegacyRouteIds: string[] | undefined;
   if (restoreId) {
     const revision = saved.state.history.find((item) => item.id === restoreId);
     if (!revision)
@@ -867,15 +892,22 @@ export async function publishSite(
         "The selected revision could not be verified.",
         503,
       );
+    archivedLegacyRouteIds = old.content.legacyCustomRouteIds ?? [];
     draft = {
       pages: old.content.pages,
       hero: old.content.hero,
       ...(old.content.graph ? { graph: old.content.graph } : {}),
     };
   }
+  // Do not activate an untouched scaffold merely by pressing Publish.
+  if (!restoreId && !saved.state.published.graph && draft.graph &&
+      isUntouchedFirstGraphDraft(saved.state, migratePresentationToGraph(saved.state.published))) {
+    const { graph: _scaffold, ...legacyDraft } = draft;
+    draft = legacyDraft;
+  }
   validatePublicationDraft(draft);
   const preserveDraft = Boolean(restoreId) && publicationSummary(saved.state, false).hasDraft;
-  return activateSiteDraft(env, saved, draft, preserveDraft);
+  return activateSiteDraft(env, saved, draft, preserveDraft, archivedLegacyRouteIds);
 }
 
 function validatePublicationDraft(draft: SiteEditorState["draft"]) {
@@ -898,6 +930,7 @@ async function activateSiteDraft(
   saved: NonNullable<Awaited<ReturnType<typeof readSiteState>>>,
   draft: SiteEditorState["draft"],
   preserveDraft: boolean,
+  archivedLegacyRouteIds?: string[],
 ) {
   const expected = saved.state.revision;
   const content: PublicSiteContent = {
@@ -909,6 +942,9 @@ async function activateSiteDraft(
     updatedAt: Date.now(),
   };
   if (!draft.graph) delete content.graph;
+  const retained = archivedLegacyRouteIds ?? retainedLegacyCustomRouteIds(saved.state.published, draft);
+  if (draft.graph && retained.length) content.legacyCustomRouteIds = retained;
+  else delete content.legacyCustomRouteIds;
   const active = await immutableRevision(requireBucket(env), content);
   const history = [active, ...saved.state.history].slice(0, HISTORY_LIMIT);
   const state = await replaceState(

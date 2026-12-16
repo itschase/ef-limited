@@ -47,6 +47,7 @@ interface VehicleCardProps {
   editImagesHref?: string;
   editMetadataHref?: string;
   className?: string;
+  studioSelection?: Pick<React.HTMLAttributes<HTMLDivElement>, "tabIndex" | "style"> & { "data-native-history-node"?: string };
 }
 
 export function StockStatusPill({
@@ -181,6 +182,7 @@ export function VehicleCard({
   editImagesHref,
   editMetadataHref,
   className,
+  studioSelection,
 }: VehicleCardProps) {
   const showNewDrop = useNewDropBadge(listing.detectedAt);
   const images = Array.isArray(listing.images) ? listing.images : [];
@@ -349,6 +351,7 @@ export function VehicleCard({
 
   return (
     <Card
+      {...(previewMode ? studioSelection : undefined)}
       className={cn(
         "group relative flex h-full flex-col overflow-hidden border-border/80 bg-card/95 transition-all duration-200 hover:border-zinc-700 hover:shadow-[0_4px_24px_rgba(0,0,0,0.5)]",
         releaseStyle?.surface === "outline" && "bg-transparent",

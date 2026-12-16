@@ -1880,6 +1880,7 @@ export async function handleApiRequest(
             hero: state.published.hero,
             pages: state.published.pages,
             graph: state.published.graph,
+            legacyCustomRouteIds: state.published.legacyCustomRouteIds,
             announcements: state.published.announcements,
             widgetDefault: state.published.widgetDefault,
           },

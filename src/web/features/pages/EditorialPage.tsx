@@ -18,7 +18,7 @@ import { resolveViewerAudience } from "../../../shared/routePolicy";
 import type { EditorialPage as LegacyPage } from "../../../shared/website";
 
 export function resolveNativeCustomPage({
-  graph, pages, path, audience, requestedRouteId, legacySnapshot = false,
+  graph, pages, path, audience, requestedRouteId, legacySnapshot = false, legacyCustomRouteIds,
 }: {
   graph?: SiteGraphDocument;
   pages: readonly LegacyPage[];
@@ -26,6 +26,7 @@ export function resolveNativeCustomPage({
   audience: AudienceRole;
   requestedRouteId?: string;
   legacySnapshot?: boolean;
+  legacyCustomRouteIds?: readonly string[];
 }) {
   const target = normalizeRoutePath(path);
   const candidates = Object.values(graph?.routes ?? {}).filter(route => normalizeRoutePath(route.path) === target);
@@ -37,7 +38,10 @@ export function resolveNativeCustomPage({
         (requestedRouteId !== undefined && route.id !== requestedRouteId)) return { kind: "missing" as const };
     const doc = graph?.documents[route.documentId];
     if (!doc || doc.id !== route.documentId || doc.routeId !== route.id || !graph) return { kind: "missing" as const };
-    if (!legacySnapshot) return { kind: "graph" as const, graph, route, doc, shell: graph.shells[route.shellId] };
+    if (!legacySnapshot && !legacyCustomRouteIds?.includes(route.id))
+      return { kind: "graph" as const, graph, route, doc, shell: graph.shells[route.shellId] };
+    if (route.minAudience !== "anonymous") return { kind: "missing" as const };
+    requestedRouteId = route.id;
   } else if (graph && requestedRouteId !== undefined) {
     // A selected route absent from this revision is never replaced by a slug match.
     return { kind: "missing" as const };
@@ -116,7 +120,7 @@ export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) 
   const audience = resolveViewerAudience(session?.user);
   const graph = presentation?.graph;
   const target = resolveNativeCustomPage({
-    graph, pages: site.customPages, audience,
+    graph, pages: site.customPages, audience, legacyCustomRouteIds: presentation?.legacyCustomRouteIds,
     path: explicitPath || (slug ? `/pages/${slug}` : location.pathname || "/"),
   });
 
