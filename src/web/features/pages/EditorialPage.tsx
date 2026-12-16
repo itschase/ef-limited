@@ -1,8 +1,8 @@
 import { useLocation, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
-import { apiFetch, type PublicListingsResponse, type PublicPresentationResponse } from "@/lib/api";
-import { useSiteContent } from "@/lib/useSiteContent";
+import { apiFetch, type PublicListingsResponse } from "@/lib/api";
+import { useSitePresentation } from "@/lib/useSiteContent";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import type { FeatureModuleReadState } from "@/components/common/FeatureModule";
@@ -108,27 +108,24 @@ export function NativeCustomPageView({ target, graph, source, audience, records,
 export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) {
   const { slug } = useParams({ strict: false }) as { slug?: string };
   const location = useLocation();
-  const site = useSiteContent();
+  const { site, presentation } = useSitePresentation();
   const { data: session } = useSession();
-  const { data: presentationData } = useQuery<PublicPresentationResponse>({
-    queryKey: ["public-presentation"],
-    queryFn: () => apiFetch<PublicPresentationResponse>("/api/public/presentation"),
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  });
-  const { data: listingsData } = useQuery<PublicListingsResponse>({
-    queryKey: ["public-listings"],
-    queryFn: () => apiFetch<PublicListingsResponse>("/api/public/listings"),
-    staleTime: 120_000,
-    refetchOnWindowFocus: false,
-  });
-
   const audience = resolveViewerAudience(session?.user);
-  const graph = presentationData?.graph;
+  const graph = presentation?.graph;
   const target = resolveNativeCustomPage({
     graph, pages: site.customPages, audience,
     path: explicitPath || (slug ? `/pages/${slug}` : location.pathname || "/"),
   });
-  return <NativeCustomPageView target={target} source={presentationData?.source} graph={graph} audience={audience}
-    records={(listingsData?.listings || []) as unknown as GraphRendererProps["records"]} />;
+
+  // Only graph rendering consumes this catalog. Native legacy modules
+  // independently request their own heartbeat or Home feed when mounted.
+  const { data: listingsData } = useQuery<PublicListingsResponse>({
+    queryKey: ["public-listings"],
+    queryFn: ({ signal }) => apiFetch<PublicListingsResponse>("/api/public/listings", { signal }),
+    enabled: target.kind === "graph",
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+  });
+  return <NativeCustomPageView target={target} source={presentation?.source} graph={graph} audience={audience}
+    records={target.kind === "graph" ? listingsData?.listings as unknown as GraphRendererProps["records"] : undefined} />;
 }
