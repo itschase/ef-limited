@@ -133,3 +133,24 @@ test("Home section changes remain private until publish and review counts only v
   const afterRollback = (await readSiteState(env))?.state;
   assert.deepEqual(afterRollback?.draft?.graph?.documents["doc-home"]?.nativeHomeSections, { hidden: ["community"] });
 });
+
+test("History archive spacing is projected only to the browse route", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const draft = structuredClone(initial);
+  draft.documentRevision++;
+  const props = draft.documents["doc-history"].nodes["history-collection"].props;
+  props.historyGridGap = "tight";
+  props.historyNative_historyGridGap = true;
+  const saved = await saveSiteDraft(env, state.revision, { graph: draft });
+  const review = reviewPublicationGraphImpact(saved);
+  assert.ok(review);
+  // Review counts changed properties: the choice and its explicit-authorship marker.
+  assert.equal(review.routes.find(route => route.routeId === "route-history")?.projectedChanges, 2);
+  assert.ok(!review.routes.some(route => route.routeId === "route-history-detail"));
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-history"].nodes["history-collection"].props.historyGridGap, undefined);
+  const published = await publishSite(env, saved.revision);
+  assert.equal(publicSiteView(published.published).graph?.documents["doc-history"].nodes["history-collection"].props.historyGridGap, "tight");
+});

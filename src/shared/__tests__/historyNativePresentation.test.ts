@@ -56,3 +56,30 @@ test("published History gallery, timeline, and description preserve default on m
   updated["history-detail-member-price"].props.historyNative_label = true;
   assert.deepEqual(projectHistoryNativeProps(doc.id,updated["history-detail-member-price"],updated),{});
 });
+
+test("History grid spacing is inherited unless the canonical grid explicitly sets an approved choice", () => {
+  const graph = baseline();
+  const nodes = graph.documents[HISTORY_BROWSE_DOC].nodes;
+  const node = nodes["history-collection"];
+  const field = "historyGridGap";
+  const marker = historyNativeMarker(field);
+  const read = (source = "published") => resolveHistoryNativePresentation(source, graph).browse(node.id, field);
+  node.props[field] = "tight";
+  assert.equal(read(), undefined);
+  node.props[marker] = true;
+  assert.equal(read(), "tight");
+  assert.deepEqual(projectHistoryNativeProps(HISTORY_BROWSE_DOC, node, nodes), { [field]: "tight", [marker]: true });
+  assert.equal(read("current"), undefined);
+  node.props[field] = "roomy";
+  assert.equal(read(), "roomy");
+  node.props[field] = "arbitrary";
+  assert.equal(read(), undefined);
+  node.props[field] = "tight";
+  node.visibleAudiences = ["admin"];
+  assert.equal(read(), undefined);
+  delete node.visibleAudiences;
+  node.props[field] = null;
+  node.props[marker] = false;
+  assert.equal(read(), undefined);
+  assert.equal(node.binding?.limit, 12);
+});

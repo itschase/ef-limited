@@ -454,6 +454,8 @@ export function StudioInspectors({
                     const stored = node.props[historyNativeMarker(prop)] === true ? node.props[prop] : undefined;
                     const value = typeof stored === "string" && choices.includes(stored) ? stored : inherited;
                     const choiceLabels: Record<string, string> = {
+                      tight: "Compact (16 px)",
+                      roomy: "Spacious (32 px)",
                       media: "Over the vehicle image",
                       "before-title": "Before the title",
                       "after-title": "After the title",
@@ -479,7 +481,7 @@ export function StudioInspectors({
                         }}>
                           <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value={inherited}>Use original placement</SelectItem>
+                            <SelectItem value={inherited}>{prop === "historyGridGap" ? "Use original spacing (24 px)" : "Use original placement"}</SelectItem>
                             {choices.map(choice => <SelectItem key={choice} value={choice}>{choiceLabels[choice] ?? choice}</SelectItem>)}
                           </SelectContent>
                         </Select>

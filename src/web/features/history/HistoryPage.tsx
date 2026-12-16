@@ -87,6 +87,8 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
   const { site: siteCopy, presentation } = useSitePresentation();
   const history = studio?.historyPresentation ?? resolveHistoryNativePresentation(presentation?.source, presentation?.graph);
   const { browse, detail } = history;
+  const archiveGridGap = browse("history-collection", "historyGridGap");
+  const archiveGridClass = `grid @2xl/main:grid-cols-2 @5xl/main:grid-cols-3 ${archiveGridGap === "tight" ? "gap-4" : archiveGridGap === "roomy" ? "gap-8" : "gap-6"}`;
   const detailBackLabel = detail("history-detail-back","label");
   const archiveCopy = (isDetail: boolean) => {
     const get = isDetail ? detail : browse;
@@ -328,7 +330,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
 
       {/* Results Grid */}
       {isLoading ? (
-        <div className="grid gap-6 @2xl/main:grid-cols-2 @5xl/main:grid-cols-3">
+        <div data-history-results-grid="loading" className={archiveGridClass}>
           {[0, 1, 2].map((s) => (
             <Skeleton key={s} className="h-[400px] w-full rounded-xl" />
           ))}
@@ -355,7 +357,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
         </Card>
       ) : (
         <>
-          <div className="grid gap-6 @2xl/main:grid-cols-2 @5xl/main:grid-cols-3">
+          <div data-history-results-grid="results" className={archiveGridClass}>
             {items.map((item) => (
               <VehicleCard
                 key={item.id}
