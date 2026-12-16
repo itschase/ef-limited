@@ -229,7 +229,7 @@ export function PublicationControls({
               </DialogTitle>
               <DialogDescription>
                 {review === "publish"
-                  ? "This publishes the saved page content, navigation and appearance. Review your page previews before continuing."
+                  ? "This publishes saved page content, navigation, and supported appearance settings. Experimental composition is not a live preview; review the native previews of built-in pages before continuing."
                   : status.hasDraft
                     ? "This restores the selected website content as a new published revision. Your saved draft, store records, and Discord destinations are preserved."
                     : "This restores the selected website content as a new published revision. Store records and Discord destinations are preserved. This does not roll back the app code."}

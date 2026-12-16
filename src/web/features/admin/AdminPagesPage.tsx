@@ -87,7 +87,7 @@ import { HistoryStudioReference } from "@/features/history/HistoryPage";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { ChangelogStudioReference } from "@/features/changelog/ChangelogPage";
 import { StudioEditorialReference } from "./StudioEditorialReference";
-import { galleryPreviewRequest, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
+import { galleryPreviewRequest } from "../../../shared/galleryPreview";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
@@ -666,14 +666,14 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   const { presentation: livePresentation } = useSitePresentation();
   const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
   const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
-  const { data: editorialVisitor } = useQuery({
-    queryKey: ["studio-editorial-visitor"],
+  const { data: publicPreviewVisitor } = useQuery({
+    queryKey: ["studio-public-visitor"],
     queryFn: async ({ signal }) => {
       const { creatorProfile, publicOrigin } = await apiFetch<Pick<SessionResponse, "creatorProfile" | "publicOrigin">>(
         "/api/session", { credentials: "omit", cache: "no-store", signal });
       return { creatorProfile, publicOrigin };
     },
-    enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:about|terms|privacy)$/.test(standalonePreviewId)),
+    enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:home|about|terms|privacy)$/.test(standalonePreviewId)),
     staleTime: 120_000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -781,14 +781,10 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     const widget = bundle?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
     const inStock = bundle?.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
     const soldOut = bundle?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
-    const activeVersion = presentationRes?.publication?.active?.version;
-    const request = galleryPreviewRequest(listings, widget, inStock, soldOut);
-    const cached = activeVersion === undefined ? undefined : queryClient.getQueryData<GalleryPreviewArtwork>(
-      ["public-gallery-artwork", request.ids, request.banner, listingsData?.catalogVersion, activeVersion],
-    );
+    const artwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
     return {
       listings: projectStudioFeatureListings(listings, origin),
-      galleryArtwork: projectStudioGalleryArtwork(cached, origin),
+      galleryArtwork: projectStudioGalleryArtwork(artwork, origin),
       widget,
       in_stock: inStock,
       sold_out: soldOut,
@@ -1611,8 +1607,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 }
                 if (page === "about" || page === "terms" || page === "privacy") {
                   return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
-                    creator={editorialVisitor?.creatorProfile}
-                    publicOrigin={editorialVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
+                    creator={publicPreviewVisitor?.creatorProfile}
+                    publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
                     frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
                 }
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
@@ -1642,7 +1638,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
                       />
-                    : <PublicLayout>
+                    : <PublicLayout readOnlyPreview={{ graph: liveShapeGraph ?? bundle.graph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
                       <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
                         releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
                         nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
