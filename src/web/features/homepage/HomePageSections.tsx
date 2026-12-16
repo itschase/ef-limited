@@ -5,7 +5,7 @@ import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 import { LiveStatusDot } from "@/components/common/LiveStatusDot";
 import { fillWebsiteValues } from "../../../shared/website";
 import { DEFAULT_SITE_CONTENT, type SiteContentConfig } from "../../../shared/siteContent";
-import { MonitoringDisplay, websiteTime } from "@/components/common/MonitoringDisplay";
+import { MonitoringCardLayout, websiteTime, type MonitoringSnapshot } from "@/components/common/MonitoringDisplay";
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { useRef } from "react";
@@ -186,7 +186,21 @@ export function HomePageSections({
   };
 
   const order = orderedPageSections(builtinOrder, homePageCopy.extraSections);
-  const renderTelemetryGrid = (withTopBorder: boolean) => <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}><MonitoringDisplay settings={telemetrySettings} state={isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state} intervalMs={scheduledIntervalMs} lastCheckedAt={lastCheckedAt} lastSuccessAt={lastVerifiedSuccessAt} pending={historyPending} refreshing={isStatusFetching} showScheduled={homePageCopy.showScheduledCheck !== false} scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} /></div>;
+  const monitoringSnapshot: MonitoringSnapshot = {
+    state: isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state,
+    intervalMs: scheduledIntervalMs,
+    lastCheckedAt,
+    lastSuccessAt: lastVerifiedSuccessAt,
+    pending: historyPending,
+    refreshing: isStatusFetching,
+  };
+  const renderTelemetryGrid = (withTopBorder: boolean) => (
+    <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}>
+      <MonitoringCardLayout settings={telemetrySettings} snapshot={monitoringSnapshot}
+        showScheduled={homePageCopy.showScheduledCheck !== false}
+        scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} />
+    </div>
+  );
 
   // Pair hero + telemetry seamlessly when telemetry immediately follows hero in sectionOrder
   const heroIdx = order.indexOf("hero");
