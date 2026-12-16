@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
@@ -344,6 +344,20 @@ export function StudioWorkspace({
   >(null);
 
   const [finderOpen, setFinderOpen] = useState(false);
+  const finderButton = useRef<HTMLButtonElement>(null);
+  const finderOpener = useRef<HTMLElement | null>(null);
+  const openFinder = useCallback((opener: HTMLElement) => {
+    finderOpener.current = opener;
+    setFinderOpen(true);
+  }, []);
+  const restoreFinderFocus = useCallback((event: Event) => {
+    event.preventDefault();
+    const opener = finderOpener.current;
+    const fallback = finderButton.current;
+    finderOpener.current = null;
+    const target = opener?.isConnected && opener.getClientRects().length && !opener.matches(':disabled') ? opener : fallback;
+    target?.focus({ preventScroll: true });
+  }, []);
   const [routesModalOpen, setRoutesModalOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
@@ -618,33 +632,26 @@ export function StudioWorkspace({
     onChangeGraph(entry.afterGraph);
   }, [redoStack, undoStack, onChangeGraph, persistLocalBackup]);
 
-  // Global Studio keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"]')) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      const target = e.target as HTMLElement | null;
-      const isEditableTarget = Boolean(
-        target &&
-          (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable),
-      );
-      if (e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setFinderOpen((open) => !open);
-      } else if (e.key.toLowerCase() === "z" && !e.shiftKey) {
-        if (isEditableTarget) return;
-        e.preventDefault();
-        handleUndo();
-      } else if ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y") {
-        if (isEditableTarget) return;
-        e.preventDefault();
-        handleRedo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo]);
+  // React portal events may cross an iframe or dialog even though DOM focus does not.
+  // Only the editor's own non-text controls may consume workspace shortcuts.
+  const handleWorkspaceShortcut = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
+        target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="dialog"], iframe') ||
+        target.isContentEditable || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        event.defaultPrevented || event.repeat || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+    const key = event.key.toLowerCase();
+    if (key === "k" && !event.shiftKey) {
+      event.preventDefault();
+      openFinder(target);
+    } else if (key === "z" && !event.shiftKey && undoStack.length > 0) {
+      event.preventDefault();
+      handleUndo();
+    } else if (((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) && redoStack.length > 0) {
+      event.preventDefault();
+      handleRedo();
+    }
+  };
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
@@ -769,7 +776,7 @@ export function StudioWorkspace({
   }
 
   return (
-    <div className="ef-studio-chrome space-y-3 rounded-xl border border-border bg-[#09090B] p-3 text-[#FAFAFA]">
+    <div onKeyDown={handleWorkspaceShortcut} className="ef-studio-chrome space-y-3 rounded-xl border border-border bg-[#09090B] p-3 text-[#FAFAFA]">
       {/* Synthetic Sandbox Isolation Banner */}
       {workingGraph.isSyntheticSandbox && (
         <div
@@ -846,7 +853,9 @@ export function StudioWorkspace({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
-            onClick={() => setFinderOpen(true)}
+            ref={finderButton}
+            onClick={(event) => openFinder(event.currentTarget)}
+            aria-keyshortcuts="Control+K Meta+K"
             title="Quick Finder (Ctrl+K)"
           >
             <Command className="h-3.5 w-3.5" />
@@ -1827,6 +1836,7 @@ export function StudioWorkspace({
       <StudioCommandFinderModal
         open={finderOpen}
         onOpenChange={setFinderOpen}
+        onCloseAutoFocus={restoreFinderFocus}
         graph={workingGraph}
         onSelectRouteAndNode={(routeId, nodeId) => {
           setActiveRouteId(routeId);

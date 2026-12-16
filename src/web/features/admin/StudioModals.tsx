@@ -38,10 +38,12 @@ export function StudioCommandFinderModal({
   onOpenChange,
   graph,
   onSelectRouteAndNode,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   graph: SiteGraphDocument;
+  onCloseAutoFocus?: (event: Event) => void;
   onSelectRouteAndNode: (routeId: string, nodeId: string | null) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -74,7 +76,7 @@ export function StudioCommandFinderModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Command className="h-4 w-4" aria-hidden="true" />

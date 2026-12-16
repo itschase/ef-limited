@@ -68,8 +68,8 @@ const origin = 'http://127.0.0.1:' + port;
     await page.getByRole('button',{name:'Return to native preview',exact:true}).click();
     await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).waitFor({state:'detached'});
     await page.getByRole('button',{name:'Compare',exact:true}).click();
-    await page.locator('[aria-label="Baseline native Home page"] main').waitFor();
-    await page.locator('[aria-label="Draft native Home page"] main').waitFor();
+    await page.locator('[aria-label="Baseline native Home page"]').locator('iframe').contentFrame().locator('main').waitFor();
+    await page.locator('[aria-label="Draft native Home page"]').locator('iframe').contentFrame().locator('main').waitFor();
     await page.getByRole('button',{name:'Compare',exact:true}).click();
     await page.getByText('Preview scenarios',{exact:true}).click();
     await page.getByRole('button',{name:'Loading',exact:true}).click();
@@ -128,8 +128,47 @@ const origin = 'http://127.0.0.1:' + port;
     await page.getByText('Native preview',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Undo: Fixture recovered edit',exact:true}).waitFor();
     assert.equal(await frame.locator('html').evaluate(el=>el.ownerDocument.defaultView.innerWidth),375);
+    await verifyShortcutBoundary(page,sections);
+    await page.setViewportSize({width:375,height:812});
+    await verifyShortcutBoundary(page,sections);
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errors,[]);
-    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home guest identity and Compare, route-preserving reload/Back to Studio, live link and private saved-draft tab, simulation navigation and recovery reset retained Mobile and Undo, no mutations.');
+    console.log('PASS remembered Studio and Sections, explicit deep links, Hero independent, native Home guest identity and Compare, route-preserving reload/Back to Studio, live link and private saved-draft tab, simulation navigation and recovery reset retained Mobile and Undo, scoped keyboard shortcuts and Finder focus restoration on desktop and mobile, no mutations.');
   } finally { await browser?.close(); server.httpServer?.closeAllConnections(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });
+
+async function verifyShortcutBoundary(page, outside){
+  const quick=page.getByRole('button',{name:'Quick Find',exact:true});
+  const panel=page.getByRole('dialog',{name:'Studio Quick Finder'});
+  const filter=page.getByPlaceholder('Filter outline nodes…');
+  const undo=page.getByTitle('Undo: Fixture recovered edit',{exact:true});
+  await outside.focus();
+  await outside.press('Control+k');
+  assert.equal(await panel.count(),0,'mode switch is outside editor shortcut scope');
+  const global=page.getByRole('dialog',{name:'Find a page'});
+  await global.waitFor();
+  await global.getByRole('combobox').press('Escape');
+  await global.waitFor({state:'hidden'});
+  await filter.focus();
+  await filter.press('Control+k');
+  assert.equal(await panel.count(),0,'outline search owns its text shortcuts');
+  assert.equal(await global.count(),0,'the application finder also leaves text focus alone');
+  await filter.press('Control+z');
+  assert.equal(await undo.isEnabled(),true,'text undo did not change graph history');
+  await quick.focus();
+  assert.equal(await quick.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{
+    key:'k',ctrlKey:true,isComposing:true,bubbles:true,cancelable:true,
+  }))),true,'IME event is neither consumed nor canceled');
+  assert.equal(await panel.count(),0);
+  await quick.press('Control+k');
+  await panel.waitFor();
+  assert.equal(await global.count(),0,'one chord opens only the focused finder');
+  assert.equal(await panel.getByRole('textbox').evaluate(el=>el===el.ownerDocument.activeElement),true);
+  await panel.getByRole('textbox').press('Escape');
+  await panel.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Quick Find');
+  await quick.press('Control+z');
+  await page.getByTitle('Redo: Fixture recovered edit',{exact:true}).waitFor();
+  await quick.press('Control+Shift+z');
+  await undo.waitFor();
+}
