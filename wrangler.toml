@@ -119,6 +119,9 @@ class_name = "NotificationRoles"
 # OAuth secrets are set only for this Preview, never in this file.
 [previews.vars]
 EF_OWNER_PREVIEW = "true"
+DISCORD_APPLICATION_ID = "1571958001928245378"
+DISCORD_CLIENT_ID = "1571958001928245378"
+DISCORD_PRIMARY_ADMINISTRATOR = "151037568484507648"
 PUBLIC_ORIGIN = "https://preview-everfall-limited-watcher.itschase.workers.dev"
 DISCORD_PROFILE_ACTIVITY_PAUSED = "true"
 EF_BOT_BANNER_ENABLED = "false"

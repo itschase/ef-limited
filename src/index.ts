@@ -1,3 +1,4 @@
+import { acceptsOwnerPreviewOrigin } from "./shared/ownerPreview";
 import { authorizationEvent, processSetupMessages } from "./onboarding";
 import { handleInteraction } from "./commands";
 import {
@@ -98,6 +99,12 @@ async function isAuthorizedMaintenanceRequest(request: Request, env: any): Promi
 export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    // Run before routing, static assets, and any storage/network work.
+    if (!acceptsOwnerPreviewOrigin(env, url)) {
+      return new Response(request.method === "HEAD" ? null : "Not found", {
+        status: 404, headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
+      });
+    }
     const origin = getRequestOrigin(request, env);
 
     const photo = url.pathname.match(/^\/media\/widget-photo(-v2)?\/(\d{1,20})\/(?:(slot)\/([0-9])\/)?([a-f0-9]{32,64})\.png$/);

@@ -1,3 +1,4 @@
+import { getOwnerPreviewSessionSecret, isOwnerPreview } from "./shared/ownerPreview";
 import { serverSettingsPath, setupServerId } from "./shared/serverLinks";
 import { buildGuildInstallUrl } from "./shared/discordInstall";
 // admin.ts – User & Admin Dashboard with Iframe-Safe Discord OAuth2 Authentication
@@ -98,6 +99,9 @@ export interface GuildRoleOption {
 
 export function getRequestOrigin(request: Request, env: any): string {
   const url = new URL(request.url);
+  // The Worker verified this exact URL origin before routing. Preview OAuth
+  // must not derive its callback origin from caller-supplied proxy headers.
+  if (isOwnerPreview(env)) return url.origin;
   const protoHeader = request.headers.get("x-forwarded-proto");
   const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host");
   const protocol = protoHeader ? protoHeader.split(",")[0].trim() : url.protocol.replace(":", "");
@@ -482,7 +486,7 @@ function readCookie(cookieHeader: string | null, name: string): string | null {
 }
 
 export function getSessionSecret(env: any): string {
-  return env.DISCORD_CLIENT_SECRET || "";
+  return isOwnerPreview(env) ? getOwnerPreviewSessionSecret(env) : (env.DISCORD_CLIENT_SECRET || "");
 }
 
 async function signToken(payloadObj: Record<string, unknown>, secret: string): Promise<string> {
