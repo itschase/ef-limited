@@ -27,6 +27,9 @@ import type {
   SemanticElementKind,
   SiteGraphDocument,
 } from "../../../shared/pageGraph";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_BADGE_SLOTS, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE,
+  getHomeReleaseCardTemplate, homeReleaseBadgeSlotForPlacement, homeReleaseBadgeSlotLabel, isCanonicalHomeReleaseBadge } from "../../../shared/homeReleasePresentation";
+import { validatePlacement } from "../../../shared/pageGraphValidation";
 import { resolveComponentDefinition } from "../../../shared/graphResolution";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -267,9 +270,22 @@ export function StudioOutlineTree({
     : undefined;
   const options = INSERTABLE_PRIMITIVES.filter((item) => !accepted?.length || accepted.includes(item.kind));
   const addKind = options.find((item) => item.kind === insertKind)?.kind ?? options[0]?.kind;
-  const moveParent = doc?.nodes[moveTargetParent];
-  const moveSlots = moveParent ? slotsFor(graph, moveParent) : [];
-  const moveSlot = moveSlots.includes(moveTargetSlot) ? moveTargetSlot : moveSlots[0] ?? "root";
+  const nativeBadgeSelection = doc?.id === HOME_RELEASE_DOCUMENT && isCanonicalHomeReleaseBadge(selectedNode);
+  const nativeBadgeParent = nativeBadgeSelection ? getHomeReleaseCardTemplate(graph) : undefined;
+  const moveContainer = nativeBadgeParent?.id ?? moveTargetParent;
+  const moveParent = doc?.nodes[moveContainer];
+  const moveSlots = nativeBadgeParent ? HOME_RELEASE_BADGE_SLOTS : moveParent ? slotsFor(graph, moveParent) : [];
+  const priorNativeSlot = nativeBadgeParent && selectedNode?.slotName === "badge"
+    ? homeReleaseBadgeSlotForPlacement(nativeBadgeParent.props.homeReleaseBadgePlacement ?? "media") : selectedNode?.slotName;
+  const moveSlot = moveSlots.includes(moveTargetSlot) ? moveTargetSlot
+    : nativeBadgeParent && priorNativeSlot && moveSlots.includes(priorNativeSlot) ? priorNativeSlot : moveSlots[0] ?? "root";
+  function nativeBadgeBlockReason(node: GraphNode, parentId: string | null, slot: string) {
+    if (doc?.id !== HOME_RELEASE_DOCUMENT || node.id !== HOME_RELEASE_BADGE_NODE) return undefined;
+    const result = validatePlacement({ graph, documentId: doc.id, targetParentId: parentId, targetSlotName: slot,
+      incomingRootNodes: [node], ignoreExistingNodeIds: [node.id] });
+    return result.valid ? "" : result.error ?? "The badge cannot move there.";
+  }
+  const moveBlockReason = selectedNode ? nativeBadgeBlockReason(selectedNode, moveParent?.id ?? null, moveSlot) : undefined;
 
   function blocked(parent: GraphNode | undefined, slot: string) {
     if (!parent) return slot !== "root" ? "Choose an available container." : "";
@@ -299,7 +315,8 @@ export function StudioOutlineTree({
   function move(id: string, parentId: string | null, slot: string, index: number, source: MoveSource) {
     const node = doc?.nodes[id];
     const parent = parentId ? doc?.nodes[parentId] : undefined;
-    const reason = node?.locked ? node.lockReason || "Element is locked." : blocked(parent, slot);
+    const reason = node?.locked ? node.lockReason || "Element is locked." : node
+      ? nativeBadgeBlockReason(node, parentId, slot) ?? blocked(parent, slot) : undefined;
     if (!node || reason) {
       setNotice(reason || "Element is no longer available.");
       return;
@@ -373,6 +390,7 @@ export function StudioOutlineTree({
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("application/x-ef-outline", node.id);
                 setDraggingId(node.id);
+                if (doc.id === HOME_RELEASE_DOCUMENT && node.id === HOME_RELEASE_BADGE_NODE) onSelectNode(node.id);
               }}
               onDragEnd={() => {
                 dragging.current = null;
@@ -754,9 +772,12 @@ export function StudioOutlineTree({
             </Button>
           </div>
 
+          {nativeBadgeParent && priorNativeSlot && <p id="studio-home-badge-current" className="text-xs text-muted-foreground">
+            Current placement: {homeReleaseBadgeSlotLabel(priorNativeSlot)}
+          </p>}
           {/* Touch "Move to..." destination + named slot picker (F07) */}
           <div className="flex flex-wrap items-center gap-1">
-            <Select value={moveTargetParent} onValueChange={(id) => {
+            <Select value={moveContainer} onValueChange={(id) => {
               setMoveTargetParent(id);
               setMoveTargetSlot("");
             }}>
@@ -764,9 +785,9 @@ export function StudioOutlineTree({
                 <SelectValue placeholder="Move to container…" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__root__">Document Root</SelectItem>
+                {!nativeBadgeParent && <SelectItem value="__root__">Document Root</SelectItem>}
                 {containersList
-                  .filter((c) => c.id !== selectedNode.id)
+                  .filter((c) => nativeBadgeParent ? c.id === nativeBadgeParent.id : c.id !== selectedNode.id)
                   .map((c) => (
                     <SelectItem key={c.id} value={c.id}>
                       Into: {c.name}
@@ -774,15 +795,17 @@ export function StudioOutlineTree({
                   ))}
               </SelectContent>
             </Select>
-            {moveTargetParent !== "__root__" && (
+            {moveContainer !== "__root__" && (
               <Select value={moveSlot} onValueChange={setMoveTargetSlot}>
-                <SelectTrigger aria-label="Move target slot" className="h-7 w-24 text-[10px] font-mono">
+                <SelectTrigger aria-label="Move target slot"
+                  aria-describedby={nativeBadgeParent ? (moveBlockReason ? "studio-home-badge-current studio-home-badge-move-reason" : "studio-home-badge-current") : undefined}
+                  className={cn("h-7 text-[10px]", nativeBadgeParent ? "min-w-24 flex-1" : "w-24 font-mono")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {moveSlots.map((slot) => (
                     <SelectItem key={slot} value={slot}>
-                      {slot}
+                      {nativeBadgeParent ? homeReleaseBadgeSlotLabel(slot) : slot}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -793,20 +816,33 @@ export function StudioOutlineTree({
               size="sm"
               variant="secondary"
               className="h-7 px-2 text-[10px]"
-              disabled={Boolean(selectedNode.locked) || (moveTargetParent !== "__root__" && !moveParent)}
+              disabled={Boolean(selectedNode.locked || moveBlockReason ||
+                (nativeBadgeParent && selectedNode.slotName === moveSlot)) || (moveContainer !== "__root__" && !moveParent)}
               onClick={(e) => move(selectedNode.id, moveParent?.id ?? null, moveSlot, 0, e.detail ? "tap" : "keyboard")}
             >
               Move
             </Button>
           </div>
 
-          {draggingId && (
+          {moveBlockReason && <p id="studio-home-badge-move-reason" className="text-xs text-muted-foreground">{moveBlockReason}</p>}
+          {draggingId === HOME_RELEASE_BADGE_NODE && nativeBadgeParent ? (
+            <div className="grid gap-1" aria-hidden="true">
+              {HOME_RELEASE_BADGE_SLOTS.filter(slot => !nativeBadgeBlockReason(selectedNode, HOME_RELEASE_TEMPLATE, slot)).map(slot => (
+                <div key={slot} data-home-badge-drop-slot={slot}
+                  className="rounded border border-dashed border-zinc-500 p-2 text-xs"
+                  onDragOver={event => event.preventDefault()}
+                  onDrop={event => { event.preventDefault(); drop(HOME_RELEASE_TEMPLATE, slot, 0); }}>
+                  Drop badge: {homeReleaseBadgeSlotLabel(slot)}
+                </div>
+              ))}
+            </div>
+          ) : draggingId && (
             <div
               className="rounded border border-dashed border-zinc-500 p-2 text-xs"
               onDragOver={(e) => { if (dragging.current) e.preventDefault(); }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (moveTargetParent === "__root__" || moveParent) drop(moveParent?.id ?? null, moveSlot, 0);
+                if (moveContainer === "__root__" || moveParent) drop(moveParent?.id ?? null, moveSlot, 0);
               }}
             >
               Drop first in {moveParent?.name ?? "Document"} / {moveSlot}

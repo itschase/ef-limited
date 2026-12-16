@@ -1103,7 +1103,12 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   assert.ok(count.ok);
   const badge = executeSetNativeHomePresentation(count.graph, { group: "cards", field: "homeReleaseBadgePlacement", value: "after-title" });
   assert.ok(badge.ok);
+  assert.equal(badge.graph.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-after-title");
+  assert.equal(badge.graph.documents["doc-home"].nodes["home-listings-item-template"].props.homeReleaseBadgePlacement, undefined);
   const saved = await saveSiteDraft(env, state.revision, { graph: badge.graph });
+
+  const reloaded = await readSiteState(env);
+  assert.equal(reloaded?.state.draft.graph?.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-after-title");
 
   const publicRead = async () => {
     const url = new URL("https://example.test/api/public/presentation");
@@ -1114,6 +1119,7 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   const before = await publicRead();
   assert.equal(resolveNativeHomePresentation(before.source, before.graph), undefined);
   assert.equal(resolveHomeReleasePresentation(before.source, before.graph)?.cardStyle, undefined);
+  assert.equal(resolveHomeReleasePresentation(before.source, before.graph)?.cardSlots?.badge, undefined);
   const activated = await publishSite(env, saved.revision);
   const after = await publicRead();
   assert.deepEqual(resolveNativeHomePresentation(after.source, after.graph), {
@@ -1125,8 +1131,15 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   assert.equal(publishedRelease?.limit, 6);
   assert.deepEqual(after.pages, before.pages);
   assert.deepEqual(after.hero, before.hero);
-  await publishSite(env, activated.revision, state.active.id);
+  const newerBadge = executeSetNativeHomePresentation(badge.graph, { group: "cards", field: "homeReleaseBadgePlacement", value: "hidden" });
+  assert.ok(newerBadge.ok);
+  const newer = await saveSiteDraft(env, activated.revision, { graph: newerBadge.graph });
+  assert.deepEqual((await publicRead()).graph, after.graph);
+  await publishSite(env, newer.revision, state.active.id);
   assert.deepEqual((await publicRead()).graph, before.graph);
+  const stillPrivate = (await readSiteState(env))?.state.draft.graph;
+  assert.equal(stillPrivate?.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-hidden");
+  assert.equal(resolveHomeReleasePresentation("published", stillPrivate)?.cardSlots?.badge, "hidden");
 });
 
 test("Features appearance remains private until publication, preserves core content, and rolls back", async () => {
@@ -1238,4 +1251,35 @@ test("minimum error shell stays chrome-free without repairing a legacy orphan in
   assert.deepEqual(next?.shells["shell-minimal"], old?.shells["shell-minimal"]);
   assert.deepEqual(next?.errorVariants, old?.errorVariants);
   assert.deepEqual(legacy.shells["shell-minimal"].footerNodeIds, ["shell-public-footer"]);
+});
+
+test("publication review recognizes a real Home badge move without treating legacy storage as visual change", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeMoveNode } = await import("../graphCommands");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const moved = executeMoveNode(draftGraph, { documentId: "doc-home", nodeId: "home-listings-card-badge",
+    targetParentId: "home-listings-item-template", targetSlotName: "availability-after-title", targetIndex: 0 });
+  assert.ok(moved.ok);
+  const pending = await saveSiteDraft(env, baseline.revision, { graph: moved.graph });
+  const home = reviewPublicationGraphImpact(pending)?.routes.find(route => route.path === "/");
+  assert.equal(home?.projectedChanges, 1);
+  assert.equal(home?.unverifiedChanges, 0);
+
+  const legacy = structuredClone(draftGraph);
+  legacy.documents["doc-home"].nodes["home-listings-item-template"].props.homeReleaseBadgePlacement = "after-title";
+  const older = await saveSiteDraft(env, pending.revision, { graph: legacy });
+  const legacyActive = await publishSite(env, older.revision);
+  const equivalent = await saveSiteDraft(env, legacyActive.revision, { graph: moved.graph });
+  const same = reviewPublicationGraphImpact(equivalent)?.routes.find(route => route.path === "/");
+  assert.equal(same, undefined);
+  const actualMove = executeMoveNode(legacy, { documentId: "doc-home", nodeId: "home-listings-card-badge",
+    targetParentId: "home-listings-item-template", targetSlotName: "availability-before-title", targetIndex: 0 });
+  assert.ok(actualMove.ok);
+  const liveChange = await saveSiteDraft(env, equivalent.revision, { graph: actualMove.graph });
+  const changed = reviewPublicationGraphImpact(liveChange)?.routes.find(route => route.path === "/");
+  assert.equal(changed?.projectedChanges, 1);
+  assert.equal(changed?.nonPublishedChanges, 0);
+  assert.equal(changed?.unverifiedChanges, 0);
 });

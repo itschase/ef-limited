@@ -171,6 +171,8 @@ Use four explicit labels in the route ledger: **legacy-native** (the real page o
 - Native, saved, Compare and public projections refer to the intended revision; no new admin/API activity from rendering. A ledger maps each previously separate renderer and owner to retained, adapted, or retired.
 
 
+Candidate (04:28 EST continuation), first native component placement: Home's original availability badge keeps its node ID and public release-stock binding. Its actual destination slot drives the native visitor card; older snapshots still decode their existing placement property without rewriting on load. Outline moves, Undo and the compatibility setter share one transaction; invalid destinations and blank/deleted behavior remain bounded. Untouched default Home compared exactly with the independently sealed original at 375/768/1280 CSS px. The isolated publication rehearsal moved the badge through Save, reopened draft and activated snapshot, then restored the original visitor revision without overwriting a newer private hidden-badge draft. This is a single Home component, not completion of R02.
+
 <a id="r03"></a>
 ### R03 · Make visual comparison truthful and fix measured drift
 

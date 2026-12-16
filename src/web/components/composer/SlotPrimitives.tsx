@@ -35,6 +35,7 @@ import {
   projectRecordForAudience,
   resolveCollectionView,
 } from "../../../shared/dataBindings";
+import { HOME_RELEASE_TEMPLATE } from "../../../shared/homeReleasePresentation";
 import { resolveListingPresentation } from "../../../shared/features";
 import { safeExternalUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -1306,6 +1307,7 @@ export function PrimitiveSlotView({
               )}
               <div className="flex flex-wrap items-center gap-1.5">
                 {ctx.renderChildren(node.id, "badge", rec)}
+                {node.id === HOME_RELEASE_TEMPLATE && ctx.renderChildren(node.id, "availability-media", rec)}
                 {annotation?.editorialBadge ? (
                   <Badge variant="outline" className="text-[10px]">
                     {annotation.editorialBadge}
@@ -1314,7 +1316,9 @@ export function PrimitiveSlotView({
               </div>
             </div>
             <div className="space-y-1.5">
+              {node.id === HOME_RELEASE_TEMPLATE && ctx.renderChildren(node.id, "availability-before-title", rec)}
               {ctx.renderChildren(node.id, "default", rec)}
+              {node.id === HOME_RELEASE_TEMPLATE && ctx.renderChildren(node.id, "availability-after-title", rec)}
               {annotation?.ownerNote ? (
                 <p className="rounded border border-border bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300">
                   {annotation.ownerNote}
@@ -1324,6 +1328,7 @@ export function PrimitiveSlotView({
           </div>
           <div className="space-y-2 border-t border-border pt-2">
             {ctx.renderChildren(node.id, "metadata", rec)}
+            {node.id === HOME_RELEASE_TEMPLATE && ctx.renderChildren(node.id, "availability-after-times", rec)}
             <div className="flex flex-wrap items-center justify-between gap-2">
               {ctx.renderChildren(node.id, "actions", rec)}
             </div>

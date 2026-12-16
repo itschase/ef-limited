@@ -6,7 +6,7 @@ import { projectNativeHomePresentationProps, resolveNativeHomePresentation } fro
 import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
 import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
 import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps, resolveHistoryNativePresentation, historyNativeFields } from "./shared/historyNativePresentation";
-import { HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_BADGE_SLOTS, HOME_RELEASE_TEMPLATE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
 import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps, resolveFeaturesWidgetPresentation, resolveFeaturesTabsPresentation } from "./shared/featuresWidgetPresentation";
 import {
   createDefaultPresentationConfig,
@@ -279,11 +279,23 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         const projected = key === "props" ? !sameImpactValue(impactValue(oldProps,path.slice(1)), impactValue(newProps,path.slice(1))) :
           !sameImpactValue(impactValue(pubOld,path),impactValue(pubNew,path));
         if (isNative) {
-          if (key === "props" && projected && nativeChanged && baselineNativeAnchored) note("projectedChanges",label);
+          if (route.builtInKey === "home" && id === HOME_RELEASE_TEMPLATE && key === "props" &&
+              path[1] === "homeReleaseBadgePlacement" && baselineNativeAnchored &&
+              HOME_RELEASE_BADGE_SLOTS.includes(newPublicDoc?.nodes[HOME_RELEASE_BADGE_NODE]?.slotName ?? "")) {
+            // Replacing an old stored selector with a move does not count twice.
+            return;
+          }
+          else if (key === "props" && projected && nativeChanged && baselineNativeAnchored) note("projectedChanges",label);
           else if (key === "props" && !projected && baselineNativeAnchored &&
             !["kind", "httpStatus", "anchorId"].includes(path[1] ?? "") &&
             /^([A-Za-z0-9_-]+)$/.test(path[1] ?? "")) note("nonPublishedChanges",label);
           else if (ignoredNativeFields.has(key) && baselineNativeAnchored) note("nonPublishedChanges",label);
+          else if (route.builtInKey === "home" && id === HOME_RELEASE_BADGE_NODE && key === "slotName" &&
+            baselineNativeAnchored && projected) {
+            const oldBadge = resolveHomeReleasePresentation("published", publicBefore.graph)?.cardSlots?.badge ?? "media";
+            const newBadge = resolveHomeReleasePresentation("published", publicAfter.graph)?.cardSlots?.badge ?? "media";
+            if (oldBadge !== newBadge) note("projectedChanges", label);
+          }
           else if (route.builtInKey === "home" && id === HOME_RELEASE_COLLECTION && key === "binding" &&
             !sameImpactValue(resolveHomeReleasePresentation("published",publicBefore.graph)?.limit,
               resolveHomeReleasePresentation("published",publicAfter.graph)?.limit)) note("projectedChanges",label);

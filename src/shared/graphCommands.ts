@@ -2,7 +2,7 @@ import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout, type NativeError
 import type { ErrorDocVariant } from "./pageGraph";
 import { getNativeEditorialLayoutAnchor, nativeEditorialLayoutRoutes, sanitizeNativeEditorialLayout, type NativeEditorialLayout, type NativeEditorialLayoutPage } from "./nativeEditorialLayout";
 import { HISTORY_DETAIL_DOC, historyDetailDeletionMarker } from "./historyNativePresentation";
-import { HOME_RELEASE_COLLECTION, HOME_RELEASE_DOCUMENT, getHomeReleaseCardCountOverride, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_TEMPLATE, homeReleaseBadgeSlotForPlacement, isCanonicalHomeReleaseBadge, HOME_RELEASE_COLLECTION, HOME_RELEASE_DOCUMENT, getHomeReleaseCardCountOverride, homeReleaseDeletionMarker, getHomeReleaseCardTemplate, sanitizeHomeReleaseCardStyleProps } from "./homeReleasePresentation";
 import { getNativeFeaturesPresentationAnchor, sanitizeNativeFeaturesSectionAppearance, type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance } from "./nativeFeaturesPresentation";
 import { getNativeHomePresentationAnchor, nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "./nativeHomePresentation";
 import { getNativeHomeSectionDocument, sanitizeNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
@@ -337,6 +337,9 @@ export function executeMoveNode(
     return { ok: false, graph, selectedNodeId: node.id, errorCode: "STATE_ONLY_SCOPE",
       error: "State-only components can only move within their state-only section." };
   }
+  const nativeBadge = params.documentId === HOME_RELEASE_DOCUMENT && isCanonicalHomeReleaseBadge(node) &&
+    targetParentId === HOME_RELEASE_TEMPLATE;
+  if (nativeBadge && node.slotName === slotName) return { ok: true, graph, selectedNodeId: node.id };
   const next = cloneGraph(graph);
   const nextDoc = next.documents[params.documentId];
   const nextNode = nextDoc.nodes[params.nodeId];
@@ -350,6 +353,7 @@ export function executeMoveNode(
   const insertAt = Math.max(0, Math.min(currentSiblings.length, Math.trunc(params.targetIndex)));
   nextNode.parentId = targetParentId;
   nextNode.slotName = slotName;
+  if (nativeBadge) delete nextDoc.nodes[HOME_RELEASE_TEMPLATE].props.homeReleaseBadgePlacement;
   currentSiblings.splice(insertAt, 0, nextNode);
   currentSiblings.forEach((n, idx) => {
     n.order = idx;
@@ -369,7 +373,7 @@ export function executeMoveNode(
     params.documentId,
     graph,
     next,
-    [node.id],
+    nativeBadge ? [node.id, HOME_RELEASE_TEMPLATE] : [node.id],
     [params.documentId],
     node.id,
     node.id,
@@ -1159,6 +1163,17 @@ export function executeSetNativeHomePresentation(graph: SiteGraphDocument, param
   }
   const anchor = getStudioNativeHomeAnchor(graph, group);
   if (!anchor) return { ok: false, graph, selectedNodeId, error: "The native Home element is not available in this draft." };
+  if (group === "cards" && field === "homeReleaseBadgePlacement") {
+    const badge = graph.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_BADGE_NODE];
+    const slot = homeReleaseBadgeSlotForPlacement(value ?? "media");
+    if (!slot || !isCanonicalHomeReleaseBadge(badge)) {
+      return { ok: false, graph, selectedNodeId, error: "Choose an available placement for the existing Home badge." };
+    }
+    if (badge.slotName === slot && !Object.hasOwn(anchor.props, "homeReleaseBadgePlacement"))
+      return { ok: true, graph, selectedNodeId };
+    return executeMoveNode(graph, { documentId: HOME_RELEASE_DOCUMENT, nodeId: badge.id,
+      targetParentId: anchor.id, targetSlotName: slot, targetIndex: 0, expectedRevision: graph.documentRevision });
+  }
   if (group === "cards" && field === "homeReleaseCount") {
     const feed = graph.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_COLLECTION];
     if (feed.binding?.providerId !== "releases" || feed.binding.requiredAudience !== "anonymous") {

@@ -1,3 +1,4 @@
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, getHomeReleaseCardTemplate, isCanonicalHomeReleaseBadge, isHomeReleaseBadgeSlot } from "./homeReleasePresentation";
 import type { GraphNode, RouteManifestEntry, SiteGraphDocument } from "./pageGraph";
 import { resolveComponentDefinition } from "./graphResolution";
 
@@ -120,6 +121,27 @@ export function validatePlacement(
   const slotName = targetParentId === null ? "root" : input.targetSlotName || "default";
   const ignored = new Set(input.ignoreExistingNodeIds || []);
 
+  const homeBadgeParent = doc.id === HOME_RELEASE_DOCUMENT && targetParentId === HOME_RELEASE_TEMPLATE;
+  const customBadgeSlot = slotName !== "badge" && isHomeReleaseBadgeSlot(slotName);
+  const nativeBadgeIncoming = input.incomingRootNodes.find(node => node.id === HOME_RELEASE_BADGE_NODE &&
+    (doc.id === HOME_RELEASE_DOCUMENT || input.graph.documents[HOME_RELEASE_DOCUMENT]?.nodes[node.id] === node));
+  const nativeBadgeMove = Boolean(homeBadgeParent && customBadgeSlot &&
+    input.incomingRootNodes.length === 1 && nativeBadgeIncoming && doc.nodes[nativeBadgeIncoming.id] === nativeBadgeIncoming &&
+    ignored.has(nativeBadgeIncoming.id) && isCanonicalHomeReleaseBadge(nativeBadgeIncoming) &&
+    isHomeReleaseBadgeSlot(nativeBadgeIncoming.slotName) && getHomeReleaseCardTemplate(input.graph) === targetParent);
+  if ((nativeBadgeIncoming && !nativeBadgeMove) || (homeBadgeParent && customBadgeSlot && !nativeBadgeMove)) {
+    return { valid: false, code: "NATIVE_HOME_BADGE_SCOPE",
+      error: "Move the existing Home availability badge between its own card placements." };
+  }
+  if (nativeBadgeMove && (targetParent?.slotOverrides?.[nativeBadgeIncoming!.slotName]?.mode === "blank" ||
+      targetParent?.slotOverrides?.[nativeBadgeIncoming!.slotName]?.mode === "inherit" ||
+      targetParent?.slotOverrides?.[slotName]?.mode === "blank" ||
+      targetParent?.slotOverrides?.[slotName]?.mode === "inherit" ||
+      Object.values(doc.nodes).some(node => node.id !== HOME_RELEASE_BADGE_NODE && node.parentId === targetParentId && node.slotName === slotName))) {
+    return { valid: false, code: "NATIVE_HOME_BADGE_OCCUPIED",
+      error: "This badge placement is explicitly blank, inherited, or already occupied." };
+  }
+
   // Cycle checks for existing nodes
   for (const incoming of input.incomingRootNodes) {
     if (doc.nodes[incoming.id] && hasParentCycleLocal(doc.nodes, incoming.id, targetParentId)) {
@@ -163,7 +185,7 @@ export function validatePlacement(
     }
     if (def.slots && def.slots.length > 0) {
       const slotDecl = def.slots.find((s) => s.name === slotName);
-      if (!slotDecl && slotName !== "default") {
+      if (!slotDecl && slotName !== "default" && !nativeBadgeMove) {
         return {
           valid: false,
           code: "UNKNOWN_SLOT",

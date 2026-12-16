@@ -6,6 +6,42 @@ export const HOME_RELEASE_SECTION = "home-listings-section";
 export const HOME_RELEASE_COLLECTION = "home-listings-collection";
 export const HOME_RELEASE_TEMPLATE = "home-listings-item-template";
 
+export const HOME_RELEASE_BADGE_NODE = "home-listings-card-badge";
+const badgePlacements = {
+  badge: "media",
+  "availability-media": "media",
+  "availability-before-title": "before-title",
+  "availability-after-title": "after-title",
+  "availability-after-times": "after-times",
+  "availability-hidden": "hidden",
+} as const;
+export const HOME_RELEASE_BADGE_SLOTS = Object.keys(badgePlacements).filter(slot => slot !== "badge");
+const badgeSlotLabels: Record<keyof typeof badgePlacements, string> = {
+  badge: "On image",
+  "availability-media": "On image",
+  "availability-before-title": "Before title",
+  "availability-after-title": "After title",
+  "availability-after-times": "After dates",
+  "availability-hidden": "Hidden",
+};
+
+export function isHomeReleaseBadgeSlot(slot: string): slot is keyof typeof badgePlacements {
+  return Object.hasOwn(badgePlacements, slot);
+}
+export function homeReleaseBadgeSlotLabel(slot: string) {
+  return isHomeReleaseBadgeSlot(slot) ? badgeSlotLabels[slot] : slot;
+}
+export function homeReleaseBadgeSlotForPlacement(value: unknown) {
+  return HOME_RELEASE_BADGE_SLOTS.find(slot => isHomeReleaseBadgeSlot(slot) && badgePlacements[slot] === value);
+}
+
+export function isCanonicalHomeReleaseBadge(node: GraphNode | undefined): node is GraphNode {
+  return Boolean(node?.id === HOME_RELEASE_BADGE_NODE && node.kind === "badge" &&
+    node.parentId === HOME_RELEASE_TEMPLATE && node.binding?.providerId === "releases" &&
+    node.binding.fieldPath === "isAvailable" && node.binding.requiredAudience === "anonymous" &&
+    publicAudience(node) && !blank(node) && node.originTag !== "synthetic_fixture");
+}
+
 const copyFields = [
   ["sectionBadge", "homeReleaseBadgeAuthored", 160],
   ["sectionTitle", "homeReleaseTitleAuthored", 250],
@@ -13,7 +49,7 @@ const copyFields = [
 ] as const;
 const cardFields = [
   { field: "media", id: "home-listings-card-media", kind: "image", slot: "media", marker: "homeReleaseHideMedia" },
-  { field: "badge", id: "home-listings-card-badge", kind: "badge", slot: "badge", marker: "homeReleaseHideBadge" },
+  { field: "badge", id: HOME_RELEASE_BADGE_NODE, kind: "badge", slot: "badge", marker: "homeReleaseHideBadge" },
   { field: "title", id: "home-listings-card-title", kind: "heading", slot: "default", marker: "homeReleaseHideTitle" },
   { field: "summary", id: "home-listings-card-desc", kind: "text", slot: "default", marker: "homeReleaseHideSummary" },
 ] as const;
@@ -79,7 +115,7 @@ function template(node: GraphNode | undefined): node is GraphNode & { id: typeof
 }
 function fieldRule(node: GraphNode | undefined) {
   if (!node || node.parentId !== HOME_RELEASE_TEMPLATE) return;
-  return cardFields.find(rule => rule.id === node.id && rule.kind === node.kind && rule.slot === node.slotName);
+  return cardFields.find(rule => rule.id === node.id && rule.kind === node.kind && (rule.field === "badge" ? isHomeReleaseBadgeSlot(node.slotName) : rule.slot === node.slotName));
 }
 function readCopy(node: GraphNode): NonNullable<HomeReleasePresentation["copy"]> {
   const copy: NonNullable<HomeReleasePresentation["copy"]> = {};
@@ -128,6 +164,9 @@ export function projectHomeReleaseProps(node: GraphNode, nodes: Record<string, G
     clean.homeReleaseCountAuthored = true;
   } else if (template(node)) {
     Object.assign(clean, sanitizeHomeReleaseCardStyleProps(node.props));
+    const badge = nodes[HOME_RELEASE_BADGE_NODE];
+    // Compatibility read only: a structural badge never carries a shadow placement prop.
+    if (badge && badge.parentId === node.id && badge.slotName !== "badge" && isHomeReleaseBadgeSlot(badge.slotName)) delete clean.homeReleaseBadgePlacement;
     for (const rule of cardFields) {
       if (node.props?.[rule.marker] === true && !Object.hasOwn(nodes, rule.id)) clean[rule.marker] = true;
     }
@@ -165,14 +204,21 @@ export function resolveHomeReleasePresentation(
   const fields: HomeReleaseCardFields = {};
   for (const rule of cardFields) {
     const node = doc.nodes[rule.id];
-    const slotOverride = card.slotOverrides?.[rule.slot];
+    const activeSlot = rule.field === "badge" && node && fieldRule(node) === rule ? node.slotName : rule.slot;
+    const slotOverride = card.slotOverrides?.[activeSlot];
     if ((slotOverride?.mode === "blank" && slotOverride.disposition === "explicit_blank") ||
         (!node && card.props?.[rule.marker] === true) ||
         (fieldRule(node) === rule && publicAudience(node) && blank(node))) fields[rule.field] = false;
   }
   view.cardFields = fields;
-  const slots = readCardSlots(card.props);
-  if (slots) view.cardSlots = slots;
+  const slots = readCardSlots(card.props) ?? {};
+  const badge = doc.nodes[HOME_RELEASE_BADGE_NODE];
+  if (badge && badge.parentId === card.id && badge.slotName !== "badge" && isHomeReleaseBadgeSlot(badge.slotName)) {
+    delete slots.badge;
+    if (isCanonicalHomeReleaseBadge(badge) && fields.badge !== false &&
+        badgePlacements[badge.slotName] !== "media") slots.badge = badgePlacements[badge.slotName];
+  }
+  if (Object.keys(slots).length) view.cardSlots = slots;
   const style = readCardStyle(card.props);
   if (Object.keys(style).length) view.cardStyle = style;
   return view;
