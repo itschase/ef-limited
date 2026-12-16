@@ -1,4 +1,4 @@
-import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type SyntheticEvent } from "react";
 import { CreatorContactCard } from "@/features/about/CreatorContactCard";
@@ -46,6 +46,7 @@ export function LegalPageSections({
   kind,
   config,
   nativeLayout,
+  contactBannerHeight,
   creator,
   anonymousCreatorMedia,
   previewMode = false,
@@ -53,6 +54,7 @@ export function LegalPageSections({
   kind: "privacy" | "terms";
   config: LegalPageContentConfig;
   nativeLayout?: NativeEditorialLayout;
+  contactBannerHeight?: ContactBannerHeight;
   creator?: CreatorProfile;
   anonymousCreatorMedia?: boolean;
   previewMode?: boolean;
@@ -119,7 +121,7 @@ export function LegalPageSections({
           )}
         </div>
       </Card>
-      {creator && config.showContact !== false && <CreatorContactCard creator={creator} heading="Contact Chase" embedded previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />}
+      {creator && config.showContact !== false && <CreatorContactCard creator={creator} heading="Contact Chase" embedded bannerHeight={contactBannerHeight} previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />}
     </div>
   );
 }

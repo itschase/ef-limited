@@ -1,3 +1,4 @@
+import { getNativeEditorialContact } from "./nativeEditorialLayout";
 import type { GraphNode, PageGraphDocument, SiteGraphDocument } from "./pageGraph";
 import { isFeaturesWidgetSection, isFeaturesWidgetSlot, isFeaturesPreviewsSection, matchFeaturesTab } from "./featuresWidgetPresentation";
 import { historyNativeFields, isHistoryNativeInspectorTarget } from "./historyNativePresentation";
@@ -30,9 +31,12 @@ export function classifyStudioInspector(graph: SiteGraphDocument, document?: Pag
       (isFeaturesPreviewsSection(owner) && node && featureTab && featureTab.mode === node.props.featuresExampleMode)));
   const history = Boolean(nativePublic && (builtIn === "history" || builtIn === "history_detail") && document && node &&
     historyNativeFields(document.id, node.id).length && isHistoryNativeInspectorTarget(graph, document, node.id));
+  const editorialContact = Boolean(nativePublic && node &&
+    (builtIn === "about" || builtIn === "terms" || builtIn === "privacy") &&
+    getNativeEditorialContact(graph, builtIn) === node);
   return {
     general: !active ? "preview-only" : builtIn ? "preview-only" : "custom-published",
     manageChangelog: Boolean(active && builtIn === "changelog"),
-    homeReleaseHeading, homeReleaseCount, featuresExample, history,
+    homeReleaseHeading, homeReleaseCount, featuresExample, history, editorialContact,
   } as const;
 }

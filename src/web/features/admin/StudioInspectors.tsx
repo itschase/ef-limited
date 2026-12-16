@@ -18,6 +18,7 @@ import type {
   ValueDisposition,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
+import { sanitizeContactBannerHeight } from "../../../shared/nativeEditorialLayout";
 import { historyNativeFields, historyNativeMarker } from "../../../shared/historyNativePresentation";
 import { classifyStudioInspector } from "../../../shared/studioInspectorApplicability";
 import { projectFeaturesWidgetProps } from "../../../shared/featuresWidgetPresentation";
@@ -431,6 +432,26 @@ export function StudioInspectors({
                 </div>
               );
             })}
+
+            {applicability.editorialContact && (
+              <div className="space-y-1">
+                <Label htmlFor={uid + "-contact-banner"} className="text-[11px]">Contact banner height</Label>
+                <NativePublicationLabel />
+                <Select disabled={node.locked} value={sanitizeContactBannerHeight(node.props.nativeContactBannerHeight) ?? "inherit"}
+                  onValueChange={(value) => onUpdateNode({
+                    nodeId: node.id,
+                    label: value === "inherit" ? "Reset contact banner height" : "Change contact banner height",
+                    patchProps: { nativeContactBannerHeight: sanitizeContactBannerHeight(value) ?? null },
+                  })}>
+                  <SelectTrigger id={uid + "-contact-banner"} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="inherit">Use original height (160 px)</SelectItem>
+                    <SelectItem value="compact">Compact (128 px)</SelectItem>
+                    <SelectItem value="spacious">Spacious (192 px)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             {historyFields.length > 0 && (
               <fieldset className="space-y-2 rounded-md border border-border p-2">

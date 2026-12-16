@@ -8,7 +8,7 @@ import { HOME_MONITORING_CODEC, HOME_MONITORING_INHERITED_TOPOLOGY, HOME_MONITOR
 import { monitoringAt, monitoringPlacements } from "./shared/nativeMonitoring";
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "./shared/nativeHomeSections";
 import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
-import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
+import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, resolveNativeEditorialContactBanner } from "./shared/nativeEditorialLayout";
 import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps, resolveHistoryNativePresentation, historyNativeFields } from "./shared/historyNativePresentation";
 import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_BADGE_SLOTS, HOME_RELEASE_TEMPLATE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
 import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps, resolveFeaturesWidgetPresentation, resolveFeaturesTabsPresentation } from "./shared/featuresWidgetPresentation";
@@ -166,7 +166,10 @@ function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocu
     ];
     case "about":
     case "terms":
-    case "privacy": return resolveNativeEditorialLayout("published", graph, route.builtInKey);
+    case "privacy": return [
+      resolveNativeEditorialLayout("published", graph, route.builtInKey),
+      resolveNativeEditorialContactBanner("published", graph, route.builtInKey),
+    ];
     case "error_not_found":
     case "error_denied":
     case "error_unavailable": {

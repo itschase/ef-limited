@@ -154,3 +154,24 @@ test("History archive spacing is projected only to the browse route", async () =
   const published = await publishSite(env, saved.revision);
   assert.equal(publicSiteView(published.published).graph?.documents["doc-history"].nodes["history-collection"].props.historyGridGap, "tight");
 });
+
+test("editorial contact banner appearance is isolated from other routes and the active snapshot", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  bundle.pages.terms.showContact = true;
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const draft = structuredClone(initial);
+  draft.documentRevision++;
+  draft.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight = "compact";
+  const saved = await saveSiteDraft(env, state.revision, { graph: draft });
+  const impact = reviewPublicationGraphImpact(saved);
+  assert.ok(impact);
+  assert.deepEqual(impact.routes.map(route => [route.routeId, route.projectedChanges]), [["route-terms", 1]]);
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight, undefined);
+  const publish = await publishSite(env, saved.revision);
+  const active = publicSiteView(publish.published);
+  assert.equal(active.graph?.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight, "compact");
+  assert.deepEqual(active.pages.terms, state.published.pages.terms);
+});
