@@ -623,7 +623,7 @@ export function StudioWorkspace({
             { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
         ) : (
           <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
-            <div className="min-w-0" inert>
+            <div className="min-w-0" inert={builtInKey !== "home"}>
               {builtInKey === "home" ? legacyPage("home", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
                 : errorKind ? <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
                 : <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
@@ -1294,7 +1294,7 @@ export function StudioWorkspace({
                         <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
                       </div>
                     ) : showNativeHome ? (
-                      <div inert aria-label="Baseline native Home page">
+                      <div aria-label="Baseline native Home page">
                         {legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
                       </div>
                     ) : showNativeFeatures ? (
@@ -1339,7 +1339,7 @@ export function StudioWorkspace({
                       Working Draft
                     </div>
                     {showNativeHome ? (
-                      <div inert aria-label="Draft native Home page">
+                      <div aria-label="Draft native Home page">
                         {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                       </div>
                     ) : showNativeFeatures ? (
@@ -1398,7 +1398,7 @@ export function StudioWorkspace({
               ) : (
                 <ResponsivePreview width={previewWidth} scaleMode={previewScale} motion={reducePreviewMotion ? "reduce" : "system"} isolated>
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
-                    {showNativeHome ? <div inert aria-label="Native Home page preview">
+                    {showNativeHome ? <div aria-label="Native Home page preview">
                       {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                     </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
                       <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />

@@ -41,7 +41,6 @@ import {
   AboutPageContentConfig,
   AboutSectionKey,
   apiFetch,
-  fetchPublicHeartbeat,
   EditableFeatureCard,
   EditableTextSection,
   FeaturesPageContentConfig,
@@ -56,7 +55,6 @@ import {
   PageSectionAlignment,
   PageSurfaceStyle,
   PresentationBundleResponse,
-  PublicListingsResponse,
   type SessionResponse,
   SitePagesConfig,
 } from "@/lib/api";
@@ -82,7 +80,7 @@ import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExampl
 import { projectStudioFeatureListings, projectStudioGalleryArtwork } from "../../../shared/studioFeaturePreviewData";
 import { findStudioCustomPageReference, StudioCustomPageReference } from "./StudioCustomPageReference";
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
-import { StudioHistoryFrame } from "./StudioHistoryFrame";
+import { StudioHistoryFrame, StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { ChangelogStudioReference } from "@/features/changelog/ChangelogPage";
@@ -92,6 +90,10 @@ import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { IconPicker } from "@/components/common/IconPicker";
 import { homeListingsQuery } from "@/lib/homeListings";
+import {
+  publicFeaturesListingsQuery, publicStatusQuery, resolvePublicHomeReadState, resolvePublicFeaturesReadState,
+  shouldRefreshPublicHomeListings, shouldRefreshPublicFeaturesListings, type PublicHomeSessionFallback,
+} from "@/lib/publicPageReadState";
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
@@ -623,13 +625,6 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     staleTime: 20_000,
   });
 
-  const { data: listingsData } = useQuery<PublicListingsResponse>({
-    queryKey: ["public-listings"],
-    queryFn: () => apiFetch<PublicListingsResponse>("/api/public/listings"),
-    staleTime: 120_000,
-    refetchOnWindowFocus: false,
-  });
-
   const initialFocusHero =
     typeof window !== "undefined" &&
     (window.location.pathname === "/admin/hero" ||
@@ -663,28 +658,51 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     path.searchParams.set("mode", mode);
     window.history.replaceState(window.history.state, "", path);
   }
-  const { presentation: livePresentation } = useSitePresentation();
+  const { presentation: livePresentation, isLoading: isPublicPresentationLoading } = useSitePresentation();
   const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home";
   const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
+  const featuresListingsQuery = useQuery({
+    ...publicFeaturesListingsQuery,
+    // Keep the legacy Page Sections refresh window; native Studio uses the Features read policy.
+    staleTime: shouldReadFeatures ? publicFeaturesListingsQuery.staleTime : 120_000,
+    refetchOnReconnect: shouldReadFeatures ? false : undefined,
+  });
+  const { data: listingsData } = featuresListingsQuery;
   const { data: publicPreviewVisitor } = useQuery({
     queryKey: ["studio-public-visitor"],
     queryFn: async ({ signal }) => {
-      const { creatorProfile, publicOrigin } = await apiFetch<Pick<SessionResponse, "creatorProfile" | "publicOrigin">>(
-        "/api/session", { credentials: "omit", cache: "no-store", signal });
-      return { creatorProfile, publicOrigin };
+      const { creatorProfile, publicOrigin, archiveFallback, botStatus, scheduledIntervalMs, monitorStatus } =
+        await apiFetch<Pick<SessionResponse, "creatorProfile" | "publicOrigin"> & PublicHomeSessionFallback>(
+          "/api/session", { credentials: "omit", cache: "no-store", signal });
+      return { creatorProfile, publicOrigin, archiveFallback, botStatus, scheduledIntervalMs, monitorStatus };
     },
     enabled: editorMode === "studio" || (standalonePreviewId !== null && /^route-(?:home|about|terms|privacy)$/.test(standalonePreviewId)),
     staleTime: 120_000,
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const { data: homeListings } = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
-  const { data: homeHeartbeat } = useQuery({
-    queryKey: ["public-status"],
-    queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
-    enabled: shouldReadNativeHome || shouldReadFeatures,
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
+  const homeRead = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
+  const heartbeatRead = useQuery({ ...publicStatusQuery, enabled: shouldReadNativeHome || shouldReadFeatures });
+  const { data: homeListings } = homeRead;
+  const { data: homeHeartbeat, dataUpdatedAt: statusUpdatedAt } = heartbeatRead;
+  useEffect(() => {
+    if (shouldReadNativeHome && shouldRefreshPublicHomeListings(homeHeartbeat, homeListings)) {
+      void queryClient.invalidateQueries({ queryKey: homeListingsQuery.queryKey, exact: true });
+    }
+  }, [queryClient, shouldReadNativeHome, statusUpdatedAt, homeHeartbeat?.catalogVersion, homeHeartbeat?.historyPending,
+    homeListings?.catalogVersion, homeListings?.archiveFallback, homeListings?.liveFallback]);
+  useEffect(() => {
+    if (shouldReadFeatures && shouldRefreshPublicFeaturesListings(homeHeartbeat, listingsData)) {
+      void queryClient.invalidateQueries({ queryKey: publicFeaturesListingsQuery.queryKey, exact: true });
+    }
+  }, [queryClient, shouldReadFeatures, homeHeartbeat, listingsData]);
+
+  // Home must not fall back to the Features catalog: a failed read is not an empty or healthy archive.
+  const nativeHomeReadState = resolvePublicHomeReadState({
+    listingsQuery: homeRead, heartbeatQuery: heartbeatRead, session: publicPreviewVisitor,
+  });
+  const nativeFeaturesReadState = resolvePublicFeaturesReadState({
+    listingsQuery: featuresListingsQuery, presentationLoading: isPublicPresentationLoading, heartbeat: homeHeartbeat,
   });
   const [activeTab, setActiveTab] = useState<PageTabKey>(() => {
     const requested = new URLSearchParams(window.location.search).get("editor");
@@ -1621,14 +1639,13 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     {page === "features" ? <StudioFeaturesReference
                         featuresCopy={bundle.pages.features}
                         scheduledIntervalMs={getStoreCheckIntervalMs(bundle.pages.site)}
-                        listings={listingsData?.listings || []}
+                        {...nativeFeaturesReadState}
                         inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
                         soldOutTemplate={soldOut}
                         widgetTemplate={widget}
                         widgetShowcase={resolveFeaturesWidgetPresentation("published", liveShapeGraph ?? bundle.graph, widget)}
                         previewTabs={resolveFeaturesTabsPresentation("published", liveShapeGraph ?? bundle.graph, inStock, soldOut, widget)}
                         nativePresentation={resolveNativeFeaturesPresentation("published", featuresGraph)}
-                        monitorStatus={homeHeartbeat?.monitorStatus || listingsData?.monitorStatus || null}
                         shell={{ graph: featuresGraph, creator: legalPreviewSession?.creatorProfile }}
                         publicOrigin={livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin)}
                         focusSection={focusSection}
@@ -1638,22 +1655,15 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
                       />
-                    : <PublicLayout readOnlyPreview={{ graph: liveShapeGraph ?? bundle.graph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
+                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: liveShapeGraph ?? bundle.graph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
                       <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
                         releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
                         nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
                         communityJoinUrl={livePresentation?.joinUrl}
-                        heroConfig={bundle.hero} listings={homeListings?.listings ?? listingsData?.listings ?? []}
-                        archiveFallback={homeListings?.archiveFallback}
-                        archiveSavedAt={homeListings?.archiveSavedAt}
-                        botStatus={homeHeartbeat?.botStatus ?? listingsData?.botStatus}
-                        monitorHealth={homeHeartbeat?.monitorHealth ?? listingsData?.monitorHealth}
-                        historyPending={homeHeartbeat?.historyPending}
-                        scheduledIntervalMs={homeHeartbeat?.scheduledIntervalMs ?? getStoreCheckIntervalMs(bundle.pages.site)}
-                        lastCheckedAt={homeHeartbeat?.lastCheckedAt ?? listingsData?.lastCheckedAt}
-                        lastVerifiedSuccessAt={homeHeartbeat?.lastSuccessAt ?? listingsData?.lastSuccessAt}
+                        heroConfig={bundle.hero}
+                        {...nativeHomeReadState}
                         isAuthenticated={audience !== "anonymous"} previewMode />
-                    </PublicLayout>}
+                    </PublicLayout></StudioReadOnlyActions>}
                   </WebsiteBoundary>
                 </WebsitePreviewContext.Provider>;
               }}

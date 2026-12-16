@@ -4,9 +4,7 @@ import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   apiFetch,
-  PublicListingsResponse,
   PublicPresentationResponse,
-  fetchPublicHeartbeat,
 } from "@/lib/api";
 import {
   DEFAULT_IN_STOCK_TEMPLATE,
@@ -15,6 +13,7 @@ import {
   DEFAULT_WIDGET_TEMPLATE,
 } from "../../../shared/presentation";
 import { galleryPreviewRequest } from "../../../shared/galleryPreview";
+import { publicFeaturesListingsQuery, publicStatusQuery, resolvePublicFeaturesReadState, shouldRefreshPublicFeaturesListings, shouldRefreshPublicPresentation } from "@/lib/publicPageReadState";
 import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
@@ -27,13 +26,8 @@ export function FeaturesPage() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
 
-  const { data: listingsData, isLoading: isListingsLoading } = useQuery({
-    queryKey: ["public-listings"],
-    queryFn: () => apiFetch<PublicListingsResponse>("/api/public/listings"),
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
+  const listingsQuery = useQuery(publicFeaturesListingsQuery);
+  const { data: listingsData } = listingsQuery;
 
   const { data: presentationData, isLoading: isPresentationLoading } = useQuery({
     queryKey: ["public-presentation"],
@@ -42,29 +36,16 @@ export function FeaturesPage() {
     refetchOnWindowFocus: false,
   });
 
-  const { data: statusHeartbeat } = useQuery({
-    queryKey: ["public-status"],
-    queryFn: ({ signal }) => fetchPublicHeartbeat(signal),
-    staleTime: 30_000,
-    refetchInterval: 45_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
-  });
+  const { data: statusHeartbeat } = useQuery(publicStatusQuery);
 
   useEffect(() => {
-    if (!statusHeartbeat || !listingsData) return;
-    const nextCat = statusHeartbeat.catalogVersion || 0;
-    const prevCat = listingsData.catalogVersion || 0;
-    if (nextCat > 0 && prevCat > 0 && nextCat !== prevCat) {
+    if (shouldRefreshPublicFeaturesListings(statusHeartbeat, listingsData)) {
       void queryClient.invalidateQueries({ queryKey: ["public-listings"] });
     }
   }, [statusHeartbeat, listingsData, queryClient]);
 
   useEffect(() => {
-    if (!statusHeartbeat || !presentationData) return;
-    const nextPres = statusHeartbeat.presentationVersion || 0;
-    const prevPres = presentationData.version || 0;
-    if (nextPres > 0 && prevPres > 0 && nextPres !== prevPres) {
+    if (shouldRefreshPublicPresentation(statusHeartbeat, presentationData, "features")) {
       void queryClient.invalidateQueries({ queryKey: ["public-presentation"] });
     }
   }, [statusHeartbeat, presentationData, queryClient]);
@@ -78,7 +59,8 @@ export function FeaturesPage() {
       ? window.location.origin
       : "https://everfall-limited-watcher.itschase.workers.dev");
 
-  const listings = listingsData?.listings || [];
+  const readState = resolvePublicFeaturesReadState({ listingsQuery, presentationLoading: isPresentationLoading, heartbeat: statusHeartbeat });
+  const { listings } = readState;
   const inStockTemplate =
     presentationData?.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
   const soldOutTemplate =
@@ -94,8 +76,6 @@ export function FeaturesPage() {
     presentationData?.pages?.features ||
     statusHeartbeat?.pages?.features ||
     DEFAULT_SITE_PAGES_CONFIG.features;
-  const monitorStatus =
-    statusHeartbeat?.monitorStatus || listingsData?.monitorStatus || null;
 
   const featuresCanonical = `${publicOrigin.replace(/\/+$/, "")}/features`;
   const featuresJsonLd = useMemo(
@@ -130,7 +110,7 @@ export function FeaturesPage() {
       <FeaturesPageSections
         featuresCopy={featuresCopy}
         scheduledIntervalMs={getStoreCheckIntervalMs(presentationData?.pages?.site || statusHeartbeat?.pages?.site)}
-        listings={listings}
+        {...readState}
         inStockTemplate={inStockTemplate}
         soldOutTemplate={soldOutTemplate}
         widgetTemplate={widgetTemplate}
@@ -138,10 +118,8 @@ export function FeaturesPage() {
         widgetShowcase={resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate)}
         nativePresentation={resolveNativeFeaturesPresentation(presentationData?.source, presentationData?.graph)}
         galleryArtwork={galleryArtwork}
-        monitorStatus={monitorStatus}
         publicOrigin={publicOrigin}
         inviteUrl={inviteUrl}
-        isPreviewLoading={isListingsLoading || isPresentationLoading}
       />
     </PublicLayout>
   );
