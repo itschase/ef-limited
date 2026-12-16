@@ -35,6 +35,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 interface VehicleCardProps {
   listing: ListingItem;
+  releaseFields?: import("../../../shared/homeReleasePresentation").HomeReleaseCardFields;
   previewMode?: boolean;
   isRefreshing?: boolean;
   onInspect?: (listing: ListingItem) => void;
@@ -165,6 +166,7 @@ export function FeatureChipList({
 
 export function VehicleCard({
   listing,
+  releaseFields,
   previewMode = false,
   isRefreshing,
   onInspect,
@@ -232,7 +234,7 @@ export function VehicleCard({
       )}
     >
       {/* Image Viewport */}
-      <div
+      {releaseFields?.media !== false && <div
         data-preview-region="vehicle-images"
         className="group/img relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-zinc-950"
       >
@@ -275,12 +277,12 @@ export function VehicleCard({
           </div>
         )}
 
-        <div data-preview-region="vehicle-stock" className="pointer-events-none absolute right-3 top-3 z-10">
+        {releaseFields?.badge !== false && <div data-preview-region="vehicle-stock" className="pointer-events-none absolute right-3 top-3 z-10">
           <StockStatusPill
             isAvailable={listing.isAvailable}
             isRefreshing={isRefreshing}
           />
-        </div>
+        </div>}
 
         {images.length > 1 && (
           <>
@@ -309,10 +311,10 @@ export function VehicleCard({
             </div>
           </>
         )}
-      </div>
+      </div>}
 
       {/* Thumbnail Strip */}
-      {images.length > 1 && (
+      {releaseFields?.media !== false && images.length > 1 && (
         <div
           className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-border bg-zinc-900/80 px-3 py-2"
         >
@@ -355,7 +357,13 @@ export function VehicleCard({
       <div className="flex flex-1 flex-col justify-between p-5">
         <div>
           <div data-preview-region="vehicle-title" className="flex items-start justify-between gap-3">
-            {onInspect ? (
+            {releaseFields?.title === false ? (
+              releaseFields?.media === false && onInspect ? <button type="button" onClick={handleCardInspect}
+                aria-label={`View ${displayName} details & gallery`}
+                className="rounded text-sm font-medium text-muted-foreground hover:text-white focus-visible:ring-2 focus-visible:ring-ring">
+                View details
+              </button> : null
+            ) : onInspect ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -397,6 +405,11 @@ export function VehicleCard({
             </Tooltip>
           </div>
 
+          {releaseFields?.media === false && releaseFields.badge !== false && (
+            <div data-preview-region="vehicle-stock" className="mt-2">
+              <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} />
+            </div>
+          )}
           {/* Normalized Features (Quantity Limited -> Custom Sound -> Custom Options) */}
 
           <div data-preview-region="vehicle-features"><FeatureChipList features={cardFeatures} className="mt-2.5" /></div>
@@ -414,9 +427,9 @@ export function VehicleCard({
           </div>
 
           {/* Concise Normalized Summary */}
-          <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-zinc-300">
+          {releaseFields?.summary !== false && <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-zinc-300">
             {conciseSummary}
-          </p>
+          </p>}
 
           {/* Expandable Metadata Disclosure */}
           <div className="mt-3" onClick={(e) => e.stopPropagation()}>

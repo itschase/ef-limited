@@ -1,3 +1,4 @@
+import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { useId } from "react";
 import { DiscordMark } from "@/components/common/DiscordMark";
 import type { CreatorProfile } from "@/lib/api";
@@ -16,7 +17,7 @@ function GitHubMark() {
   );
 }
 
-export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean }) {
+export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"] }) {
   const headingId = useId();
   const displayName = creator.profile?.globalName || creator.username;
   const discordUrl =
@@ -26,7 +27,7 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
   return (
     <section
       aria-labelledby={headingId}
-      className={embedded ? "mt-6 w-full min-w-0" : "mx-auto max-w-5xl px-4 pb-12 pt-6 sm:px-6 lg:px-8"}
+      className={embedded ? "mt-6 w-full min-w-0" : `mx-auto ${sectionWidth === "narrow" ? "max-w-3xl" : sectionWidth === "wide" ? "max-w-6xl" : "max-w-5xl"} px-4 pb-12 pt-6 sm:px-6 lg:px-8`}
     >
       <h2
         id={headingId}

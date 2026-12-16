@@ -4,7 +4,7 @@ import { DEFAULT_SITE_CONTENT } from "../../shared/siteContent";
 import { useContext } from "react";
 import { WebsitePreviewContext } from "@/components/layout/WebsiteBoundary";
 
-export function useSiteContent() {
+export function useSitePresentation() {
   const preview = useContext(WebsitePreviewContext);
   const { data } = useQuery<PublicPresentationResponse>({
     queryKey: ["public-presentation"],
@@ -12,5 +12,9 @@ export function useSiteContent() {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
-  return preview ?? data?.pages?.site ?? DEFAULT_SITE_CONTENT;
+  return { site: preview ?? data?.pages?.site ?? DEFAULT_SITE_CONTENT, presentation: preview ? undefined : data };
+}
+
+export function useSiteContent() {
+  return useSitePresentation().site;
 }

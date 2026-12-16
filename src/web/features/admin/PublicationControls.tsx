@@ -230,7 +230,9 @@ export function PublicationControls({
               <DialogDescription>
                 {review === "publish"
                   ? "This publishes the saved page content, navigation and appearance. Review your page previews before continuing."
-                  : "This publishes the selected website content as a new revision and replaces the saved draft. Store records and Discord destinations are preserved."}
+                  : status.hasDraft
+                    ? "This restores the selected website content as a new published revision. Your saved draft, store records, and Discord destinations are preserved."
+                    : "This restores the selected website content as a new published revision. Store records and Discord destinations are preserved. This does not roll back the app code."}
               </DialogDescription>
             </DialogHeader>
             {review === "publish" && Boolean(status.changes?.length) && <details className="max-h-80 overflow-auto rounded-md border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Review changed fields ({status.changes!.length}{status.changes!.length === 200 ? "+" : ""})</summary><div className="mt-3 space-y-4">{status.changes!.map((change,index) => <div key={index} className="space-y-2 border-t border-border pt-3 text-sm"><p className="font-medium capitalize">{change.field}</p><p className="break-words text-muted-foreground"><span className="font-medium">Before: </span>{change.before || "Empty"}</p><p className="break-words"><span className="font-medium">After: </span>{change.after || "Empty"}</p></div>)}</div></details>}

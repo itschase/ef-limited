@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { StudioFeatureExample, StudioFeatureExamples } from "./StudioFeatureExample";
 
 export interface SlotRenderContext {
   graph: SiteGraphDocument;
@@ -50,7 +51,7 @@ export interface SlotRenderContext {
   records: Array<{ id: string } & Record<string, unknown>>;
   activeRecord?: ({ id: string } & Record<string, unknown>) | null;
   previewMode?: boolean;
-  shellPreview?: { mobile: boolean; mobileNavMode: "drawer" | "inline" | "none"; navigationStyle: "links" | "pills" };
+  shellPreview?: { mobile: boolean; mobileNavMode: "drawer" | "inline" | "none"; navigationStyle: "links" | "pills"; mobileLinks?: unknown };
   simulatedNowMs?: number;
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
@@ -181,6 +182,7 @@ export function PrimitiveSlotView({
   compiledCss?: React.CSSProperties;
 }) {
   const uniqueId = useId();
+  const studioFeatureExamples = useContext(StudioFeatureExamples);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const dialogTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -301,6 +303,14 @@ export function PrimitiveSlotView({
         | undefined;
       const children = ctx.renderChildren(node.id, "default");
       const editorial = ctx.previewMode && node.id.startsWith("custom-") && Boolean(legacySec);
+      // Existing migrated custom sections already carry the native section
+      // payload. No migration/version bump is needed to restore its whitespace.
+      const hasNativeParagraphs = Boolean(legacySec) && node.parentId === null && node.slotName === "root" &&
+        node.id.startsWith("custom-") && Object.values(ctx.graph.documents).some(doc =>
+          doc.id.startsWith("doc-custom-") && doc.routeId === "route-" + doc.id.slice(4) &&
+          node.id.startsWith(doc.id.slice(4) + "-extra-") && doc.rootNodeIds.includes(node.id) &&
+          Boolean(doc.nodes[node.id]),
+        );
       const heading = editorial && typeof node.props.heading === "string" ? node.props.heading
         : asString(node.props.sectionTitle) || asString(node.props.heading) || legacySec?.title || "";
       const subtitle = editorial && typeof node.props.body === "string" ? node.props.body
@@ -321,7 +331,13 @@ export function PrimitiveSlotView({
           {heading ? (
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">{heading}</h2>
           ) : null}
-          {subtitle ? (
+          {subtitle ? hasNativeParagraphs ? (
+            <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground">
+              {subtitle.split(/\n\s*\n/).map((paragraph, index) => (
+                <p key={index} className="whitespace-pre-line break-words [overflow-wrap:anywhere]">{paragraph}</p>
+              ))}
+            </div>
+          ) : (
             <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
           ) : null}
           {eligibleButton && (
@@ -1468,6 +1484,20 @@ export function PrimitiveSlotView({
     }
 
     case "widget_preview": {
+      const exampleMode = node.props.featuresExampleMode;
+      if (exampleMode === "in_stock" || exampleMode === "sold_out" || exampleMode === "widget") {
+        if (!ctx.previewMode || !studioFeatureExamples) return null;
+        const owner = Object.values(ctx.graph.documents)
+          .find(doc => doc.nodes[node.id])?.nodes["features-previews"];
+        const prefix = exampleMode === "sold_out" ? "soldOut" : "inStock";
+        const heading = asString(owner?.props[prefix + "EmptyHeading"]);
+        const body = asString(owner?.props[prefix + "EmptyBody"]);
+        return <div {...frameAttrs} className="my-3 min-w-0">
+          <StudioFeatureExample mode={exampleMode} accent={asString(node.props.exampleAccentColor)} title={asString(node.props.exampleTitle)}
+            subtitle={asString(node.props.exampleSubtitle)} footer={asString(node.props.exampleFooter)}
+            empty={<>{heading && <p className="text-sm font-semibold">{heading}</p>}{body && <p className="text-xs text-muted-foreground">{body}</p>}</>} />
+        </div>;
+      }
       const isFeaturesPreview = node.binding?.providerId === "features_examples";
       const anchorId = isFeaturesPreview && !ctx.previewMode && node.props.anchorId === "discord-showcase" ? "discord-showcase" : undefined;
       const hasListing = Boolean(ctx.activeRecord || ctx.records.length);
@@ -1486,7 +1516,8 @@ export function PrimitiveSlotView({
           {node.props.subheading ? (
             <p className="text-xs text-muted-foreground">{asString(node.props.subheading)}</p>
           ) : null}
-          {showEmptyCopy && (
+          {ctx.previewMode && ctx.renderChildren(node.id)}
+          {showEmptyCopy && (!ctx.previewMode || !studioFeatureExamples || node.props.featuresExamplesImported !== true) && (
             <Tabs defaultValue="in_stock" className="mt-3">
               <TabsList aria-label={asString(node.props.heading, node.name)}>
                 <TabsTrigger value="in_stock">In Stock</TabsTrigger>
@@ -1575,8 +1606,8 @@ export function PrimitiveSlotView({
 
     case "navbar": {
       const brandTitle = asString(node.props.brandTitle, "Everfall Limited Watcher");
-      const visibleLinks = shellLinks(node.props.links, ctx.audience);
       const isMobile = ctx.shellPreview?.mobile === true;
+      const visibleLinks = shellLinks(isMobile ? ctx.shellPreview?.mobileLinks ?? node.props.links : node.props.links, ctx.audience);
       const mobileMode = ctx.shellPreview?.mobileNavMode;
       const pillLinks = ctx.shellPreview?.navigationStyle === "pills";
       const linkClass = pillLinks
@@ -1615,7 +1646,7 @@ export function PrimitiveSlotView({
           className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/95 px-4 py-3 text-xs"
         >
           <span className="font-semibold text-white">{brandTitle}</span>
-          {!isMobile || mobileMode === "inline" ? navigation :
+          {!isMobile || mobileMode === "inline" || (mobileMode === "none" && ctx.shellPreview?.mobileLinks && visibleLinks.length > 0) ? navigation :
             mobileMode === "drawer" ? (
               <details data-ef-shell-mobile-menu="" className="relative rounded border border-border px-2.5 py-1.5">
                 <summary className="cursor-pointer text-zinc-200">Menu</summary>

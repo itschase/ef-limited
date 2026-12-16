@@ -1,0 +1,118 @@
+import type { GraphNode, SiteGraphDocument } from "./pageGraph";
+
+export const HOME_RELEASE_DOCUMENT = "doc-home";
+export const HOME_RELEASE_SECTION = "home-listings-section";
+export const HOME_RELEASE_COLLECTION = "home-listings-collection";
+export const HOME_RELEASE_TEMPLATE = "home-listings-item-template";
+
+const copyFields = [
+  ["sectionBadge", "homeReleaseBadgeAuthored", 160],
+  ["sectionTitle", "homeReleaseTitleAuthored", 250],
+  ["sectionSubtitle", "homeReleaseSubtitleAuthored", 1000],
+] as const;
+const cardFields = [
+  { field: "media", id: "home-listings-card-media", kind: "image", slot: "media", marker: "homeReleaseHideMedia" },
+  { field: "badge", id: "home-listings-card-badge", kind: "badge", slot: "badge", marker: "homeReleaseHideBadge" },
+  { field: "title", id: "home-listings-card-title", kind: "heading", slot: "default", marker: "homeReleaseHideTitle" },
+  { field: "summary", id: "home-listings-card-desc", kind: "text", slot: "default", marker: "homeReleaseHideSummary" },
+] as const;
+
+export type HomeReleaseCardFields = Partial<Record<typeof cardFields[number]["field"], false>>;
+export interface HomeReleasePresentation {
+  hideSection?: true;
+  hideCards?: true;
+  copy?: Partial<Record<typeof copyFields[number][0], string>>;
+  limit?: number;
+  cardFields?: HomeReleaseCardFields;
+}
+
+const blank = (node: GraphNode) => node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted";
+const publicAudience = (node: GraphNode) => node.visibleAudiences === undefined ||
+  (Array.isArray(node.visibleAudiences) && (!node.visibleAudiences.length || node.visibleAudiences.includes("anonymous")));
+
+function section(node: GraphNode | undefined): node is GraphNode & { id: typeof HOME_RELEASE_SECTION; kind: "section" } {
+  return node?.id === HOME_RELEASE_SECTION && node.kind === "section" && node.parentId === null && node.slotName === "root";
+}
+function collection(node: GraphNode | undefined): node is GraphNode & { id: typeof HOME_RELEASE_COLLECTION; kind: "collection" } {
+  return node?.id === HOME_RELEASE_COLLECTION && node.kind === "collection" &&
+    node.parentId === HOME_RELEASE_SECTION && node.slotName === "default";
+}
+function template(node: GraphNode | undefined): node is GraphNode & { id: typeof HOME_RELEASE_TEMPLATE; kind: "release_card" } {
+  return node?.id === HOME_RELEASE_TEMPLATE && node.kind === "release_card" &&
+    node.parentId === HOME_RELEASE_COLLECTION && node.slotName === "itemTemplate";
+}
+function fieldRule(node: GraphNode | undefined) {
+  if (!node || node.parentId !== HOME_RELEASE_TEMPLATE) return;
+  return cardFields.find(rule => rule.id === node.id && rule.kind === node.kind && rule.slot === node.slotName);
+}
+function readCopy(node: GraphNode): NonNullable<HomeReleasePresentation["copy"]> {
+  const copy: NonNullable<HomeReleasePresentation["copy"]> = {};
+  for (const [key, authored, max] of copyFields) {
+    const value = node.props?.[key];
+    if (node.props?.[authored] === true && typeof value === "string" && value.length <= max &&
+        !/[\x00-\x08\x0b-\x1f\x7f]/.test(value)) copy[key] = value;
+  }
+  return copy;
+}
+function readLimit(node: GraphNode) {
+  const limit = node.binding?.limit;
+  return node.props?.homeReleaseCountAuthored === true && node.binding?.providerId === "releases" &&
+    node.binding.requiredAudience === "anonymous" && typeof limit === "number" && Number.isInteger(limit) &&
+    limit >= 1 && limit <= 10 ? limit : undefined;
+}
+export function homeReleaseDeletionMarker(node: GraphNode, owner: GraphNode | undefined) {
+  return template(owner) ? fieldRule(node)?.marker : undefined;
+}
+export function projectHomeReleaseProps(node: GraphNode, nodes: Record<string, GraphNode>): GraphNode["props"] {
+  const clean: GraphNode["props"] = {};
+  if (section(node)) {
+    const copy = readCopy(node);
+    for (const [key, marker] of copyFields) if (Object.hasOwn(copy, key)) clean[marker] = true;
+  } else if (collection(node) && readLimit(node) !== undefined) {
+    clean.homeReleaseCountAuthored = true;
+  } else if (template(node)) {
+    for (const rule of cardFields) {
+      if (node.props?.[rule.marker] === true && !Object.hasOwn(nodes, rule.id)) clean[rule.marker] = true;
+    }
+  }
+  return clean;
+}
+
+export function resolveHomeReleasePresentation(
+  source: string | undefined, graph: SiteGraphDocument | undefined,
+): HomeReleasePresentation | undefined {
+  const route = graph?.routes?.["route-home"];
+  if (source !== "published" || graph?.isSyntheticSandbox || route?.id !== "route-home" ||
+      route.path !== "/" || route.builtInKey !== "home" || route.enabled !== true ||
+      route.documentId !== HOME_RELEASE_DOCUMENT || route.minAudience !== "anonymous") return;
+  const doc = graph?.documents?.[HOME_RELEASE_DOCUMENT];
+  if (doc?.routeId !== route.id || !Array.isArray(doc.rootNodeIds) || !doc.rootNodeIds.includes(HOME_RELEASE_SECTION)) return;
+  const heading = doc.nodes?.[HOME_RELEASE_SECTION];
+  if (!section(heading) || !publicAudience(heading)) return;
+  if (blank(heading)) return { hideSection: true };
+  const view: HomeReleasePresentation = { copy: readCopy(heading) };
+  const feed = doc.nodes[HOME_RELEASE_COLLECTION];
+  if (!collection(feed) || !publicAudience(feed)) return view;
+  if (blank(feed)) return { ...view, hideCards: true };
+  view.limit = readLimit(feed);
+  const card = doc.nodes[HOME_RELEASE_TEMPLATE];
+  const slot = feed.slotOverrides?.itemTemplate;
+  if (slot?.mode === "blank" && slot.disposition === "explicit_blank") return { ...view, hideCards: true };
+  if (!card) {
+    const hasReplacement = Object.values(doc.nodes).some(node => node.parentId === feed.id && node.slotName === "itemTemplate");
+    if (slot?.mode === "replace" && slot.disposition === "authored" && !hasReplacement) view.hideCards = true;
+    return view;
+  }
+  if (!template(card) || !publicAudience(card)) return view;
+  if (blank(card)) return { ...view, hideCards: true };
+  const fields: HomeReleaseCardFields = {};
+  for (const rule of cardFields) {
+    const node = doc.nodes[rule.id];
+    const slotOverride = card.slotOverrides?.[rule.slot];
+    if ((slotOverride?.mode === "blank" && slotOverride.disposition === "explicit_blank") ||
+        (!node && card.props?.[rule.marker] === true) ||
+        (fieldRule(node) === rule && publicAudience(node) && blank(node))) fields[rule.field] = false;
+  }
+  view.cardFields = fields;
+  return view;
+}

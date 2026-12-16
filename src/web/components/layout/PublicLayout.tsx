@@ -1,6 +1,8 @@
-import { type ReactNode, useContext } from "react";
+import { type ReactNode, useContext, useRef } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useSiteContent } from "@/lib/useSiteContent";
+import { useSitePresentation } from "@/lib/useSiteContent";
+import { Menu } from "lucide-react";
+import { resolveNativePublicShell } from "../../../shared/nativePublicShell";
 import {
   useAuthActions,
   useSession,
@@ -14,7 +16,14 @@ import { WebsiteNavigation } from "./WebsiteNavigation";
 import { WebsitePreviewContext } from "./WebsiteBoundary";
 
 export function PublicLayout({ children }: { children: ReactNode }) {
-  const site = useSiteContent();
+  const { site, presentation } = useSitePresentation();
+  const chrome = resolveNativePublicShell(presentation?.source, presentation?.graph, site.navigation);
+  const shellWidth = chrome.width === "full" ? "max-w-none" : chrome.width === "wide" ? "max-w-[100rem]" : "max-w-7xl";
+  const sticky = chrome.sticky ?? site.appearance.header === "sticky";
+  const pills = (chrome.style ?? site.appearance.navigation) === "pills";
+  const separateMobile = chrome.mobile === "drawer" || chrome.mobile === "none" || chrome.mobileLinks !== chrome.headerLinks;
+  const navClasses = "flex min-w-0 items-center gap-1 max-sm:max-w-[calc(100vw-7.5rem)] max-sm:overflow-x-auto sm:flex-wrap sm:justify-end";
+  const drawerRef = useRef<HTMLDetailsElement>(null);
   const preview = useContext(WebsitePreviewContext);
   useSessionSync();
   const navigate = useNavigate();
@@ -23,6 +32,8 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     if (dest) void navigate({ to: dest as any });
   });
   const user = session?.user;
+  const hasMobileLinks = chrome.mobileLinks.some(link => link.enabled && !link.action && link.url && link.placements.includes("header") &&
+    (link.audience === "everyone" || (Boolean(user) && (link.audience !== "admin" || user?.isAdmin))));
   const profile = session?.creatorProfile;
   const creator =
     profile && user?.id === profile.id
@@ -39,9 +50,9 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <header
-        className={`${site.appearance.header === "sticky" ? "sticky top-0" : "relative"} z-40 w-full border-b border-border bg-background`}
+        className={`${sticky ? "sticky top-0" : "relative"} z-40 w-full border-b border-border bg-background`}
       >
-        <div className="mx-auto grid min-h-16 max-w-7xl grid-cols-[minmax(2.75rem,1fr)_auto_minmax(2.75rem,1fr)] items-center gap-1 px-4 py-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
+        <div className={`mx-auto grid min-h-16 ${shellWidth} grid-cols-[minmax(2.75rem,1fr)_auto_minmax(2.75rem,1fr)] items-center gap-1 px-4 py-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8`}>
           <Link
             to="/"
             aria-label="Everfall Limited Watcher homepage"
@@ -52,12 +63,30 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           </Link>
           <div className="contents sm:ml-auto sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:justify-end sm:gap-2">
             <WebsiteNavigation
-              links={site.navigation}
+              links={chrome.headerLinks}
               placement="header"
               user={user}
-              pills={site.appearance.navigation === "pills"}
-              className="flex min-w-0 items-center gap-1 max-sm:max-w-[calc(100vw-7.5rem)] max-sm:overflow-x-auto sm:flex-wrap sm:justify-end"
+              pills={pills}
+              className={navClasses + (separateMobile ? " max-sm:hidden" : "")}
             />
+            {separateMobile && (!hasMobileLinks ? <span aria-hidden="true" className="sm:hidden" /> : chrome.mobile === "drawer" ? (
+              <details ref={drawerRef} className="relative justify-self-center sm:hidden" onKeyDown={event => {
+                if (event.key !== "Escape" || !event.currentTarget.open) return;
+                event.stopPropagation();
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }}>
+                <summary className="grid size-11 cursor-pointer list-none place-items-center rounded-md hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring marker:hidden">
+                  <Menu className="size-5" aria-hidden="true" /><span className="sr-only">Menu</span>
+                </summary>
+                <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills} mobileLabels
+                  className="absolute left-1/2 top-full mt-2 flex w-56 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-1 rounded-lg border border-border bg-background p-2 shadow-lg"
+                  onNavigate={() => { if (drawerRef.current) drawerRef.current.open = false; }} />
+              </details>
+            ) : (
+              <WebsiteNavigation links={chrome.mobileLinks} placement="header" user={user} pills={pills}
+                className={navClasses + " sm:hidden"} />
+            ))}
             <div className="flex justify-self-end sm:contents">
             {isLoading ? (
               <span className="text-xs text-muted-foreground max-sm:sr-only">
@@ -94,7 +123,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <footer className="w-full min-w-0 border-t border-border bg-background">
-        <div className="mx-auto grid max-w-7xl items-start gap-4 px-4 py-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-6 lg:px-8">
+        <div className={`mx-auto grid ${shellWidth} items-start gap-4 px-4 py-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-6 lg:px-8`}>
           <div className="min-w-0 space-y-2">
           <div className="text-sm font-semibold">Everfall Limited Watcher</div>
           {site.footerText && (
@@ -103,7 +132,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             </p>
           )}
           <WebsiteNavigation
-            links={site.navigation}
+            links={chrome.footerLinks}
             placement="footer"
             user={user}
             className="flex flex-wrap items-center gap-x-4 gap-y-1"

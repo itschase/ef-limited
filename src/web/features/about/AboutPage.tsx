@@ -7,6 +7,7 @@ import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
 import { AboutPageSections } from "./AboutPageSections";
+import { resolveNativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { CreatorContactCard } from "./CreatorContactCard";
 
 export function AboutPage() {
@@ -23,6 +24,8 @@ export function AboutPage() {
   const about =
     presentationData?.pages?.about ||
     DEFAULT_SITE_PAGES_CONFIG.about;
+
+  const layout = resolveNativeEditorialLayout(presentationData?.source, presentationData?.graph, "about");
 
   const publicOrigin =
     presentationData?.publicOrigin ||
@@ -52,9 +55,9 @@ export function AboutPage() {
         jsonLd={aboutJsonLd}
       />
 
-      <AboutPageSections about={about} />
+      <AboutPageSections about={about} nativeLayout={layout} />
       {siteCopy.showCreatorContact && session?.creatorProfile && (
-        <CreatorContactCard creator={session.creatorProfile} heading={siteCopy.creatorContactHeading} />
+        <CreatorContactCard creator={session.creatorProfile} heading={siteCopy.creatorContactHeading} sectionWidth={layout?.width} />
       )}
     </PublicLayout>
   );

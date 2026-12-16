@@ -1,3 +1,4 @@
+import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
 import { ReleaseNoteCard } from "@/features/changelog/ReleaseNoteCard";
 import { Button } from "@/components/ui/button";
@@ -6,15 +7,16 @@ import type { CreatorProfile, LegalPageContentConfig } from "@/lib/api";
 import type { PublicReleaseNote } from "../../../shared/releaseNotes";
 
 export function StudioLegalReference({
-  kind, config, creator,
+  kind, config, creator, nativeLayout,
 }: {
   kind: "terms" | "privacy";
   config: LegalPageContentConfig;
   creator?: CreatorProfile;
+  nativeLayout?: NativeEditorialLayout;
 }) {
   return (
     <section inert aria-label="Original legal layout" data-studio-legal-reference={kind}>
-      <LegalPageSections kind={kind} config={config} creator={creator} previewMode />
+      <LegalPageSections kind={kind} config={config} creator={creator} nativeLayout={nativeLayout} previewMode />
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type SyntheticEvent } from "react";
 import { CreatorContactCard } from "@/features/about/CreatorContactCard";
@@ -5,7 +6,7 @@ import type { CreatorProfile, LegalPageContentConfig } from "@/lib/api";
 import { safePageDestination } from "../../../shared/pageSections";
 import { cn } from "@/lib/utils";
 import { SiteIcon } from "@/components/common/SiteIcon";
-import { getSpacingClasses } from "@/components/common/pageLayoutPresets";
+import { getSpacingClasses, getSurfaceCardClass } from "@/components/common/pageLayoutPresets";
 import { Card } from "@/components/ui/card";
 
 function legalInline(text: string, previewMode: boolean) {
@@ -44,16 +45,20 @@ function selectEmail(event: SyntheticEvent<HTMLSpanElement>) {
 export function LegalPageSections({
   kind,
   config,
+  nativeLayout,
   creator,
   previewMode = false,
 }: {
   kind: "privacy" | "terms";
   config: LegalPageContentConfig;
+  nativeLayout?: NativeEditorialLayout;
   creator?: CreatorProfile;
   previewMode?: boolean;
 }) {
-  const spacing = getSpacingClasses(config.spacingPreset);
-  const leftAligned = config.sectionAlignment !== "center";
+  const spacingPreset = nativeLayout?.spacing ?? config.spacingPreset;
+  const spacing = getSpacingClasses(spacingPreset);
+  const leftAligned = (nativeLayout?.alignment ?? config.sectionAlignment) !== "center";
+  const width = nativeLayout?.width === "narrow" ? "max-w-3xl" : nativeLayout?.width === "wide" ? "max-w-5xl" : "max-w-4xl";
 
   const visibleSections = config.sections.filter(section => section.enabled !== false);
   const contactUrl = safePageDestination(config.contactUrl);
@@ -61,15 +66,15 @@ export function LegalPageSections({
   return (
     <div
       className={cn(
-        "mx-auto w-full min-w-0 max-w-4xl px-4 sm:px-6 lg:px-8",
-        config.spacingPreset === "compact"
+        "mx-auto w-full min-w-0 px-4 sm:px-6 lg:px-8", width,
+        spacingPreset === "compact"
           ? "py-8"
-          : config.spacingPreset === "spacious"
+          : spacingPreset === "spacious"
             ? "py-16"
             : "py-12"
       )}
     >
-      <Card className={cn("p-5 sm:p-8 lg:p-10", spacing.stackGap)}>
+      <Card className={cn("p-5 sm:p-8 lg:p-10", spacing.stackGap, nativeLayout?.surface && getSurfaceCardClass(nativeLayout.surface))}>
         {config.showHeader !== false && (
           <div className={cn("border-b border-border pb-6", !leftAligned && "text-center")}>
 

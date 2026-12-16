@@ -8,6 +8,7 @@ import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { PageSeo } from "@/components/seo/PageSeo";
 import { RouteState } from "@/components/common/RouteState";
 import { GraphRenderer } from "@/components/composer/GraphRenderer";
+import { resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { hasAudienceAccess } from "../../../shared/pageGraph";
 import { normalizeRoutePath } from "../../../shared/pageGraphValidation";
 import { resolveViewerAudience } from "../../../shared/routePolicy";
@@ -37,6 +38,7 @@ export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) 
   );
   const viewerAudience = resolveViewerAudience(session?.user);
   const graph = presentationData?.graph;
+  const missingLayout = resolveNativeErrorLayout(presentationData?.source, graph, "not_found");
 
   const graphRoute = graph
     ? Object.values(graph.routes).find(
@@ -46,7 +48,7 @@ export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) 
 
   if (graphRoute && !graphRoute.builtInKey) {
     if (!hasAudienceAccess(viewerAudience, graphRoute.minAudience)) {
-      return <RouteState missing graph={graph} />;
+      return <RouteState missing graph={graph} nativeLayout={missingLayout} />;
     }
     const doc = graph?.documents[graphRoute.documentId];
     const shell = graph?.shells[graphRoute.shellId];
@@ -89,7 +91,7 @@ export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) 
   const page = site.customPages.find(
     (item) => item.slug === slug && item.enabled,
   );
-  if (!page) return <RouteState missing graph={graph} />;
+  if (!page) return <RouteState missing graph={graph} nativeLayout={missingLayout} />;
   return (
     <PublicLayout>
       <PageSeo
