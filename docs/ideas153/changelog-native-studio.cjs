@@ -70,6 +70,9 @@ const cardSignature=(scope)=>scope.locator('main [data-slot="card"]').evaluateAl
    try {await loading.waitFor({timeout:8000});assert.equal(await loading.isDisabled(),true);} catch(e){console.error('frame state',await frame.locator('body').innerText(),reads,unknown,errors);throw e;} finally {release();}
 
    await frame.getByText(base.title,{exact:true}).waitFor();
+   const liveWorkspace=native.page.locator(".workspace-shell[data-density]");
+   const studioWorkspace=frame.locator(".workspace-shell[data-density]");
+   assert.equal(await studioWorkspace.getAttribute("data-density"),await liveWorkspace.getAttribute("data-density"),"native workspace density applies in Studio");
    const preview=await cardSignature(frame);
    const semantic=v=>v.map(({box,...rest})=>rest);
    assert.deepEqual(semantic(preview),semantic(direct),'native copy, sections, dates, and order');
