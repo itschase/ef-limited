@@ -1353,3 +1353,38 @@ test("publication review distinguishes equivalent Home monitoring adoption from 
   const reordered = await saveSiteDraft(env, movedActive.revision, { graph: explicit.graph });
   assert.deepEqual(reviewPublicationGraphImpact(reordered)?.routes, []);
 });
+
+test("native footer impact counts only independently verified consumers, retaining unknowns", async () => {
+  const { bucket } = storage();
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  bundle.pages.site.navigation = [
+    { id: "fixture-link", label: "Example", url: "/about", enabled: true, audience: "everyone", icon: "none", placements: ["footer", "header"], group: "default" },
+    { id: "protected", label: "Protected", url: "/dashboard", enabled: true, audience: "everyone", icon: "none", placements: ["footer"], group: "default" },
+  ];
+  const graph = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState({ MEDIA_BUCKET: bucket }, async () => ({ ...bundle, graph }));
+  function review(ids: string[], mutate?: (draft: typeof graph) => void) {
+    const draft = structuredClone(graph);
+    draft.shells["shell-public"].nodes["shell-public-footer"].props.publicShellFooterHidden = ids;
+    mutate?.(draft);
+    return reviewPublicationGraphImpact({ ...state, draft: { ...state.draft, graph: draft } })!.routes;
+  }
+  assert.deepEqual(review(["fixture-link"]).filter(row => row.routeId !== "shared").map(row => [row.path, row.projectedChanges, row.unverifiedChanges]), [
+    ["/", 1, 0], ["/features", 1, 0], ["/about", 1, 0],
+  ]);
+  assert.deepEqual(review(["fixture-link"]).find(row => row.routeId === "shared")?.examples, ["Other public footer consumers"]);
+  assert.ok(review(["fixture-link"]).find(row => row.routeId === "route-home")?.examples.includes("Shared footer link visibility"));
+  assert.deepEqual(review([]), []);
+  assert.deepEqual(review(["protected"]), []);
+  const mixed = review(["fixture-link"], draft => { draft.shells["shell-minimal"].name = "Changed"; });
+  assert.equal(mixed.filter(row => row.projectedChanges === 1).length, 3);
+  assert.deepEqual(mixed.find(row => row.routeId === "shared")?.examples, ["Other public footer consumers", "shells"]);
+  const nonNative = review(["fixture-link"], draft => { draft.routes["route-about"].shellId = "shell-minimal"; });
+  assert.equal(nonNative.find(row => row.routeId === "route-about")?.projectedChanges, 0);
+  const malformed = review(["fixture-link","fixture-link"]);
+  assert.equal(malformed.filter(row => row.projectedChanges).length, 0);
+  assert.deepEqual(malformed.find(row => row.routeId === "shared")?.examples, ["shells"]);
+});

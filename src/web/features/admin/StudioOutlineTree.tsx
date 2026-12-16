@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { studioInsertScope, studioInsertScopeDescription } from "@/studioInsertCatalog";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,6 +45,7 @@ const INSERTABLE_PRIMITIVES: Array<{ kind: SemanticElementKind; label: string; c
   { kind: "container", label: "Container", category: "Layout" },
   { kind: "stack", label: "Vertical Stack", category: "Layout" },
   { kind: "grid", label: "Responsive Grid", category: "Layout" },
+  { kind: "divider", label: "Divider", category: "Layout" },
   { kind: "heading", label: "Heading", category: "Text" },
   { kind: "text", label: "Body Text", category: "Text" },
   { kind: "rich_article", label: "Rich Article", category: "Text" },
@@ -274,7 +276,11 @@ export function StudioOutlineTree({
     ? resolveComponentDefinition(graph, selectedNode.definitionRef).definition?.slots
         .find((slot) => slot.name === addSlot)?.allowedKinds
     : undefined;
-  const options = INSERTABLE_PRIMITIVES.filter((item) => !accepted?.length || accepted.includes(item.kind));
+  const insertScope = studioInsertScope(activeRoute, graph.isSyntheticSandbox);
+  const insertScopeId = useId();
+  const options = INSERTABLE_PRIMITIVES.filter((item) =>
+    (item.kind !== "divider" || (doc && insertScope === "custom-visitor")) &&
+    (!accepted?.length || accepted.includes(item.kind)));
   const addKind = options.find((item) => item.kind === insertKind)?.kind ?? options[0]?.kind;
   const nativeBadgeSelection = doc?.id === HOME_RELEASE_DOCUMENT && isCanonicalHomeReleaseBadge(selectedNode);
   const nativeBadgeParent = nativeBadgeSelection ? getHomeReleaseCardTemplate(graph) : undefined;
@@ -590,7 +596,7 @@ export function StudioOutlineTree({
         </div>
         <div className="flex items-center gap-1.5">
           <Select value={addKind ?? ""} onValueChange={(v) => setInsertKind(v as SemanticElementKind)}>
-            <SelectTrigger aria-label="Element to insert" className="h-7 flex-1 text-[11px]">
+            <SelectTrigger aria-label="Element to insert" aria-describedby={insertScopeId} className="h-7 flex-1 text-[11px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -614,6 +620,8 @@ export function StudioOutlineTree({
           </Button>
         </div>
       </div>
+
+      <p id={insertScopeId} className="text-xs text-muted-foreground">{studioInsertScopeDescription[insertScope]}</p>
 
       {reusableDefinitions.length > 0 && (
         <div className="space-y-1 border-b border-border pb-2.5">

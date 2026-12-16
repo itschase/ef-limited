@@ -4,7 +4,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_CORE||'playwright-core');
 const {createDefaultPresentationConfig}=require('../../src/shared/presentation.ts');
 const {migratePresentationToGraph}=require('../../src/shared/graphMigration.ts');
 const {createMemoryR2}=require('../../src/localR2.ts');
-const {ensureSiteState,saveSiteDraft,publishSite,readPublishedSite,publicSiteView}=require('../../src/publicSitePublication.ts');
+const {ensureSiteState,saveSiteDraft,publishSite,readPublishedSite,publicSiteView,publicationSummary}=require('../../src/publicSitePublication.ts');
 const regionPort=Number(process.env.EF_WITNESS_PORT||53976),origin='http://127.0.0.1:'+regionPort;
 const ownerId='123456789012345678',base=createDefaultPresentationConfig();
 base.hero.autoRotate=false;
@@ -38,7 +38,7 @@ const originalRows=['Features','Drop History','About'];
     if(!['GET','HEAD'].includes(req.method())){writes.push(req.method()+' '+p);return r.abort();}
     if(p==='/api/session')return r.fulfill({json:owner?{authenticated:true,user:{id:ownerId,username:'Fixture Owner',isAdmin:true}}:{authenticated:false,user:null}});
     if(p==='/api/admin/pages-editor'&&owner)return r.fulfill({json:{bundle:current.draft,
-     activeBundle:await readPublishedSite(env),publication:{revision:current.revision,hasDraft:true,active:current.active,history:current.history,changes:[],changedPages:[]}}});
+     activeBundle:await readPublishedSite(env),publication:publicationSummary(current)}});
     if(p==='/api/public/presentation')return r.fulfill({json:{source:'published',publicOrigin:origin,...publicSiteView(await readPublishedSite(env))}});
     if(p==='/api/public/heartbeat')return r.fulfill({json:{lastCheckedAt:1796000000000,scheduledIntervalMs:900000}});
     if(p.startsWith('/api/'))return r.fulfill({json:{listings:[]}});
@@ -61,7 +61,12 @@ const originalRows=['Features','Drop History','About'];
    const siblings=await panel.locator('footer a').allTextContents();
    const selected=siblings.map(s=>s.trim()).filter(s=>originalRows.includes(s));
    assert.deepEqual(selected,hidden?originalRows.slice(1):originalRows);
-   return panel.locator('#public-content').innerText();
+   // The hero can briefly mount extra slide text across a React render.
+   // Pin the stable main landmarks and destinations independently of animation.
+   return panel.locator('#public-content').evaluate(main=>JSON.stringify({
+     title:main.querySelector('h1')?.innerText,
+     ctas:[...main.querySelectorAll('a[href]')].slice(0,2).map(a=>[a.textContent,a.getAttribute('href')])
+   }));
   }
   const editor=await open(true,1600),visitor=await open(false,1280);
   await go(visitor,'/');const oldCopy=await chrome(visitor,false);
@@ -85,6 +90,24 @@ const originalRows=['Features','Drop History','About'];
   await chrome(editor.getByLabel('Draft native Home page',{exact:true}).locator('iframe').contentFrame(),true);
   const graph=await editor.evaluate(key=>JSON.parse(localStorage.getItem(key)).graph,'ef-studio-recovery-v3:'+ownerId);
   current=await saveSiteDraft(env,current.revision,{graph});
+  const affected=publicationSummary(current).graphImpact.routes.filter(row=>row.projectedChanges);
+  assert.deepEqual(affected.map(row=>row.path).sort(),['/','/about','/features']);
+  assert.ok(affected.every(row=>row.projectedChanges===1));
+  await go(editor,studio);
+  await editor.getByRole('button',{name:'Review & publish',exact:true}).click();
+  const review=editor.getByRole('dialog',{name:'Publish saved website draft?'});
+  const impact=review.getByRole('region',{name:'Publish impact',exact:true});
+  for(const path of ['/','/features','/about']){
+    const row=impact.locator('li:has(p:text-is('+JSON.stringify(path)+'))');
+    await row.waitFor();
+    assert.match(await row.innerText(),/Live fields\s+1/);
+    await row.getByText('Examples to review: Shared footer link visibility',{exact:true}).waitFor();
+  }
+  await impact.getByText('Examples to review: Other public footer consumers',{exact:true}).waitFor();
+  await review.getByRole('button',{name:'Keep editing',exact:true}).click();
+  await review.waitFor({state:'hidden'});
+  await chrome(visitor,false);
+  console.log('PASS actual publish review reports one verified footer change per tested route without publishing.');
   await go(editor,'/admin/pages?savedPreview=route-home');
   await chrome(editor.frameLocator(homeFrame),true);
   await go(visitor,'/');assert.equal(await chrome(visitor,false),oldCopy);

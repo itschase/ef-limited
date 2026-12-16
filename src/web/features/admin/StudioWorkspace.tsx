@@ -1,3 +1,4 @@
+import { studioInsertScope } from "@/studioInsertCatalog";
 import { StudioWorkspaceRail } from "./StudioWorkspaceRail";
 import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -267,6 +268,8 @@ function defaultPropsForKind(kind: SemanticElementKind): {
       return { name: "Vertical Stack", props: {} };
     case "grid":
       return { name: "Responsive Grid", props: { columns: 2 } };
+    case "divider":
+      return { name: "Divider", props: {} };
     case "heading":
       return { name: "Heading", headingLevel: 2, props: { text: "New Section Title" } };
     case "text":
@@ -1259,6 +1262,7 @@ export function StudioWorkspace({
             }}
             onInsertNode={(kind, targetParentId, slotName = "default") => {
               if (!activeDocument) return;
+              if (kind === "divider" && studioInsertScope(activeRoute, workingGraph.isSyntheticSandbox) !== "custom-visitor") return;
               const defaults = defaultPropsForKind(kind);
               const nodeId = `node-${kind}-${Date.now()}`;
               applyCommand(

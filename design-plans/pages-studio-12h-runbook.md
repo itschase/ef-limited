@@ -263,7 +263,7 @@ Candidate evidence update: existing native Home release cards now accept an allo
 
 **Evidence / gap to investigate first:** Native public shell adapters already apply selected markers and stable link-label edits. A shell recipe, public header/footer and signed-in/admin layouts are not automatically one editable owner. Blank/minimal/custom differ intentionally; a fixed duplicate navbar would be a regression.
 
-Candidate slice: eligible public links can be hidden in the native footer without modifying the source link or its header/mobile placements. Required legal links and protected actions cannot be hidden; stale destination markers are not applied. Route-wide impact allocation, whole-region authority, and authenticated/blank/mobile-drawer edge cases still need separate evidence.
+Candidate slice: eligible public links can be hidden in the native footer without modifying the source link or its header/mobile placements. Required legal links and protected actions cannot be hidden; stale destination markers are not applied. Publish review now attributes one footer effect per certified native consumer (Home, Features, About), with an explicit unverified aggregate for other potential public consumers. Whole-region authority and authenticated/blank/mobile-drawer edge cases still need separate evidence.
 
 **Implementation prompt:**
 

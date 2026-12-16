@@ -1,3 +1,4 @@
+import { PUBLIC_SHELL_ID, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, resolveNativePublicShell } from "./shared/nativePublicShell";
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
 import { migratePresentationToGraph } from "./shared/graphMigration";
 import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
@@ -357,14 +358,85 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
     if (entry.projectedChanges + entry.nonPublishedChanges + entry.unverifiedChanges) output.routes.push(entry);
   }
 
+  // Only classify the narrow footer-slot contract; do not infer the effect of
+  // arbitrary shell edits, navigation changes, or non-native consumers.
+  function footerMarkerInput(graph: SiteGraphDocument) {
+    const shell = graph.shells[PUBLIC_SHELL_ID];
+    const node = shell?.nodes[PUBLIC_SHELL_FOOTER];
+    if (!shell || shell.id !== PUBLIC_SHELL_ID || shell.kind !== "public" ||
+        !Array.isArray(shell.footerNodeIds) || shell.footerNodeIds.filter(id => id === PUBLIC_SHELL_FOOTER).length !== 1 ||
+        !Array.isArray(shell.headerNodeIds) || shell.headerNodeIds.includes(PUBLIC_SHELL_FOOTER) || node?.id !== PUBLIC_SHELL_FOOTER ||
+        node.kind !== "footer" || node.parentId !== null || node.slotName !== "footer" || node.locked ||
+        node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted" ||
+        !node.props || (node.visibleAudiences !== undefined && (!Array.isArray(node.visibleAudiences) ||
+          (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return;
+    const marker = node.props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    if (marker !== undefined && (!Array.isArray(marker) || marker.length > 80 ||
+        marker.some(id => typeof id !== "string" || !id || id.length > 160 || /[\u0000-\u001f\u007f]/.test(id)) ||
+        new Set(marker).size !== marker.length)) return;
+    const props = { ...node.props };
+    delete props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    const remainder = { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
+    return { marker, remainder };
+  }
+  const oldFooter = footerMarkerInput(before);
+  const newFooter = footerMarkerInput(saved);
+  const navBefore = publicBefore.pages.site.navigation;
+  const navAfter = publicAfter.pages.site.navigation;
+  const knownFooterDelta = oldFooter && newFooter &&
+    !sameImpactValue(oldFooter.marker, newFooter.marker) &&
+    sameImpactValue(oldFooter.remainder, newFooter.remainder) && sameImpactValue(navBefore, navAfter);
+  let otherPublicFooterConsumers = false;
+  if (knownFooterDelta) {
+    const beforeLinks = resolveNativePublicShell("published", publicBefore.graph, navBefore).footerLinks;
+    const afterLinks = resolveNativePublicShell("published", publicAfter.graph, navAfter).footerLinks;
+    if (!sameImpactValue(beforeLinks, afterLinks)) {
+      const measuredFooterRoutes = new Set<string>();
+      for (const [key, path] of [["home", "/"], ["features", "/features"], ["about", "/about"]] as const) {
+        const id = "route-" + key, documentId = "doc-" + key;
+        const stableNativeConsumer = (graph: SiteGraphDocument) => {
+          const route = graph.routes[id];
+          return route?.id === id && route.path === path && route.builtInKey === key &&
+            route.documentId === documentId && graph.documents[documentId]?.routeId === id &&
+            route.shellId === PUBLIC_SHELL_ID && route.minAudience === "anonymous" &&
+            route.enabled === true && !route.isSyntheticFixture;
+        };
+        if (!stableNativeConsumer(before) || !stableNativeConsumer(saved)) continue;
+        let entry = output.routes.find(item => item.routeId === id);
+        if (measured >= IMPACT_FIELD_LIMIT || (!entry && output.routes.length >= IMPACT_ROUTE_LIMIT)) {
+          output.truncated = true;
+          break;
+        }
+        if (!entry) {
+          entry = { routeId: id, path, projectedChanges: 0, nonPublishedChanges: 0, unverifiedChanges: 0, examples: [] };
+          output.routes.push(entry);
+        }
+        measured++;
+        measuredFooterRoutes.add(id);
+        entry.projectedChanges++;
+        if (entry.examples.length < 5) entry.examples.push("Shared footer link visibility");
+      }
+      otherPublicFooterConsumers = Object.values(saved.routes).some(route =>
+        !measuredFooterRoutes.has(route.id) && route.enabled === true && route.minAudience === "anonymous" &&
+        route.shellId === PUBLIC_SHELL_ID && !route.isSyntheticFixture &&
+        saved.documents[route.documentId]?.routeId === route.id);
+    }
+  }
+
   // A shared definition or shell can affect many pages. Without a route-local
   // witness, report that it changed but never guess its distribution or impact.
   const shared = ["definitions", "shells", "tokenSets", "sharedClasses", "collections", "errorVariants", "curatedAnnotations", "activeTokenSetId"] as const;
-  const changedShared = shared.filter(key => !sameImpactValue(before[key], saved[key]));
-  if (changedShared.length) {
-    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured + changedShared.length > IMPACT_FIELD_LIMIT) output.truncated = true;
+  const changedShared = shared.filter(key => {
+    if (key !== "shells" || !knownFooterDelta) return !sameImpactValue(before[key], saved[key]);
+    const withoutPublic = (graph: SiteGraphDocument) => Object.fromEntries(
+      Object.entries(graph.shells).filter(([id]) => id !== PUBLIC_SHELL_ID));
+    return !sameImpactValue(withoutPublic(before), withoutPublic(saved));
+  });
+  const unverifiedSharedCount = changedShared.length + Number(otherPublicFooterConsumers);
+  if (unverifiedSharedCount) {
+    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured + unverifiedSharedCount > IMPACT_FIELD_LIMIT) output.truncated = true;
     else output.routes.push({ routeId: "shared", path: "Shared site graph", projectedChanges: 0,
-      nonPublishedChanges: 0, unverifiedChanges: changedShared.length, examples: changedShared.slice(0,5) });
+      nonPublishedChanges: 0, unverifiedChanges: unverifiedSharedCount, examples: [...(otherPublicFooterConsumers ? ["Other public footer consumers"] : []), ...changedShared].slice(0,5) });
   }
   return output;
 }

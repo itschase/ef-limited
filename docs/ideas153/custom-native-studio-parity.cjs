@@ -29,6 +29,7 @@ for(const id of nodeIds){
  publicDoc.nodes[n.id]=n;
 }
 const containersOnly=process.env.EF_CUSTOM_CONTAINERS==='1';
+const catalogOnly=process.env.EF_CUSTOM_CATALOG==='1';
 if(containersOnly){
  const add=(id,parentId,style={},extra={})=>{
    publicDoc.nodes[id]={id,name:id,kind:'stack',parentId,slotName:parentId?'default':'root',
@@ -80,7 +81,7 @@ const faults=[],writes=[],offOrigin=[];
  try{
   await server.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
-  for(const width of ((containersOnly||process.env.EF_CUSTOM_LEGACY_ONLY)?[]:process.env.EF_CUSTOM_WIDTH?[Number(process.env.EF_CUSTOM_WIDTH)]:[375,1280])){
+  for(const width of ((containersOnly||catalogOnly||process.env.EF_CUSTOM_LEGACY_ONLY)?[]:process.env.EF_CUSTOM_WIDTH?[Number(process.env.EF_CUSTOM_WIDTH)]:[375,1280])){
    const guest=await fixture(browser,false,width),operator=await fixture(browser,true,1440);
    try{
     await go(guest.page,'/pages/fixture-public');
@@ -141,7 +142,7 @@ const faults=[],writes=[],offOrigin=[];
     console.log(width,'Custom parity: true public and native canvas, shared & minimal chrome, real bound release, private copy, Compare, saved/Back, disabled and member guards.');
    }finally{await guest.ctx.close();await operator.ctx.close();}
   }
-  if(containersOnly)await containerRuntime(browser); else await legacyRuntime(browser);
+  if(catalogOnly)await catalogRuntime(browser); else if(containersOnly)await containerRuntime(browser); else await legacyRuntime(browser);
   assert.deepEqual(writes,[]);
   assert.deepEqual(offOrigin,[]);
   assert.deepEqual(faults,[]);
@@ -227,6 +228,63 @@ async function containerRuntime(browser){
     await expectColor(preview,'query-missing',mobile);
     console.log('PASS real nearest named width at 479/479.5/480/481, sibling and no-match handling, reduced motion, real CSS viewport, and unchanged Fit/Actual query thresholds.');
   }finally{await guest.ctx.close();await operator.ctx.close();}
+}
+async function catalogRuntime(browser){
+ const operator=await fixture(browser,true,1440);
+ const page=operator.page;
+ const route='/admin/pages?mode=studio&studioRoute=';
+ const picker=page.getByLabel('Element to insert',{exact:true});
+ const opening=()=>picker.click();
+ const justDivider=()=>page.getByRole('option',{name:/Divider/});
+ const runtime={bundle:structuredClone(draft),activeBundle:live,snapshot,canonicalReads:[],latest:record,heartbeat:{}};
+ let guest, saved;
+ const desc=()=>picker.evaluate(el=>(el.getAttribute('aria-describedby')??'').split(/\s+/)
+   .map(id=>el.ownerDocument.getElementById(id)?.textContent||'').join(' '));
+ try{
+   await go(page,route+'route-home');
+   await picker.waitFor();
+   assert.match(await desc(),/draft.only|native.*not/i);
+   await opening();assert.equal(await justDivider().count(),0);
+   await page.keyboard.press('Escape');
+   await go(page,route+'route-custom-fixture-public');
+   const frame=page.frameLocator(cssRoot);
+   await frame.getByText(draftCopy,{exact:true}).waitFor();
+   assert.match(await desc(),/custom|publish/i);
+   const before=await frame.locator('hr[data-ef-node]').count();
+   await opening();await justDivider().click();
+   await page.getByRole('button',{name:'Add',exact:true}).click();
+   const divider=frame.locator('hr[data-ef-node^="node-divider-"]');
+   await divider.waitFor();
+   assert.equal(await frame.locator('hr[data-ef-node]').count(),before+1);
+   assert.equal(await frame.getByText(draftCopy,{exact:true}).count(),1);
+   const graph=await page.evaluate(()=>JSON.parse(localStorage.getItem('ef-studio-recovery-v3:123456789012345678')).graph);
+   const id=await divider.getAttribute('data-ef-node');
+   assert.equal(graph.documents['doc-custom-fixture-public'].nodes[id].kind,'divider');
+   await page.getByRole('button',{name:/^Undo:.*Divider/i}).click();
+   await divider.waitFor({state:'detached'});
+   for(const id of ['route-custom-fixture-member','route-custom-fixture-hidden']){
+     await go(page,route+id);
+     await picker.waitFor();
+     assert.match(await desc(),/disabled or restricted/);
+     await opening(); assert.equal(await justDivider().count(),0);
+     await page.keyboard.press('Escape');
+   }
+   runtime.bundle={...runtime.bundle,graph};
+   saved=await fixture(browser,true,1440,runtime);
+   await go(saved.page,'/admin/pages?savedPreview=route-custom-fixture-public');
+   await saved.page.frameLocator(cssRoot).locator('hr[data-ef-node="'+id+'"]').waitFor();
+   guest=await fixture(browser,false,375,runtime);
+   await go(guest.page,'/pages/fixture-public');
+   await guest.page.getByText(liveCopy,{exact:true}).waitFor();
+   assert.equal(await guest.page.locator('hr[data-ef-node="'+id+'"]').count(),0);
+   const approvedCopy=await guest.page.locator('#public-content').innerText();
+   runtime.snapshot={...publicSiteView(projectPublicSite(runtime.bundle)),source:'published',publicOrigin:origin};
+   await go(guest.page,'/pages/fixture-public');
+   await guest.page.locator('hr[data-ef-node="'+id+'"]').waitFor();
+   // The inherited source still owns editorial copy. This operation only adds a separator.
+   assert.equal(await guest.page.locator('#public-content').innerText(),approvedCopy);
+   console.log('PASS route-aware catalog, native Home restriction, actual custom Divider insertion/Undo, private Saved and only projected-public rendering.');
+ }finally{await guest?.ctx.close();await saved?.ctx.close();await operator.ctx.close();}
 }
 async function legacyRuntime(browser){
  const width=375;
