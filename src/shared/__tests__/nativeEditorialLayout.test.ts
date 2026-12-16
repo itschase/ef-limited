@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
-import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, sanitizeNativeEditorialLayout } from "../nativeEditorialLayout";
+import { getNativeEditorialLayoutAnchor, projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, sanitizeNativeEditorialLayout } from "../nativeEditorialLayout";
 
 test("only active published exact route layout is read; ordinary migration continues inheriting legacy", () => {
   const graph = migratePresentationToGraph(createDefaultPresentationConfig());
@@ -42,4 +42,27 @@ test("malformed layout, wrong root/route, synthetic or hidden nodes fail closed"
   header.disposition = "authored";
   doc.rootNodeIds = doc.rootNodeIds.filter(id=>id!==header.id);
   assert.equal(resolveNativeEditorialLayout("published",graph,"about"),undefined);
+});
+
+test("About layout uses only an existing native root when the approved header is disabled", () => {
+  const bundle = createDefaultPresentationConfig();
+  bundle.pages!.about.showHeader = false;
+  const graph = migratePresentationToGraph(bundle);
+  const doc = graph.documents["doc-about"];
+  const mission = doc.nodes["about-mission"];
+  assert.equal(doc.rootNodeIds.includes("about-header"),false);
+  assert.equal(getNativeEditorialLayoutAnchor(graph,"about"),mission);
+  mission.props.nativeEditorialLayout = { width:"wide" };
+  assert.deepEqual(resolveNativeEditorialLayout("published",graph,"about"),{width:"wide"});
+  assert.deepEqual(projectNativeEditorialLayoutProps(graph,mission),{nativeEditorialLayout:{width:"wide"}});
+  assert.equal(doc.rootNodeIds.includes("about-header"),false);
+  const enabledHeader = migratePresentationToGraph(createDefaultPresentationConfig()).documents["doc-about"].nodes["about-header"];
+  doc.nodes["about-header"] = enabledHeader;
+  doc.rootNodeIds.unshift("about-header");
+  assert.equal(getNativeEditorialLayoutAnchor(graph,"about"),mission);
+  assert.deepEqual(resolveNativeEditorialLayout("published",graph,"about"),{width:"wide"});
+  mission.visibleAudiences = ["admin"];
+  assert.equal(getNativeEditorialLayoutAnchor(graph,"about"),enabledHeader);
+  assert.equal(resolveNativeEditorialLayout("published",graph,"about"),undefined);
+  assert.deepEqual(projectNativeEditorialLayoutProps(graph,mission),{});
 });
