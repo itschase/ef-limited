@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { executeSetNativeFeaturesAppearance } from "../graphCommands";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FeaturesPageSections } from "../../web/features/features/FeaturesPageSections";
@@ -50,4 +51,26 @@ test("native Features editor rehearsal preserves all existing words, hides disab
   assert.match(adjusted, /py-14 sm:py-20 max-w-5xl/);
   assert.doesNotMatch(adjusted, /<h1/);
   assert.equal(adjusted.replace(/ class="[^"]*"/g, ""),baseline.replace(/ class="[^"]*"/g, ""));
+});
+
+test("Features gallery art direction is canonical, independently resettable, and not accepted on a widget", () => {
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const first = executeSetNativeFeaturesAppearance(graph, { section: "galleries", field: "galleryImageFit", value: "contain" });
+  assert.equal(first.ok, true);
+  const second = executeSetNativeFeaturesAppearance(first.graph, { section: "galleries", field: "galleryImageFocus", value: "top" });
+  const third = executeSetNativeFeaturesAppearance(second.graph, { section: "galleries", field: "galleryThumbnailFit", value: "contain" });
+  assert.equal(third.ok, true);
+  const expected = { galleryImageFit: "contain", galleryImageFocus: "top", galleryThumbnailFit: "contain" };
+  assert.deepEqual(resolveNativeFeaturesPresentation("published", third.graph), { galleries: expected });
+  const gallery = getNativeFeaturesPresentationAnchor(third.graph, "galleries")!;
+  assert.deepEqual(projectNativeFeaturesPresentationProps(third.graph, gallery), { nativeFeaturesAppearance: expected });
+  assert.equal(executeSetNativeFeaturesAppearance(third.graph, { section: "widget_showcase", field: "galleryImageFit", value: "contain" }).ok, false);
+  assert.equal(executeSetNativeFeaturesAppearance(third.graph, { section: "galleries", field: "galleryImageFocus", value: "12%" }).ok, false);
+  const widget = getNativeFeaturesPresentationAnchor(third.graph, "widget_showcase")!;
+  widget.props.nativeFeaturesAppearance = { galleryImageFit: "contain", width: "wide" };
+  assert.deepEqual(projectNativeFeaturesPresentationProps(third.graph, widget), { nativeFeaturesAppearance: { width: "wide" } });
+  const reset = executeSetNativeFeaturesAppearance(third.graph, { section: "galleries", field: "galleryImageFit", value: null });
+  assert.deepEqual(resolveNativeFeaturesPresentation("published", reset.graph)?.galleries, { galleryImageFocus: "top", galleryThumbnailFit: "contain" });
+  gallery.disposition = "explicit_blank";
+  assert.equal(resolveNativeFeaturesPresentation("published", third.graph)?.galleries, undefined);
 });

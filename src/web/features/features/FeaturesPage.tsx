@@ -12,9 +12,9 @@ import {
   DEFAULT_SOLD_OUT_TEMPLATE,
   DEFAULT_WIDGET_TEMPLATE,
 } from "../../../shared/presentation";
-import { galleryPreviewRequest } from "../../../shared/galleryPreview";
+import { featuresGalleryPreviewRequest } from "../../../shared/galleryPreview";
 import { publicFeaturesListingsQuery, publicStatusQuery, resolvePublicFeaturesReadState, shouldRefreshPublicFeaturesListings, shouldRefreshPublicPresentation } from "@/lib/publicPageReadState";
-import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
+import { galleryArtworkRecovery, useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
@@ -67,8 +67,11 @@ export function FeaturesPage() {
     presentationData?.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
   const widgetTemplate =
     presentationData?.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
-  const { data: galleryArtwork } = useGalleryPreviewArtwork(
-    galleryPreviewRequest(listings, widgetTemplate, inStockTemplate, soldOutTemplate),
+  const previewTabs = resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate);
+  const widgetShowcase = resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate);
+  const artworkQuery = useGalleryPreviewArtwork(
+    readState.isPreviewLoading ? { ids: "", banner: false } :
+      featuresGalleryPreviewRequest(listings, { widget: widgetTemplate, inStock: inStockTemplate, soldOut: soldOutTemplate }, previewTabs, widgetShowcase),
     listingsData?.catalogVersion,
     presentationData?.version,
   );
@@ -114,10 +117,11 @@ export function FeaturesPage() {
         inStockTemplate={inStockTemplate}
         soldOutTemplate={soldOutTemplate}
         widgetTemplate={widgetTemplate}
-        previewTabs={resolveFeaturesTabsPresentation(presentationData?.source, presentationData?.graph, inStockTemplate, soldOutTemplate, widgetTemplate)}
-        widgetShowcase={resolveFeaturesWidgetPresentation(presentationData?.source, presentationData?.graph, widgetTemplate)}
+        previewTabs={previewTabs}
+        widgetShowcase={widgetShowcase}
         nativePresentation={resolveNativeFeaturesPresentation(presentationData?.source, presentationData?.graph)}
-        galleryArtwork={galleryArtwork}
+        galleryArtwork={artworkQuery.data}
+        artworkRecovery={galleryArtworkRecovery(artworkQuery, artworkQuery.data)}
         publicOrigin={publicOrigin}
         inviteUrl={inviteUrl}
       />

@@ -116,6 +116,7 @@ export function FeaturesPageSections({
   inviteUrl = SERVER_MANAGER_INVITE_PATH,
   isPreviewLoading = false,
   galleryArtwork,
+  artworkRecovery,
   previewMode = false,
   nativePresentation,
   showReadOnlyLinks = false,
@@ -133,6 +134,7 @@ export function FeaturesPageSections({
   inviteUrl?: string;
   isPreviewLoading?: boolean;
   galleryArtwork?: GalleryPreviewArtwork;
+  artworkRecovery?: { retained: boolean; retrying: boolean; retry: () => void };
   previewMode?: boolean;
   nativePresentation?: NativeFeaturesPresentation;
   showReadOnlyLinks?: boolean;
@@ -146,6 +148,18 @@ export function FeaturesPageSections({
   const soldOutPreviewTemplate = previewTabs?.sold_out.mode === "override" ? previewTabs.sold_out.template : soldOutTemplate;
   const widgetPreviewTemplate = previewTabs?.widget.mode === "override" ? previewTabs.widget.template : widgetTemplate;
   const [galleryIdx, setGalleryIdx] = useState(0);
+  const galleryAppearance = nativePresentation?.galleries;
+  const artworkNotice = artworkRecovery && (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <p role="status">{artworkRecovery.retained
+        ? "Preview artwork couldn’t refresh. Showing the previous artwork."
+        : "Preview artwork is temporarily unavailable."}</p>
+      <button type="button" disabled={artworkRecovery.retrying} onClick={artworkRecovery.retry}
+        className="rounded px-2 py-1 font-medium text-foreground underline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60">
+        {artworkRecovery.retrying ? "Retrying preview artwork…" : "Retry preview artwork"}
+      </button>
+    </div>
+  );
 
   const sectionLayout = (key: NativeFeaturesPresentationKind, base: string, padding: "heroPadding" | "sectionPadding" = "sectionPadding") => {
     const appearance = nativePresentation?.[key];
@@ -192,7 +206,8 @@ export function FeaturesPageSections({
 
   const announcementArtwork = (template: AnnouncementTemplate, soldOut: boolean) =>
     resolveAnnouncementPreviewArtwork(template, latestListing, soldOut, galleryArtwork);
-  const widgetArtwork = resolveWidgetPreviewArtwork(widgetTemplate, listings, galleryArtwork);
+  const showcaseTemplate = widgetShowcase?.mode === "override" ? widgetShowcase.template : widgetTemplate;
+  const widgetArtwork = (template: WidgetTemplateConfig) => resolveWidgetPreviewArtwork(template, listings, galleryArtwork);
   const galleryImages = latestListing?.images || [];
   const safeGalleryIdx =
     galleryImages.length > 0 ? Math.min(galleryIdx, galleryImages.length - 1) : 0;
@@ -333,6 +348,8 @@ export function FeaturesPageSections({
                   )}
                 </div>
 
+                {artworkNotice}
+
                 {previewTab && <Tabs
                   value={previewTab}
                   onValueChange={(val) => setPreviewTab(val as "in_stock" | "sold_out" | "widget")}
@@ -424,7 +441,7 @@ export function FeaturesPageSections({
                             )}
                             <WidgetPreviewCard
                               template={widgetPreviewTemplate}
-                              featuredArtworkUrl={widgetArtwork}
+                              featuredArtworkUrl={widgetArtwork(widgetPreviewTemplate)}
                               listings={listings}
                               monitorStatus={monitorStatus}
                               portalOrigin={publicOrigin}
@@ -789,7 +806,8 @@ export function FeaturesPageSections({
                               src={galleryImages[safeGalleryIdx]}
                               alt={`${latestPresentation?.effective.name || "Vehicle"} — gallery angle ${safeGalleryIdx + 1}`}
                               referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover"
+                              className={cn("h-full w-full", galleryAppearance?.galleryImageFit === "contain" ? "object-contain" : "object-cover")}
+                              style={galleryAppearance?.galleryImageFocus ? { objectPosition: galleryAppearance.galleryImageFocus } : undefined}
                             />
                             <div className="absolute left-3 top-3 rounded-md border border-white/15 bg-black/75 px-2.5 py-1 font-mono text-[11px] font-medium text-zinc-200 backdrop-blur-sm">
                               Slot {safeGalleryIdx}
@@ -821,8 +839,8 @@ export function FeaturesPageSections({
                                 >
                                   <ChevronRight className="h-4 w-4" />
                                 </button>
-                                <div className="absolute bottom-2.5 right-3 rounded-md border border-white/10 bg-black/75 px-2.5 py-0.5 font-mono text-[11px] text-zinc-200 tabular-nums">
-                                  {safeGalleryIdx + 1} / {galleryImages.length}
+                                <div role="status" className="absolute bottom-2.5 right-3 rounded-md border border-white/10 bg-black/75 px-2.5 py-0.5 font-mono text-[11px] text-zinc-200 tabular-nums">
+                                  <span className="sr-only">Image </span>{safeGalleryIdx + 1} / {galleryImages.length}
                                 </div>
                               </>
                             )}
@@ -836,6 +854,7 @@ export function FeaturesPageSections({
                                   type="button"
                                   onClick={() => setGalleryIdx(idx)}
                                   aria-label={`Select Slot ${idx} image`}
+                                  aria-current={idx === safeGalleryIdx ? true : undefined}
                                   className={cn(
                                     "relative h-12 w-20 shrink-0 overflow-hidden rounded-md border transition cursor-pointer",
                                     idx === safeGalleryIdx
@@ -848,7 +867,7 @@ export function FeaturesPageSections({
                                     alt=""
                                     loading="lazy"
                                     referrerPolicy="no-referrer"
-                                    className="h-full w-full object-cover"
+                                    className={cn("h-full w-full", galleryAppearance?.galleryThumbnailFit === "contain" ? "object-contain" : "object-cover")}
                                   />
                                 </button>
                               ))}
@@ -883,9 +902,10 @@ export function FeaturesPageSections({
                     </div>
                   </div>
                   {widgetShowcase?.mode !== "blank" && <div className="min-w-0 lg:col-span-7">
+                    {featuresCopy.showPreviews === false && artworkNotice}
                     <WidgetPreviewCard
-                      template={widgetShowcase?.mode === "override" ? widgetShowcase.template : widgetTemplate}
-                      featuredArtworkUrl={widgetArtwork}
+                      template={showcaseTemplate}
+                      featuredArtworkUrl={widgetArtwork(showcaseTemplate)}
                       listings={listings}
                       monitorStatus={monitorStatus}
                       portalOrigin={publicOrigin}

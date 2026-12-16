@@ -1,3 +1,4 @@
+import { graphMediaFits, graphMediaFocalPositions, projectGraphMediaPlacement } from "../../../shared/graphMediaPlacement";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -18,6 +19,7 @@ import type {
   ValueDisposition,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
+import { sanitizeContactBannerHeight } from "../../../shared/nativeEditorialLayout";
 import { historyNativeFields, historyNativeMarker } from "../../../shared/historyNativePresentation";
 import { classifyStudioInspector } from "../../../shared/studioInspectorApplicability";
 import { projectFeaturesWidgetProps } from "../../../shared/featuresWidgetPresentation";
@@ -398,6 +400,31 @@ export function StudioInspectors({
               </div>
             )}
 
+            {(node.kind === "image" || node.kind === "gallery") && applicability.general === "custom-published" && (
+              <fieldset className="space-y-2 rounded-md border border-border p-2">
+                <legend className="px-1 text-[11px]">Media framing</legend>
+                {([
+                  ["graphMediaFit", "Image fit", graphMediaFits, "Use original fit"],
+                  ["graphMediaFocalPosition", "Focal position", graphMediaFocalPositions, "Use original focus"],
+                ] as const).map(([prop, label, choices, inherit]) => {
+                  const id = `${uid}-${prop}`;
+                  return (
+                    <div key={prop} className="space-y-1">
+                      <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                      <Select value={projectGraphMediaPlacement(node)[prop] ?? "__inherit__"} disabled={node.locked}
+                        onValueChange={value => onUpdateNode({ nodeId: node.id, patchProps: { [prop]: value === "__inherit__" ? null : value } })}>
+                        <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__inherit__">{inherit}</SelectItem>
+                          {choices.map(choice => <SelectItem key={choice} value={choice}>{choice[0].toUpperCase() + choice.slice(1)}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  );
+                })}
+              </fieldset>
+            )}
+
             {/* Common text / heading props */}
             {!historyFieldNames.has("text") && typeof node.props.text === "string" && (
               <div className="space-y-1">
@@ -432,10 +459,31 @@ export function StudioInspectors({
               );
             })}
 
+            {applicability.editorialContact && (
+              <div className="space-y-1">
+                <Label htmlFor={uid + "-contact-banner"} className="text-[11px]">Contact banner height</Label>
+                <NativePublicationLabel />
+                <Select disabled={node.locked} value={sanitizeContactBannerHeight(node.props.nativeContactBannerHeight) ?? "inherit"}
+                  onValueChange={(value) => onUpdateNode({
+                    nodeId: node.id,
+                    label: value === "inherit" ? "Reset contact banner height" : "Change contact banner height",
+                    patchProps: { nativeContactBannerHeight: sanitizeContactBannerHeight(value) ?? null },
+                  })}>
+                  <SelectTrigger id={uid + "-contact-banner"} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="inherit">Use original height (160 px)</SelectItem>
+                    <SelectItem value="compact">Compact (128 px)</SelectItem>
+                    <SelectItem value="spacious">Spacious (192 px)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             {historyFields.length > 0 && (
               <fieldset className="space-y-2 rounded-md border border-border p-2">
                 <legend className="px-1 text-xs font-medium">History page presentation{applicability.history && <NativePublicationLabel />}</legend>
-                {historyFields.map(({ prop, label, type }) => {
+                {historyFields.map((spec) => {
+                  const { prop, label, type } = spec;
                   const id = uid + "-history-" + prop;
                   const commit = (value: string | boolean) => onUpdateNode({
                     nodeId: node.id,
@@ -447,6 +495,46 @@ export function StudioInspectors({
                       <Switch id={id} checked={node.props[prop] !== false} onCheckedChange={commit} />
                     </div>
                   );
+                  if (spec.type === "choice") {
+                    const inherited = "__inherit__";
+                    const choices = spec.choices;
+                    const stored = node.props[historyNativeMarker(prop)] === true ? node.props[prop] : undefined;
+                    const value = typeof stored === "string" && choices.includes(stored) ? stored : inherited;
+                    const choiceLabels: Record<string, string> = {
+                      tight: "Compact (16 px)",
+                      roomy: "Spacious (32 px)",
+                      media: "Over the vehicle image",
+                      "before-title": "Before the title",
+                      "after-title": "After the title",
+                      "after-times": "After the timestamps",
+                      "before-times": "Before the timestamps",
+                      "before-summary": "Before the summary",
+                      "after-summary": "After the summary",
+                      hidden: "Hidden",
+                    };
+                    return (
+                      <div key={prop} className="space-y-1">
+                        <Label htmlFor={id} className="text-[11px]">{label}</Label>
+                        <Select value={value} disabled={node.locked} onValueChange={(next) => {
+                          if (next === inherited) {
+                            onUpdateNode({
+                              nodeId: node.id,
+                              label: `Reset ${label.toLowerCase()}`,
+                              patchProps: { [prop]: null, [historyNativeMarker(prop)]: false },
+                            });
+                          } else if (choices.includes(next)) {
+                            commit(next);
+                          }
+                        }}>
+                          <SelectTrigger id={id} className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={inherited}>{spec.inheritedLabel ?? (prop === "historyGridGap" ? "Use original spacing (24 px)" : "Use original placement")}</SelectItem>
+                            {choices.map(choice => <SelectItem key={choice} value={choice}>{spec.choiceLabels?.[choice] ?? choiceLabels[choice] ?? choice}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
                   const value = typeof node.props[prop] === "string" ? node.props[prop] : "";
                   return (
                     <div key={prop} className="space-y-1">
@@ -998,22 +1086,20 @@ export function StudioInspectors({
                   <Badge variant="outline" className="text-[9px]">v{PROVIDER_CAPABILITY_REGISTRY[node.binding.providerId]?.version || 1}</Badge>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor={`${uid}-limit`} className="text-[10px]">
-                      {isHomeReleaseCollection ? "Home cards (1-10)" : "Items Limit (1–48)"}
-                    </Label>
-                    <Input id={`${uid}-limit`} type="number" min={1} max={isHomeReleaseCollection ? 10 : 48}
-                      className="h-7 text-xs" value={node.binding.limit ?? 3}
-                      onChange={(e) => {
-                        const limit = Math.max(1, Math.min(isHomeReleaseCollection ? 10 : 48, Math.round(Number(e.target.value) || 3)));
-                        onUpdateNode({
-                          nodeId: node.id,
-                          patchProps: isHomeReleaseCollection ? { itemLimit: limit, homeReleaseCountAuthored: true } : undefined,
-                          patchFields: { binding: { ...node.binding!, limit } },
-                        });
-                      }}
-                    />
-                  </div>
+                  {isHomeReleaseCollection ? (
+                    <p className="text-[10px] text-muted-foreground">Set the live Home count in Home release card appearance.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      <Label htmlFor={uid + "-limit"} className="text-[10px]">Items Limit (1-48)</Label>
+                      <Input id={uid + "-limit"} type="number" min={1} max={48}
+                        className="h-7 text-xs" value={node.binding.limit ?? 3}
+                        onChange={event => {
+                          const limit = Math.max(1, Math.min(48, Math.round(Number(event.target.value) || 3)));
+                          onUpdateNode({ nodeId: node.id, patchFields: { binding: { ...node.binding!, limit } } });
+                        }}
+                      />
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <Label htmlFor={`${uid}-sort`} className="text-[10px]">Sort Field</Label>
                     <Select

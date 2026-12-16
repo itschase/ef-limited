@@ -182,14 +182,13 @@ function buildDefaultShells(site: SitePagesConfig["site"]): Record<string, Shell
       name: "Minimal Standalone Shell",
       kind: "minimal",
       headerNodeIds: [],
-      footerNodeIds: ["shell-public-footer"],
+      // Native minimal routes start without public chrome.
+      footerNodeIds: [],
       mobileNavMode: "none",
       stickyHeader: false,
       navigationStyle: "links",
       maxWidth: "standard",
-      nodes: {
-        "shell-minimal-footer": structuredClone(publicNodes["shell-public-footer"]),
-      },
+      nodes: {},
     },
     "shell-blank": {
       id: "shell-blank",
@@ -1640,7 +1639,8 @@ export function migratePresentationToGraph(
     },
   };
 
-  return {
+  // A migrated document must not share mutable legacy settings.
+  return structuredClone({
     schemaVersion: 2,
     documentRevision: 1,
     rendererCapabilityVersion: 2,
@@ -1679,7 +1679,7 @@ export function migratePresentationToGraph(
     errorVariants,
     migrationLedger: ledger,
     sourceLegacyDigest: deterministicDigest({ hero, pages }),
-  };
+  } satisfies SiteGraphDocument);
 }
 
 export function extractRouteTextAtoms(

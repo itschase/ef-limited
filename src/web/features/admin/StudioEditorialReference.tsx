@@ -7,6 +7,7 @@ import { LegalPageSections } from "@/features/legal/LegalPageSections";
 import {
   nativeEditorialLayoutRoutes,
   resolveNativeEditorialLayout,
+  resolveNativeEditorialContactBanner,
   type NativeEditorialLayoutPage,
 } from "../../../shared/nativeEditorialLayout";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
@@ -81,14 +82,15 @@ export function StudioEditorialReference({ page, pages, graph, creator, publicOr
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } }));
   const site = pages.site;
   const nativeLayout = resolveNativeEditorialLayout("published", graph, page);
+  const contactBannerHeight = resolveNativeEditorialContactBanner("published", graph, page);
   const publicCreator = projectStudioEditorialCreator(creator, publicOrigin);
   return (
     <QueryClientProvider client={queryClient}><StudioHistoryFrame site={site} frame={frame} title={editorialPreviewTitle[page]} allowDiscordPublicImages>
       <PublicLayout readOnlyPreview={{ graph, creator: publicCreator, anonymousCreatorMedia: true, currentPath: nativeEditorialLayoutRoutes[page].path }}>
         {page === "about"
-          ? <AboutPageContent about={pages.about} nativeLayout={nativeLayout} creator={publicCreator}
+          ? <AboutPageContent about={pages.about} nativeLayout={nativeLayout} contactBannerHeight={contactBannerHeight} creator={publicCreator}
               site={site} previewMode anonymousCreatorMedia />
-          : <LegalPageSections kind={page} config={pages[page]} nativeLayout={nativeLayout} creator={publicCreator}
+          : <LegalPageSections kind={page} config={pages[page]} nativeLayout={nativeLayout} contactBannerHeight={contactBannerHeight} creator={publicCreator}
               previewMode anonymousCreatorMedia />}
       </PublicLayout>
     </StudioHistoryFrame></QueryClientProvider>

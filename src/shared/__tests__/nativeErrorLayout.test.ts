@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createDefaultPresentationConfig } from "../presentation";
+import { createDefaultPresentationConfig, DEFAULT_SITE_PAGES_CONFIG } from "../presentation";
+import { projectVisitorGraph } from "../publicGraphProjection";
 import { migratePresentationToGraph } from "../graphMigration";
 import { resolveDocumentHttpPolicy } from "../routePolicy";
 import { RouteState } from "../../web/components/common/RouteState";
@@ -47,4 +48,24 @@ test("native errors retain existing heading, description, and actions with layou
   graph.errorVariants[kind].httpStatus = 503;
   graph.routes[nativeErrorLayoutVariants[kind].routeId].minAudience = "admin";
   assert.equal(resolveNativeErrorLayout("published",graph,kind),undefined);
+});
+
+test("error-only native preview projects the same fallback as full visitor output", () => {
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  for (const kind of Object.keys(nativeErrorLayoutVariants) as (keyof typeof nativeErrorLayoutVariants)[]) {
+    const spec = nativeErrorLayoutVariants[kind];
+    const node = graph.documents[spec.documentId].nodes[spec.nodeId];
+    node.props.nativeErrorLayout = { spacing: "compact" };
+    if (kind === "denied") node.originTag = "synthetic_fixture";
+    if (kind === "unavailable") node.visibleAudiences = ["member"];
+    const preview = projectVisitorGraph(graph, DEFAULT_SITE_PAGES_CONFIG.home, { routeId: spec.routeId });
+    const full = projectVisitorGraph(graph, DEFAULT_SITE_PAGES_CONFIG.home);
+    assert.deepEqual(preview.errorVariants[kind], full.errorVariants[kind]);
+    assert.deepEqual(preview.documents[spec.documentId], full.documents[spec.documentId]);
+    assert.deepEqual(Object.keys(preview.routes), [spec.routeId]);
+    assert.deepEqual(resolveNativeErrorLayout("published", preview, kind),
+      kind === "not_found" ? { spacing: "compact" } : undefined);
+    assert.deepEqual(node.props.nativeErrorLayout, { spacing: "compact" });
+  }
 });

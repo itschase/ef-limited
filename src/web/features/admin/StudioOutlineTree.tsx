@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { studioInsertScope, studioInsertScopeDescription } from "@/studioInsertCatalog";
 import {
   ArrowDown,
   ArrowUp,
@@ -6,6 +7,8 @@ import {
   Boxes,
   ClipboardCopy,
   ClipboardPaste,
+  ChevronDown,
+  ChevronRight,
   CornerDownRight,
   FolderTree,
   Lock,
@@ -27,6 +30,11 @@ import type {
   SemanticElementKind,
   SiteGraphDocument,
 } from "../../../shared/pageGraph";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_BADGE_SLOTS, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE,
+  getHomeReleaseCardTemplate, homeReleaseBadgeSlotForPlacement, homeReleaseBadgeSlotLabel, isCanonicalHomeReleaseBadge } from "../../../shared/homeReleasePresentation";
+import { HOME_MONITORING_CODEC, HOME_MONITORING_DOC, HOME_MONITORING_NODE, isHomeMonitoringCard } from "../../../shared/homeMonitoringNodes";
+import { monitoringPlacements } from "../../../shared/nativeMonitoring";
+import { validatePlacement } from "../../../shared/pageGraphValidation";
 import { resolveComponentDefinition } from "../../../shared/graphResolution";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +47,7 @@ const INSERTABLE_PRIMITIVES: Array<{ kind: SemanticElementKind; label: string; c
   { kind: "container", label: "Container", category: "Layout" },
   { kind: "stack", label: "Vertical Stack", category: "Layout" },
   { kind: "grid", label: "Responsive Grid", category: "Layout" },
+  { kind: "divider", label: "Divider", category: "Layout" },
   { kind: "heading", label: "Heading", category: "Text" },
   { kind: "text", label: "Body Text", category: "Text" },
   { kind: "rich_article", label: "Rich Article", category: "Text" },
@@ -80,6 +89,10 @@ function slotsFor(graph: SiteGraphDocument, node: GraphNode): string[] {
       ].includes(node.kind) ? ["default"] : [];
   }
 }
+
+const monitoringSlotLabels: Record<string, string> = {
+  telemetry: "Monitoring section", beforeListings: "Before recent releases", afterListings: "After recent releases", end: "End of page",
+};
 
 type MoveSource = "tap" | "keyboard" | "drag";
 
@@ -132,12 +145,17 @@ export function StudioOutlineTree({
   onExtractDefinition: (nodeId: string) => void;
   onDetachInstance: (nodeId: string) => void;
   onCopyFragment: (nodeId: string) => void;
-  onPasteFragment: (targetParentId: string | null) => void;
+  onPasteFragment: (selected: Pick<GraphNode, "id" | "parentId" | "slotName">) => void;
   onRestoreSalvaged: (salvagedId: string) => void;
   onCrossDocMove: (nodeId: string, targetDocumentId: string) => void;
 }) {
   const treeRef = useRef<HTMLDivElement | null>(null);
+  const treeGroupPrefix = useId();
   const [filterText, setFilterText] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [focused, setFocused] = useState<{ route: string; id: string } | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
+  const treeHadFocus = useRef(false);
   const [insertKind, setInsertKind] = useState<SemanticElementKind>("section");
   const [moveTargetParent, setMoveTargetParent] = useState<string>("__root__");
   const [moveTargetSlot, setMoveTargetSlot] = useState("");
@@ -265,11 +283,37 @@ export function StudioOutlineTree({
     ? resolveComponentDefinition(graph, selectedNode.definitionRef).definition?.slots
         .find((slot) => slot.name === addSlot)?.allowedKinds
     : undefined;
-  const options = INSERTABLE_PRIMITIVES.filter((item) => !accepted?.length || accepted.includes(item.kind));
+  const insertScope = studioInsertScope(activeRoute, graph.isSyntheticSandbox);
+  const insertScopeId = useId();
+  const options = INSERTABLE_PRIMITIVES.filter((item) =>
+    (item.kind !== "divider" || (doc && insertScope === "custom-visitor")) &&
+    (!accepted?.length || accepted.includes(item.kind)));
   const addKind = options.find((item) => item.kind === insertKind)?.kind ?? options[0]?.kind;
-  const moveParent = doc?.nodes[moveTargetParent];
-  const moveSlots = moveParent ? slotsFor(graph, moveParent) : [];
-  const moveSlot = moveSlots.includes(moveTargetSlot) ? moveTargetSlot : moveSlots[0] ?? "root";
+  const nativeBadgeSelection = doc?.id === HOME_RELEASE_DOCUMENT && isCanonicalHomeReleaseBadge(selectedNode);
+  const nativeBadgeParent = nativeBadgeSelection ? getHomeReleaseCardTemplate(graph) : undefined;
+  const monitoringAnchor = doc?.id === HOME_MONITORING_DOC ? doc.nodes[HOME_MONITORING_NODE] : undefined;
+  const nativeMonitoringParent = monitoringAnchor?.props[HOME_MONITORING_CODEC] === 1 &&
+    selectedNode && isHomeMonitoringCard(selectedNode) ? monitoringAnchor : undefined;
+  const nativeMoveParent = nativeBadgeParent ?? nativeMonitoringParent;
+  const nativeMoveHelp = nativeBadgeParent ? "studio-home-badge" : "studio-home-monitoring";
+  const moveContainer = nativeMoveParent?.id ?? moveTargetParent;
+  const moveParent = doc?.nodes[moveContainer];
+  const moveSlots: readonly string[] = nativeBadgeParent ? HOME_RELEASE_BADGE_SLOTS
+    : nativeMonitoringParent ? monitoringPlacements : moveParent ? slotsFor(graph, moveParent) : [];
+  const slotLabel = (slot: string) => nativeBadgeParent ? homeReleaseBadgeSlotLabel(slot)
+    : nativeMonitoringParent ? monitoringSlotLabels[slot] ?? slot : slot;
+  const priorNativeSlot = nativeBadgeParent && selectedNode?.slotName === "badge"
+    ? homeReleaseBadgeSlotForPlacement(nativeBadgeParent.props.homeReleaseBadgePlacement ?? "media") : selectedNode?.slotName;
+  const moveSlot = moveSlots.includes(moveTargetSlot) ? moveTargetSlot
+    : nativeMoveParent && priorNativeSlot && moveSlots.includes(priorNativeSlot) ? priorNativeSlot : moveSlots[0] ?? "root";
+  function nativeMoveBlockReason(node: GraphNode, parentId: string | null, slot: string) {
+    if (!doc || !((doc.id === HOME_RELEASE_DOCUMENT && node.id === HOME_RELEASE_BADGE_NODE) ||
+      (doc.id === HOME_MONITORING_DOC && isHomeMonitoringCard(node)))) return undefined;
+    const result = validatePlacement({ graph, documentId: doc.id, targetParentId: parentId, targetSlotName: slot,
+      incomingRootNodes: [node], ignoreExistingNodeIds: [node.id] });
+    return result.valid ? "" : result.error ?? "This element cannot move there.";
+  }
+  const moveBlockReason = selectedNode ? nativeMoveBlockReason(selectedNode, moveParent?.id ?? null, moveSlot) : undefined;
 
   function blocked(parent: GraphNode | undefined, slot: string) {
     if (!parent) return slot !== "root" ? "Choose an available container." : "";
@@ -299,7 +343,8 @@ export function StudioOutlineTree({
   function move(id: string, parentId: string | null, slot: string, index: number, source: MoveSource) {
     const node = doc?.nodes[id];
     const parent = parentId ? doc?.nodes[parentId] : undefined;
-    const reason = node?.locked ? node.lockReason || "Element is locked." : blocked(parent, slot);
+    const reason = node?.locked ? node.lockReason || "Element is locked." : node
+      ? nativeMoveBlockReason(node, parentId, slot) ?? blocked(parent, slot) : undefined;
     if (!node || reason) {
       setNotice(reason || "Element is no longer available.");
       return;
@@ -322,7 +367,49 @@ export function StudioOutlineTree({
 
   const matches = (node: GraphNode) => !query ||
     [node.name, node.kind, node.id, node.slotName].some((value) => value.toLowerCase().includes(query));
-  const tabbableId = selectedNode && matches(selectedNode) ? selectedNode.id : nodes.find(matches)?.id;
+  const isCollapsed = (id: string) => !query && collapsed[activeRouteId + ":" + id] === true;
+  const childrenOf = (parentId: string | null, slotName: string) => nodes
+    .filter(n => n.parentId === parentId && n.slotName === slotName)
+    .sort((a, b) => a.order - b.order);
+  const visibleIds: string[] = [];
+  const collect = (parentId: string | null, slot: string, seen = new Set<string>()) => {
+    for (const node of childrenOf(parentId, slot)) {
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      if (matches(node)) visibleIds.push(node.id);
+      if (!isCollapsed(node.id)) {
+        for (const group of new Set(nodes.filter(child => child.parentId === node.id).map(child => child.slotName)))
+          collect(node.id, group, seen);
+      }
+    }
+  };
+  collect(null, "root");
+  const closestVisible = (id: string | null | undefined) => {
+    const seen = new Set<string>();
+    for (let current = id; current && !seen.has(current); current = doc?.nodes[current]?.parentId) {
+      if (visibleIds.includes(current)) return current;
+      seen.add(current);
+    }
+  };
+  const tabbableId = closestVisible(focused?.route === activeRouteId ? focused.id : null)
+    ?? closestVisible(selectedNode?.id) ?? visibleIds[0];
+  const focusTreeItem = (id: string | undefined) => {
+    if (!id) return;
+    Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
+      .find(item => item.dataset.treeNodeId === id)?.focus();
+  };
+
+  useEffect(() => {
+    const root = treeRef.current;
+    if (!root || !treeHadFocus.current) return;
+    const owner = root.ownerDocument;
+    // Recover only if a focused row was removed. Never pull focus from a
+    // filter input, picker, or editor control that still owns it.
+    if (owner.activeElement === owner.body) {
+      if (tabbableId) focusTreeItem(tabbableId);
+      else filterRef.current?.focus();
+    }
+  }, [tabbableId, doc, activeRouteId]);
 
   const focusAdjacentTreeItem = (currentEl: HTMLElement, delta: number | "first" | "last") => {
     const root = treeRef.current;
@@ -340,22 +427,24 @@ export function StudioOutlineTree({
     }
     const target = items[nextIdx];
     target?.focus();
-    const targetId = target?.getAttribute("data-tree-node-id");
-    if (targetId) onSelectNode(targetId);
+
   };
 
   const renderTreeNodes = (parentId: string | null, slotName: string, depth: number) => {
     if (!doc) return null;
-    const children = Object.values(doc.nodes)
-      .filter((n) => n.parentId === parentId && n.slotName === (parentId === null ? "root" : slotName))
-      .sort((a, b) => a.order - b.order);
+    const children = childrenOf(parentId, slotName);
 
     return children.map((node, idx) => {
       const matchesFilter = matches(node);
       const isSelected = selectedNodeId === node.id;
       const isBookmarked = bookmarkedNodeIds.includes(node.id);
       const unresolvedNotes = (node.localNotes || []).filter((n) => !n.resolved).length;
-      const subNodes = Object.values(doc.nodes).filter((c) => c.parentId === node.id);
+      const subNodes = nodes.filter((c) => c.parentId === node.id);
+      const expanded = subNodes.length > 0 && !isCollapsed(node.id);
+      const childGroupId = treeGroupPrefix + "-children-" + encodeURIComponent(node.id);
+      const toggleExpanded = () => setCollapsed(current => ({
+        ...current, [activeRouteId + ":" + node.id]: expanded,
+      }));
 
       return (
         <div key={node.id} className="space-y-0.5">
@@ -364,6 +453,11 @@ export function StudioOutlineTree({
               role="treeitem"
               data-tree-node-id={node.id}
               aria-selected={isSelected}
+              aria-expanded={!query && subNodes.length > 0 ? expanded : undefined}
+              aria-owns={!query && expanded ? childGroupId : undefined}
+              onFocus={(e) => {
+                if (e.target === e.currentTarget) setFocused({ route: activeRouteId, id: node.id });
+              }}
               aria-level={query ? 1 : depth + 1}
               aria-label={[node.name, node.kind, node.slotName, node.locked && "locked"].filter(Boolean).join(", ")}
               tabIndex={node.id === tabbableId ? 0 : -1}
@@ -373,6 +467,8 @@ export function StudioOutlineTree({
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("application/x-ef-outline", node.id);
                 setDraggingId(node.id);
+                if ((doc.id === HOME_RELEASE_DOCUMENT && node.id === HOME_RELEASE_BADGE_NODE) ||
+                  (doc.id === HOME_MONITORING_DOC && isHomeMonitoringCard(node))) onSelectNode(node.id);
               }}
               onDragEnd={() => {
                 dragging.current = null;
@@ -395,6 +491,14 @@ export function StudioOutlineTree({
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onSelectNode(node.id);
+                } else if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !query &&
+                  (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+                  e.preventDefault();
+                  if (e.key === "ArrowRight") {
+                    if (subNodes.length && !expanded) toggleExpanded();
+                    else if (expanded) focusTreeItem(childrenOf(node.id, subNodes[0].slotName)[0]?.id);
+                  } else if (expanded) toggleExpanded();
+                  else focusTreeItem(parentId ?? undefined);
                 } else if (e.altKey && e.key === "ArrowUp" && idx > 0) {
                   e.preventDefault();
                   move(node.id, parentId, slotName, idx - 1, "keyboard");
@@ -417,13 +521,21 @@ export function StudioOutlineTree({
               }}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
               className={cn(
-                "group flex items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs cursor-pointer transition",
+                "group flex items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs cursor-pointer transition focus-visible:ring-2 focus-visible:ring-ring",
                 isSelected
                   ? "border-zinc-400 bg-zinc-800 text-white"
                   : "border-transparent bg-transparent text-zinc-300 hover:border-border hover:bg-zinc-900/70",
               )}
             >
               <div className="flex min-w-0 items-center gap-1.5">
+                {!query && subNodes.length > 0 && (
+                  <button type="button" tabIndex={-1}
+                    aria-label={expanded ? "Collapse " + node.name : "Expand " + node.name}
+                    className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded p-1 hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={event => { event.stopPropagation(); focusTreeItem(node.id); toggleExpanded(); }}>
+                    {expanded ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronRight className="h-3 w-3" aria-hidden />}
+                  </button>
+                )}
                 {depth > 0 && <CornerDownRight className="h-3 w-3 shrink-0 text-zinc-500" aria-hidden="true" />}
                 {depth > 0 && slotName !== "default" && (
                   <span className="text-[10px] text-zinc-400">{slotName}</span>
@@ -485,10 +597,13 @@ export function StudioOutlineTree({
             </div>
           )}
 
-          {subNodes.length > 0 &&
-            Array.from(new Set(subNodes.map((s) => s.slotName))).map((subSlot) => (
-              <div key={`${node.id}-${subSlot}`}>{renderTreeNodes(node.id, subSlot, depth + 1)}</div>
-            ))}
+          {expanded && (
+            <div id={query ? undefined : childGroupId} role={query ? undefined : "group"}>
+              {Array.from(new Set(subNodes.map((s) => s.slotName))).map((subSlot) => (
+                <div key={`${node.id}-${subSlot}`}>{renderTreeNodes(node.id, subSlot, depth + 1)}</div>
+              ))}
+            </div>
+          )}
         </div>
       );
     });
@@ -497,7 +612,7 @@ export function StudioOutlineTree({
   const salvagedList = doc ? Object.values(doc.salvagedNodes || {}) : [];
 
   return (
-    <div className="flex h-full flex-col gap-3 rounded-xl border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
       {/* Route Selector */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-200">
@@ -547,6 +662,7 @@ export function StudioOutlineTree({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
           <Input
+            ref={filterRef}
             aria-label="Filter outline nodes"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
@@ -556,7 +672,7 @@ export function StudioOutlineTree({
         </div>
         <div className="flex items-center gap-1.5">
           <Select value={addKind ?? ""} onValueChange={(v) => setInsertKind(v as SemanticElementKind)}>
-            <SelectTrigger aria-label="Element to insert" className="h-7 flex-1 text-[11px]">
+            <SelectTrigger aria-label="Element to insert" aria-describedby={insertScopeId} className="h-7 flex-1 text-[11px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -580,6 +696,8 @@ export function StudioOutlineTree({
           </Button>
         </div>
       </div>
+
+      <p id={insertScopeId} className="text-xs text-muted-foreground">{studioInsertScopeDescription[insertScope]}</p>
 
       {reusableDefinitions.length > 0 && (
         <div className="space-y-1 border-b border-border pb-2.5">
@@ -631,7 +749,11 @@ export function StudioOutlineTree({
       <div role="status" className="text-xs text-muted-foreground empty:hidden">{notice}</div>
 
       {/* Tree */}
-      <div ref={treeRef} role="tree" aria-label="Document structure outline" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto thin-scrollbar pr-1">
+      <div ref={treeRef} role="tree" aria-label="Document structure outline"
+        onFocusCapture={() => { treeHadFocus.current = true; }}
+        onBlurCapture={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) treeHadFocus.current = false;
+        }} className="min-w-0 space-y-0.5 pr-1">
         {doc && doc.rootNodeIds.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
             Blank document (0 root elements). Add a primitive above.
@@ -642,7 +764,7 @@ export function StudioOutlineTree({
       </div>
 
       {stateRoots.length > 0 && (
-        <section aria-label={`State-only elements: ${previewState}`} className="max-h-44 overflow-auto border-t border-border pt-2">
+        <section aria-label={`State-only elements: ${previewState}`} className="border-t border-border pt-2">
           <h3 className="px-2 text-xs font-medium">State-only elements: {previewState}</h3>
           {renderStateOutline(stateRoots)}
         </section>
@@ -713,7 +835,8 @@ export function StudioOutlineTree({
                 variant="outline"
                 size="sm"
                 className="h-6 px-2 text-[10px]"
-                onClick={() => onPasteFragment(selectedNode.parentId)}
+                onClick={() => onPasteFragment(selectedNode)}
+                aria-label="Paste after selected element"
               >
                 <ClipboardPaste className="mr-1 h-3 w-3" /> Paste
               </Button>
@@ -754,9 +877,12 @@ export function StudioOutlineTree({
             </Button>
           </div>
 
+          {nativeMoveParent && priorNativeSlot && <p id={nativeMoveHelp + "-current"} className="text-xs text-muted-foreground">
+            Current placement: {slotLabel(priorNativeSlot)}
+          </p>}
           {/* Touch "Move to..." destination + named slot picker (F07) */}
           <div className="flex flex-wrap items-center gap-1">
-            <Select value={moveTargetParent} onValueChange={(id) => {
+            <Select value={moveContainer} onValueChange={(id) => {
               setMoveTargetParent(id);
               setMoveTargetSlot("");
             }}>
@@ -764,9 +890,8 @@ export function StudioOutlineTree({
                 <SelectValue placeholder="Move to container…" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__root__">Document Root</SelectItem>
-                {containersList
-                  .filter((c) => c.id !== selectedNode.id)
+                {!nativeMoveParent && <SelectItem value="__root__">Document Root</SelectItem>}
+                {(nativeMoveParent ? [nativeMoveParent] : containersList.filter(c => c.id !== selectedNode.id))
                   .map((c) => (
                     <SelectItem key={c.id} value={c.id}>
                       Into: {c.name}
@@ -774,15 +899,17 @@ export function StudioOutlineTree({
                   ))}
               </SelectContent>
             </Select>
-            {moveTargetParent !== "__root__" && (
+            {moveContainer !== "__root__" && (
               <Select value={moveSlot} onValueChange={setMoveTargetSlot}>
-                <SelectTrigger aria-label="Move target slot" className="h-7 w-24 text-[10px] font-mono">
+                <SelectTrigger aria-label="Move target slot"
+                  aria-describedby={nativeMoveParent ? (nativeMoveHelp + "-current" + (moveBlockReason ? " " + nativeMoveHelp + "-move-reason" : "")) : undefined}
+                  className={cn("h-7 text-[10px]", nativeMoveParent ? "min-w-24 flex-1" : "w-24 font-mono")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {moveSlots.map((slot) => (
                     <SelectItem key={slot} value={slot}>
-                      {slot}
+                      {slotLabel(slot)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -793,20 +920,44 @@ export function StudioOutlineTree({
               size="sm"
               variant="secondary"
               className="h-7 px-2 text-[10px]"
-              disabled={Boolean(selectedNode.locked) || (moveTargetParent !== "__root__" && !moveParent)}
+              disabled={Boolean(selectedNode.locked || moveBlockReason ||
+                (nativeMoveParent && selectedNode.slotName === moveSlot)) || (moveContainer !== "__root__" && !moveParent)}
               onClick={(e) => move(selectedNode.id, moveParent?.id ?? null, moveSlot, 0, e.detail ? "tap" : "keyboard")}
             >
               Move
             </Button>
           </div>
 
-          {draggingId && (
+          {moveBlockReason && <p id={nativeMoveHelp + "-move-reason"} className="text-xs text-muted-foreground">{moveBlockReason}</p>}
+          {draggingId === HOME_RELEASE_BADGE_NODE && nativeBadgeParent ? (
+            <div className="grid gap-1" aria-hidden="true">
+              {HOME_RELEASE_BADGE_SLOTS.filter(slot => !nativeMoveBlockReason(selectedNode, HOME_RELEASE_TEMPLATE, slot)).map(slot => (
+                <div key={slot} data-home-badge-drop-slot={slot}
+                  className="rounded border border-dashed border-zinc-500 p-2 text-xs"
+                  onDragOver={event => event.preventDefault()}
+                  onDrop={event => { event.preventDefault(); drop(HOME_RELEASE_TEMPLATE, slot, 0); }}>
+                  Drop badge: {homeReleaseBadgeSlotLabel(slot)}
+                </div>
+              ))}
+            </div>
+          ) : draggingId === selectedNode.id && nativeMonitoringParent ? (
+            <div className="grid gap-1" aria-hidden="true">
+              {monitoringPlacements.filter(slot => !nativeMoveBlockReason(selectedNode, nativeMonitoringParent.id, slot)).map(slot => (
+                <div key={slot} data-home-monitoring-drop-slot={slot}
+                  className="rounded border border-dashed border-zinc-500 p-2 text-xs"
+                  onDragOver={event => event.preventDefault()}
+                  onDrop={event => { event.preventDefault(); drop(nativeMonitoringParent.id, slot, 0); }}>
+                  Drop card: {slotLabel(slot)}
+                </div>
+              ))}
+            </div>
+          ) : draggingId && (
             <div
               className="rounded border border-dashed border-zinc-500 p-2 text-xs"
               onDragOver={(e) => { if (dragging.current) e.preventDefault(); }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (moveTargetParent === "__root__" || moveParent) drop(moveParent?.id ?? null, moveSlot, 0);
+                if (moveContainer === "__root__" || moveParent) drop(moveParent?.id ?? null, moveSlot, 0);
               }}
             >
               Drop first in {moveParent?.name ?? "Document"} / {moveSlot}
@@ -835,7 +986,7 @@ export function StudioOutlineTree({
               variant="outline"
               className="h-7 px-2 text-[10px]"
               aria-label="Move to selected page"
-              disabled={!crossDocTarget || Boolean(selectedNode.locked)}
+              disabled={!crossDocTarget || Boolean(selectedNode.locked || nativeMonitoringParent)}
               onClick={() => {
                 if (crossDocTarget) onCrossDocMove(selectedNode.id, crossDocTarget);
               }}
@@ -852,7 +1003,7 @@ export function StudioOutlineTree({
           <div className="text-[11px] font-medium text-amber-300">
             Salvaged Elements ({salvagedList.length})
           </div>
-          <div className="max-h-24 space-y-1 overflow-y-auto thin-scrollbar">
+          <div className="space-y-1">
             {salvagedList.map((entry) => (
               <div
                 key={entry.node.id}

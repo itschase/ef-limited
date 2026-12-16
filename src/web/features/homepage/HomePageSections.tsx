@@ -1,3 +1,4 @@
+import { inheritedHomeReleaseCardCount } from "../../../shared/homeReleasePresentation";
 import { applyNativeHomeHero, applyNativeHomeMonitoring, type NativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { homeCommunityInviteOverride, normalizeCommunityInvite } from "../../../shared/platformServer";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
@@ -5,10 +6,11 @@ import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 import { LiveStatusDot } from "@/components/common/LiveStatusDot";
 import { fillWebsiteValues } from "../../../shared/website";
 import { DEFAULT_SITE_CONTENT, type SiteContentConfig } from "../../../shared/siteContent";
-import { MonitoringDisplay, websiteTime } from "@/components/common/MonitoringDisplay";
-import { orderedPageSections } from "../../../shared/pageSections";
+import { MonitoringCardLayout, websiteTime, type MonitoringSnapshot } from "@/components/common/MonitoringDisplay";
+import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "../../../shared/nativeHomeSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
+import { hasMonitoringAt, monitoringPlacements, type MonitoringPlacement } from "../../../shared/nativeMonitoring";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
@@ -24,7 +26,6 @@ import type {
   BotStatus,
   HeroConfig,
   HomePageContentConfig,
-  HomeSectionKey,
   ListingItem,
   MonitorHealth,
 } from "@/lib/api";
@@ -34,7 +35,6 @@ import {
 } from "../../../shared/appConfig";
 import { formatStoreCheckEastern } from "../../../shared/storeMonitoring";
 import {
-  DEFAULT_HOME_SECTION_ORDER,
   DEFAULT_SITE_PAGES_CONFIG,
 } from "../../../shared/presentation";
 import { cn, formatLocalTime } from "@/lib/utils";
@@ -84,6 +84,8 @@ export function HomePageSections({
   archiveFallback = false,
   archiveSavedAt,
   isStatusFetching = false,
+  statusFailed = false,
+  onRetryStatus,
   hasListingsData = true,
   botStatus = "online",
   monitorHealth = { state: "monitoring_pending", label: "Awaiting first check" },
@@ -115,6 +117,8 @@ export function HomePageSections({
   archiveFallback?: boolean;
   archiveSavedAt?: number;
   isStatusFetching?: boolean;
+  statusFailed?: boolean;
+  onRetryStatus?: () => void;
   hasListingsData?: boolean;
   botStatus?: BotStatus;
   monitorHealth?: MonitorHealth;
@@ -147,16 +151,14 @@ export function HomePageSections({
   const displayHeroConfig = applyNativeHomeHero(heroConfig, nativePresentation?.hero);
   const telemetrySettings = applyNativeHomeMonitoring(site.monitoring, nativePresentation?.monitoring);
 
-  const recentLimit = releasePresentation?.limit ?? (
-    typeof homePageCopy.listingsLimit === "number" && homePageCopy.listingsLimit > 0
-      ? Math.min(12, Math.round(homePageCopy.listingsLimit)) : 3);
+  const recentLimit = releasePresentation?.limit ?? inheritedHomeReleaseCardCount(homePageCopy.listingsLimit);
   const releaseBadge = releasePresentation?.copy?.sectionBadge ?? homePageCopy.sectionBadge;
   const releaseTitle = releasePresentation?.copy?.sectionTitle ?? homePageCopy.sectionTitle;
   const releaseSubtitle = releasePresentation?.copy?.sectionSubtitle ?? homePageCopy.sectionSubtitle;
   const recentListings = [...listings].sort((a, b) => b.detectedAt - a.detectedAt).slice(0, recentLimit);
-  const inStockCount = listings.filter((c) => c.isAvailable).length;
-  const soldOutCount = listings.filter((c) => !c.isAvailable).length;
-  const displayValues = { site_title: "Everfall Limited Watcher", check_interval: `${Math.round(scheduledIntervalMs / 60_000)} minutes`, last_checked_at: websiteTime(lastCheckedAt, site.monitoring), last_verified_at: websiteTime(lastVerifiedSuccessAt, site.monitoring), total_count: listings.length, in_stock_count: archiveFallback ? null : inStockCount, sold_out_count: soldOutCount };
+  const inStockCount = listings.filter((c) => c.isAvailable === true).length;
+  const soldOutCount = listings.filter((c) => c.isAvailable === false).length;
+  const displayValues = { site_title: "Everfall Limited Watcher", check_interval: `${Math.round(scheduledIntervalMs / 60_000)} minutes`, last_checked_at: websiteTime(lastCheckedAt, site.monitoring), last_verified_at: websiteTime(lastVerifiedSuccessAt, site.monitoring), total_count: listings.length, in_stock_count: archiveFallback || listingsFailed || !hasListingsData ? null : inStockCount, sold_out_count: soldOutCount };
   const copy = Object.fromEntries(Object.entries(site.monitoring.copy).map(([key, value]) => [key, fillWebsiteValues(value, displayValues)])) as typeof site.monitoring.copy;
 
   const featureCards = (
@@ -168,14 +170,11 @@ export function HomePageSections({
   const showListings = homePageCopy.showListingsSection !== false;
   const showFeatures = homePageCopy.showFeaturesSection !== false;
   const showSlashCommands = homePageCopy.showSlashCommands !== false;
+  const heroActions = nativePresentation?.hero?.actionOrder === "features-first"
+    ? ["features", "install"] as const : ["install", "features"] as const;
   const monitoringOnline = monitorHealth.state === "verification_successful";
   const monitoringUnavailable = monitorHealth.state === "data_stale" || monitorHealth.state === "verification_blocked";
 
-  const builtinOrder: HomeSectionKey[] = homePageCopy.initializedBlank
-    ? (homePageCopy.sectionOrder ?? [])
-    : homePageCopy.sectionOrder && homePageCopy.sectionOrder.length > 0
-      ? homePageCopy.sectionOrder
-      : DEFAULT_HOME_SECTION_ORDER;
 
   const scrollCarousel = (direction: "left" | "right") => {
     if (!carouselRef.current) return;
@@ -185,13 +184,53 @@ export function HomePageSections({
     });
   };
 
-  const order = orderedPageSections(builtinOrder, homePageCopy.extraSections);
-  const renderTelemetryGrid = (withTopBorder: boolean) => <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}><MonitoringDisplay settings={telemetrySettings} state={isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state} intervalMs={scheduledIntervalMs} lastCheckedAt={lastCheckedAt} lastSuccessAt={lastVerifiedSuccessAt} pending={historyPending} refreshing={isStatusFetching} showScheduled={homePageCopy.showScheduledCheck !== false} scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} /></div>;
+  const layout = nativePresentation?.sections;
+  const order = resolveHomeSectionOrder(homePageCopy, layout).filter(key => !isNativeHomeSectionHidden(layout, key));
+  const monitoringSnapshot: MonitoringSnapshot = {
+    state: isStatusFetching && !lastCheckedAt ? "loading" : monitorHealth.state,
+    intervalMs: scheduledIntervalMs,
+    lastCheckedAt,
+    lastSuccessAt: lastVerifiedSuccessAt,
+    pending: historyPending,
+    refreshing: isStatusFetching,
+  };
+  const instances = nativePresentation?.monitoring?.instances;
+  const showScheduled = homePageCopy.showScheduledCheck !== false;
+  const visibleAt = (placement: MonitoringPlacement) =>
+    showTelemetry && order.includes("telemetry") &&
+    hasMonitoringAt(instances, placement, showScheduled, telemetrySettings.showStatus);
+  const statusRetryPlacement = monitoringPlacements.find(visibleAt);
+  const renderTelemetryGrid = (withTopBorder: boolean, placement: MonitoringPlacement = "telemetry") => (
+    <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}>
+      <MonitoringCardLayout settings={telemetrySettings} snapshot={monitoringSnapshot}
+        instances={instances} placement={placement} showScheduled={showScheduled}
+        scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} />
+      {placement === statusRetryPlacement && statusFailed && onRetryStatus && (
+        <div className="mt-3 flex justify-center">
+          <Button type="button" variant="outline" size="sm" disabled={isStatusFetching} onClick={onRetryStatus}>
+            {isStatusFetching ? "Retrying status." : "Retry monitoring status"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
 
   // Pair hero + telemetry seamlessly when telemetry immediately follows hero in sectionOrder
   const heroIdx = order.indexOf("hero");
   const telemetryIdx = order.indexOf("telemetry");
-  const combineHeroAndTelemetry = showHero && showTelemetry && telemetryIdx === heroIdx + 1;
+  // An untouched migration keeps old layout and empty wrappers, even when a
+  // legacy section order omitted the hero. Authored layouts may relocate cards.
+  const legacyTelemetryTopology = !layout && instances === undefined;
+  const combineHeroAndTelemetry = showHero && telemetryIdx === heroIdx + 1 &&
+    (legacyTelemetryTopology ? showTelemetry : heroIdx >= 0 && visibleAt("telemetry"));
+  const placedCards = (placement: MonitoringPlacement) => visibleAt(placement) ? (
+    <section key={placement} data-home-monitoring={placement}
+      className="w-full overflow-x-clip border-b border-border bg-zinc-950/70">
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+        {renderTelemetryGrid(false, placement)}
+      </div>
+    </section>
+  ) : null;
 
   return (
     <>
@@ -232,45 +271,43 @@ export function HomePageSections({
                 />
 
                 <div className={cn("mt-8 flex flex-wrap items-center gap-3", heroAlignment.ctaRow)}>
-                  {previewMode ? (
-                    <>
-                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
-                        <span className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
+                  {heroActions.map(action => {
+                    const installLabel = homePageCopy.primaryCtaLabel ?? "Add to Discord";
+                    if (action === "install") {
+                      if (!installLabel) return null;
+                      return previewMode ? (
+                        <span key={action} className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg">
                           <Plus className="h-4 w-4" />
-                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                          {installLabel}
                         </span>
-                      )}
-                      {homePageCopy.featuresCtaLabel !== "" && (
-                        <span className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
-                          {homePageCopy.featuresCtaLabel}
-                          <ArrowRight className="h-4 w-4" />
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {(homePageCopy.primaryCtaLabel ?? "Add to Discord") !== "" && (
-                        <a
+                      ) : (
+                        <a key={action}
                           href={botInstallUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition-all duration-150 hover:bg-zinc-200 hover:shadow-white/10"
                         >
                           <Plus className="h-4 w-4" />
-                          {homePageCopy.primaryCtaLabel ?? "Add to Discord"}
+                          {installLabel}
                         </a>
-                      )}
-                      {homePageCopy.featuresCtaLabel !== "" && (
-                        <Link
+                      );
+                    }
+                    if (homePageCopy.featuresCtaLabel === "") return null;
+                    return previewMode ? (
+                      <span key={action} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100">
+                        {homePageCopy.featuresCtaLabel}
+                        <ArrowRight className="h-4 w-4" />
+                      </span>
+                    ) : (
+                        <Link key={action}
                           to={(homePageCopy.secondaryCtaUrl || "/features") as any}
                           className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-secondary px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-white"
                         >
                           {homePageCopy.featuresCtaLabel}
                           <ArrowRight className="h-4 w-4" />
                         </Link>
-                      )}
-                    </>
-                  )}
+                    );
+                  })}
                 </div>
 
                 {combineHeroAndTelemetry && renderTelemetryGrid(true)}
@@ -280,7 +317,7 @@ export function HomePageSections({
         }
 
         if (sectionKey === "telemetry") {
-          if (!showTelemetry || combineHeroAndTelemetry) return null;
+          if (!(legacyTelemetryTopology ? showTelemetry : visibleAt("telemetry")) || combineHeroAndTelemetry) return null;
           return (
             <section
               key="telemetry"
@@ -294,7 +331,7 @@ export function HomePageSections({
         }
 
         if (sectionKey === "community") {
-          if (homePageCopy.showCommunity === false || (!joinUrl && !previewMode)) return null;
+          if (homePageCopy.showCommunity === false || !joinUrl) return null;
           const copy = { ...DEFAULT_SITE_PAGES_CONFIG.home.sectionText, ...homePageCopy.sectionText };
           return (
             <section key="community" aria-labelledby="home-community-heading" className="border-b border-border">
@@ -318,8 +355,14 @@ export function HomePageSections({
         }
 
         if (sectionKey === "listings") {
-          if (!showListings || releasePresentation?.hideSection) return null;
+          const before = placedCards("beforeListings");
+          const after = placedCards("afterListings");
+          if (!showListings || releasePresentation?.hideSection) {
+            return <Fragment key="listings">{before}{after}</Fragment>;
+          }
           return (
+            <Fragment key="listings">
+            {before}
             <section
               key="listings"
               className={cn("mx-auto w-full min-w-0 max-w-7xl overflow-x-clip px-4 sm:px-6 lg:px-8", spacing.sectionPadding)}
@@ -428,6 +471,7 @@ export function HomePageSections({
                           previewMode={previewMode}
                           listing={car}
                           releaseFields={releasePresentation?.cardFields}
+                          releaseSlots={releasePresentation?.cardSlots}
                           releaseStyle={releasePresentation?.cardStyle}
                           isRefreshing={false}
                           onInspect={previewMode ? undefined : onInspectListing}
@@ -448,6 +492,8 @@ export function HomePageSections({
                 </>
               )}
             </section>
+            {after}
+            </Fragment>
           );
         }
 
@@ -504,7 +550,9 @@ export function HomePageSections({
 
         return null;
       })}
-
+      {!order.includes("listings") && placedCards("beforeListings")}
+      {!order.includes("listings") && placedCards("afterListings")}
+      {placedCards("end")}
     </>
   );
 }

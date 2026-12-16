@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { IsRestoringProvider, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CreatorProfile, ListingItem } from "@/lib/api";
 import type { FeatureModuleReadState } from "@/components/common/FeatureModule";
 import type { GraphRendererProps } from "@/components/composer/GraphRenderer";
 import { NativeCustomPageView, NativeLegacyCustomContent, resolveNativeCustomPage } from "@/features/pages/EditorialPage";
-import type { AudienceRole, RouteManifestEntry, SiteGraphDocument, ViewportBreakpoint } from "../../../shared/pageGraph";
+import type { AudienceRole, RouteManifestEntry, SiteGraphDocument } from "../../../shared/pageGraph";
 import { projectRecordForAudience } from "../../../shared/dataBindings";
 import type { SiteContentConfig } from "../../../shared/siteContent";
+import { projectVisitorGraph } from "../../../shared/publicGraphProjection";
+import type { HomePageContentConfig } from "../../../shared/presentation";
 import { getStudioLocalMediaPath } from "../../../shared/studioFeaturePreviewData";
 import { projectStudioEditorialCreator } from "./StudioEditorialReference";
 import { StudioHistoryFrame } from "./StudioHistoryFrame";
@@ -71,6 +73,7 @@ export function StudioCustomPageReference({
 
 type NativeCustomFrameProps = {
   site: SiteContentConfig;
+  home: HomePageContentConfig;
   route: RouteManifestEntry;
   graph?: SiteGraphDocument;
   audience?: AudienceRole;
@@ -109,36 +112,30 @@ export function projectStudioCustomRecords(records: NonNullable<GraphRendererPro
     });
 }
 
-function widthBreakpoint(width: number): ViewportBreakpoint {
-  return width < 640 ? "mobile" : width < 1024 ? "tablet" : "desktop";
-}
-
-function StudioNativeCustomBody({ site, route, graph, audience = "anonymous", legacySnapshot,
+function StudioNativeCustomBody({ site, home, route, graph, audience = "anonymous", legacySnapshot,
   listings, records, creator, publicOrigin, frame, legacyReadState, selectedNodeId, onSelectNode }: NativeCustomFrameProps) {
-  const mount = useRef<HTMLDivElement>(null);
-  const [actualWidth, setActualWidth] = useState<number>();
-  useEffect(() => {
-    const viewport = mount.current?.ownerDocument.defaultView;
-    if (!viewport) return;
-    const measure = () => setActualWidth(viewport.innerWidth);
-    measure();
-    viewport.addEventListener("resize",measure);
-    return () => viewport.removeEventListener("resize",measure);
-  }, []);
-  const target = !route.enabled || route.builtInKey || route.minAudience !== "anonymous" || route.isSyntheticFixture
+  const rawTarget = !route.enabled || route.builtInKey || route.minAudience !== "anonymous" || route.isSyntheticFixture
     ? { kind:"missing" as const }
     : resolveNativeCustomPage({ graph, pages:site.customPages, path:route.path, audience,
       requestedRouteId:route.id, legacySnapshot });
+  // Use the same reachable public data as the visitor. Resolve ownership before
+  // filtering so an absent or private raw route never reveals a legacy slug.
+  const visitorGraph = useMemo(() => graph && !graph.isSyntheticSandbox ? projectVisitorGraph(graph, home) : undefined, [graph, home]);
+  const projectedRoute = visitorGraph?.routes[route.id];
+  const target = rawTarget.kind !== "graph" ? rawTarget
+    : projectedRoute && visitorGraph?.documents[projectedRoute.documentId]
+      ? resolveNativeCustomPage({ graph: visitorGraph, pages: [], path: route.path,
+        audience: "anonymous", requestedRouteId: route.id })
+      : { kind: "missing" as const };
   const visibleRecords = useMemo(() => projectStudioCustomRecords(
     records ?? [...(listings ?? [])] as unknown as NonNullable<GraphRendererProps["records"]>,publicOrigin,
   ),[records,listings,publicOrigin]);
-  const width = actualWidth ?? (typeof frame.width === "number" ? frame.width : 1280);
-  return <div ref={mount}>
-    <NativeCustomPageView target={target} graph={graph} source="published" previewMode audience="anonymous"
+  return <div>
+    <NativeCustomPageView target={target} graph={visitorGraph} source="published" previewMode audience="anonymous"
       records={visibleRecords} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode}
       legacyReadState={legacyReadState ?? { listings: { isError: false }, heartbeat: { isError: false } }}
-      breakpoint={widthBreakpoint(width)} reducedMotion={frame.motion === "reduce"}
-      readOnlyShell={{ graph, creator, anonymousCreatorMedia:true, currentPath:route.path }} />
+      reducedMotion={frame.motion === "reduce"}
+      readOnlyShell={{ graph: visitorGraph, creator, anonymousCreatorMedia:true, currentPath:route.path }} />
   </div>;
 }
 

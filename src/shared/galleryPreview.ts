@@ -1,4 +1,5 @@
 import { getWidgetGalleryMode, pickValidListingImage, usesAnnouncementWidgetArtwork } from "./presentation";
+import { effectiveFeaturesExampleTemplate, type FeaturesTabsPresentation, type FeaturesWidgetPresentation } from "./featuresWidgetPresentation";
 import type { AnnouncementTemplate, WidgetTemplateConfig } from "./presentation";
 
 type PreviewListing = {
@@ -23,15 +24,32 @@ export function galleryPreviewRequest(
   widget?: WidgetTemplateConfig,
   inStock?: AnnouncementTemplate,
   soldOut?: AnnouncementTemplate,
+  otherWidgets: readonly WidgetTemplateConfig[] = [],
 ) {
-  const mode = widget ? getWidgetGalleryMode(widget) : undefined;
-  const banner = [mode, inStock?.galleryMode, soldOut?.galleryMode].includes("generated_banner");
+  const modes = [...(widget ? [widget] : []), ...otherWidgets].map(getWidgetGalleryMode);
+  const banner = [...modes, inStock?.galleryMode, soldOut?.galleryMode].includes("generated_banner");
   const { latest, active } = previewSources(listings);
   const ids = new Set<string>();
   if (latest && ((inStock && usesAnnouncementWidgetArtwork(inStock, false)) ||
     (soldOut && usesAnnouncementWidgetArtwork(soldOut, true)))) ids.add(latest.id);
-  if (mode === "widget_slot" && (active || latest)) ids.add((active ?? latest)!.id);
+  if (modes.includes("widget_slot") && (active || latest)) ids.add((active ?? latest)!.id);
   return { ids: [...ids].sort().join(","), banner };
+}
+
+// Features has two independent widget locations. Union their requirements without
+// changing which listing is used for widget and announcement artwork.
+export function featuresGalleryPreviewRequest(
+  listings: readonly PreviewListing[],
+  inherited: { widget: WidgetTemplateConfig; inStock: AnnouncementTemplate; soldOut: AnnouncementTemplate },
+  tabs?: FeaturesTabsPresentation,
+  showcase?: FeaturesWidgetPresentation,
+) {
+  const standalone = effectiveFeaturesExampleTemplate(showcase, inherited.widget);
+  return galleryPreviewRequest(listings,
+    effectiveFeaturesExampleTemplate(tabs?.widget, inherited.widget),
+    effectiveFeaturesExampleTemplate(tabs?.in_stock, inherited.inStock),
+    effectiveFeaturesExampleTemplate(tabs?.sold_out, inherited.soldOut),
+    standalone ? [standalone] : []);
 }
 
 function resolveSlot(listing: PreviewListing | undefined, slot: number, artwork?: GalleryPreviewArtwork) {

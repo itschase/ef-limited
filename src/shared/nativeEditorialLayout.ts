@@ -7,6 +7,40 @@ export const nativeEditorialLayoutRoutes = {
 } as const;
 
 export type NativeEditorialLayoutPage = keyof typeof nativeEditorialLayoutRoutes;
+const contactIds = { about: "about-creator-credit", terms: "terms-contact", privacy: "privacy-contact" } as const;
+export type ContactBannerHeight = "compact" | "spacious";
+
+export function sanitizeContactBannerHeight(value: unknown): ContactBannerHeight | undefined {
+  return value === "compact" || value === "spacious" ? value : undefined;
+}
+
+export function getNativeEditorialContact(graph: SiteGraphDocument | undefined, page: NativeEditorialLayoutPage) {
+  const { routeId, documentId, path } = nativeEditorialLayoutRoutes[page];
+  const route = graph?.routes?.[routeId];
+  if (!route || graph?.isSyntheticSandbox || route.id !== routeId || route.path !== path ||
+      route.builtInKey !== page || route.documentId !== documentId || route.enabled !== true ||
+      route.minAudience !== "anonymous") return;
+  const doc = graph?.documents?.[documentId];
+  const id = contactIds[page];
+  if (doc?.id !== documentId || doc.routeId !== routeId ||
+      !Array.isArray(doc.rootNodeIds) || !doc.rootNodeIds.includes(id)) return;
+  const node = doc.nodes?.[id];
+  if (node?.id !== id || node.kind !== "creator_contact" || node.parentId !== null ||
+      node.slotName !== "root" || node.props?.visible === false ||
+      node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted" ||
+      (node.visibleAudiences !== undefined && (!Array.isArray(node.visibleAudiences) ||
+        (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return;
+  return node;
+}
+
+export function resolveNativeEditorialContactBanner(
+  source: string | undefined, graph: SiteGraphDocument | undefined, page: NativeEditorialLayoutPage,
+) {
+  return source === "published"
+    ? sanitizeContactBannerHeight(getNativeEditorialContact(graph, page)?.props?.nativeContactBannerHeight)
+    : undefined;
+}
+
 const aboutSecondaryRoots: readonly { id: string; kind: GraphNode["kind"] }[] = [
   { id: "about-mission", kind: "rich_article" },
   { id: "about-workflow", kind: "grid" },
@@ -69,7 +103,15 @@ export function projectNativeEditorialLayoutProps(graph: SiteGraphDocument, node
   const candidate = (Object.keys(nativeEditorialLayoutRoutes) as NativeEditorialLayoutPage[])
     .find(page => nativeEditorialLayoutRoutes[page].nodeId === node.id ||
       (page === "about" && aboutSecondaryRoots.some(root => root.id === node.id)));
-  if (!candidate || getNativeEditorialLayoutAnchor(graph, candidate) !== node) return {};
-  const layout = sanitizeNativeEditorialLayout(node.props?.nativeEditorialLayout);
-  return layout ? { nativeEditorialLayout: layout } : {};
+  const result: GraphNode["props"] = {};
+  if (candidate && getNativeEditorialLayoutAnchor(graph, candidate) === node) {
+    const layout = sanitizeNativeEditorialLayout(node.props?.nativeEditorialLayout);
+    if (layout) result.nativeEditorialLayout = layout;
+  }
+  const contactPage = (Object.keys(contactIds) as NativeEditorialLayoutPage[]).find(page => contactIds[page] === node.id);
+  if (contactPage && getNativeEditorialContact(graph, contactPage) === node) {
+    const height = sanitizeContactBannerHeight(node.props?.nativeContactBannerHeight);
+    if (height) result.nativeContactBannerHeight = height;
+  }
+  return result;
 }

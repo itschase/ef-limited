@@ -1,4 +1,4 @@
-import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { useId } from "react";
 import { DiscordMark } from "@/components/common/DiscordMark";
 import type { CreatorProfile } from "@/lib/api";
@@ -17,7 +17,7 @@ function GitHubMark() {
   );
 }
 
-export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth, anonymousMedia = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"]; anonymousMedia?: boolean }) {
+export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth, bannerHeight, anonymousMedia = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"]; bannerHeight?: ContactBannerHeight; anonymousMedia?: boolean }) {
   const headingId = useId();
   const displayName = creator.profile?.globalName || creator.username;
   const discordUrl =
@@ -52,7 +52,7 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
         </div>
 
         <div className="relative z-10">
-          <div className="relative h-40 overflow-hidden px-5 pt-4">
+          <div data-contact-banner className={`relative overflow-hidden px-5 pt-4 ${bannerHeight === "compact" ? "h-32" : bannerHeight === "spacious" ? "h-48" : "h-40"}`}>
             <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
               <div className="absolute inset-0" style={{ backgroundColor: accentColor }} />
               {creator.profile?.bannerUrl && (

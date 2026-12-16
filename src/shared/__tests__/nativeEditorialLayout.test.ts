@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
-import { getNativeEditorialLayoutAnchor, projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, sanitizeNativeEditorialLayout } from "../nativeEditorialLayout";
+import { getNativeEditorialContact, resolveNativeEditorialContactBanner, getNativeEditorialLayoutAnchor, projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, sanitizeNativeEditorialLayout } from "../nativeEditorialLayout";
 
 test("only active published exact route layout is read; ordinary migration continues inheriting legacy", () => {
   const graph = migratePresentationToGraph(createDefaultPresentationConfig());
@@ -65,4 +65,37 @@ test("About layout uses only an existing native root when the approved header is
   assert.equal(getNativeEditorialLayoutAnchor(graph,"about"),enabledHeader);
   assert.equal(resolveNativeEditorialLayout("published",graph,"about"),undefined);
   assert.deepEqual(projectNativeEditorialLayoutProps(graph,mission),{});
+});
+
+test("contact banner height projects only the shown canonical contact in the intended editorial route", () => {
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  bundle.pages.site.showCreatorContact = true;
+  bundle.pages.terms.showContact = true;
+  const graph = migratePresentationToGraph(bundle);
+  const contact = getNativeEditorialContact(graph, "terms")!;
+  assert.ok(contact);
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), undefined);
+  contact.props.nativeContactBannerHeight = "compact";
+  contact.props.profileUrl = "not projected by the banner control";
+  assert.deepEqual(projectNativeEditorialLayoutProps(graph, contact), { nativeContactBannerHeight: "compact" });
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), "compact");
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "about"), undefined);
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "privacy"), undefined);
+  assert.equal(resolveNativeEditorialContactBanner("current", graph, "terms"), undefined);
+  contact.props.nativeContactBannerHeight = 999;
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), undefined);
+  contact.props.nativeContactBannerHeight = "spacious";
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), "spacious");
+  contact.visibleAudiences = ["admin"];
+  assert.deepEqual(projectNativeEditorialLayoutProps(graph, contact), {});
+  delete contact.visibleAudiences;
+  contact.props.visible = false;
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), undefined);
+  contact.props.visible = true;
+  contact.disposition = "explicit_blank";
+  assert.equal(resolveNativeEditorialContactBanner("published", graph, "terms"), undefined);
+  assert.equal(resolveNativeEditorialContactBanner("published", migratePresentationToGraph({
+    ...bundle, pages: { ...bundle.pages, terms: { ...bundle.pages.terms, showContact: false } },
+  }), "terms"), undefined);
 });

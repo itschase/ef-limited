@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HomePageSections } from "../../web/features/homepage/HomePageSections";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
+import { executeSetNativeHomePresentation } from "../graphCommands";
 import { applyNativeHomeHero, applyNativeHomeMonitoring, projectNativeHomePresentationProps,
   resolveNativeHomePresentation, sanitizeNativeHomeHero } from "../nativeHomePresentation";
 
@@ -74,4 +75,32 @@ test("native hero and monitoring decorate existing content only, without reveali
     homePageCopy:{...base.homePageCopy,showHeroBadge:false, showTelemetry:false},
   }));
   assert.doesNotMatch(hidden,/Edited badge|Edited monitoring|Edited cadence/);
+});
+
+test("native Home action order is an explicit projected edit, not a link or copy override", () => {
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  const params = { group: "hero" as const, field: "actionOrder" };
+  const invalid = executeSetNativeHomePresentation(graph, { ...params, value: "untrusted" });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.graph, graph);
+  const reordered = executeSetNativeHomePresentation(graph, { ...params, value: "features-first" });
+  assert.equal(reordered.ok, true);
+  const hero = reordered.graph.documents["doc-home"].nodes["home-hero"];
+  assert.deepEqual(projectNativeHomePresentationProps(reordered.graph, hero), { nativeHomeHero: { actionOrder: "features-first" } });
+  assert.equal(resolveNativeHomePresentation("current", reordered.graph), undefined);
+  assert.equal(applyNativeHomeHero(bundle.hero, { actionOrder: "features-first" }), bundle.hero);
+  const page = { ...bundle.pages!.home, sectionOrder:["hero" as const], primaryCtaLabel:"Approved install", featuresCtaLabel:"Approved features" };
+  function render(homePageCopy = page, state = reordered.graph) {
+    return renderToStaticMarkup(createElement(HomePageSections, {
+      homePageCopy, previewMode:true, nativePresentation:resolveNativeHomePresentation("published",state),
+    }));
+  }
+  assert.match(render(page, graph),/Approved install.*Approved features/);
+  assert.match(render(),/Approved features.*Approved install/);
+  assert.doesNotMatch(render({ ...page, primaryCtaLabel:"" }),/Approved install|Add to Discord/);
+  assert.doesNotMatch(render({ ...page, featuresCtaLabel:"" }),/Approved features/);
+  const cleared = executeSetNativeHomePresentation(reordered.graph, { ...params, value: null });
+  assert.equal(cleared.ok, true);
+  assert.equal(render(page, cleared.graph), render(page, graph));
 });

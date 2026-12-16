@@ -466,6 +466,7 @@ export interface PageGraphDocument {
   id: string;
   routeId: string;
   rootNodeIds: string[];
+  nativeHomeSections?: import("./nativeHomeSections").NativeHomeSections;
   nodes: Record<string, GraphNode>;
   salvagedNodes: Record<
     string,

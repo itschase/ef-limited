@@ -7,7 +7,7 @@ import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { PageSeo } from "@/components/seo/PageSeo";
 import { AboutPageContent } from "./AboutPageSections";
-import { resolveNativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import { resolveNativeEditorialLayout, resolveNativeEditorialContactBanner } from "../../../shared/nativeEditorialLayout";
 
 export function AboutPage() {
   const siteCopy = useSiteContent();
@@ -54,7 +54,8 @@ export function AboutPage() {
         jsonLd={aboutJsonLd}
       />
 
-      <AboutPageContent about={about} site={siteCopy} nativeLayout={layout} creator={session?.creatorProfile} />
+      <AboutPageContent about={about} site={siteCopy} nativeLayout={layout}
+        contactBannerHeight={resolveNativeEditorialContactBanner(presentationData?.source, presentationData?.graph, "about")} creator={session?.creatorProfile} />
     </PublicLayout>
   );
 }

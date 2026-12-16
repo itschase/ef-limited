@@ -361,6 +361,7 @@ export interface ManagedServer {
 
 export interface DashboardServersResponse {
   servers: ManagedServer[];
+  summaryLayout?: import("../../shared/nativeDashboardSummary").DashboardSummaryLayout;
   appId: string;
   publicOrigin?: string;
   widgetDefault?: WidgetTemplateConfig;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
 import { buildDiscordTemplateSavePayload, createDefaultPresentationConfig, normalizeHeroAppearance, DEFAULT_HERO_APPEARANCE } from "../presentation";
-import { ensureSiteState, saveSiteDraft, publishSite, readPublishedSite, readSiteState, SITE_STATE_KEY, SiteEditorError } from "../../publicSitePublication";
+import { editorBundle, ensureSiteState, saveSiteDraft, publishSite, readPublishedSite, readSiteState, SITE_STATE_KEY, SiteEditorError } from "../../publicSitePublication";
 import { createLocalD1 } from "../../localD1";
 import { createSessionToken } from "../../admin";
 import { handleApiRequest } from "../../api";
@@ -1072,7 +1072,7 @@ test("native error appearance stays scoped and public only after publish and rol
 
 test("native Home hero, monitoring, and cards publish only explicit settings and roll back together", async () => {
   const { state, env, draftGraph } = await graphFixture();
-  const { executeSetNativeHomePresentation } = await import("../graphCommands");
+  const { executeSetNativeHomePresentation, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
   const { resolveNativeHomePresentation } = await import("../nativeHomePresentation");
   const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
   const wrong = executeSetNativeHomePresentation(draftGraph, { group: "monitoring", field: "intervalMs", value: 30 });
@@ -1090,7 +1090,25 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   const cleared = executeSetNativeHomePresentation(cards.graph, { group: "cards", field: "homeReleaseMediaFit", value: null });
   assert.ok(cleared.ok);
   assert.deepEqual(resolveHomeReleasePresentation("published", cleared.graph)?.cardStyle, undefined);
-  const saved = await saveSiteDraft(env, state.revision, { graph: cards.graph });
+  const { defaultMonitoringInstances } = await import("../nativeMonitoring");
+  const [schedule, status] = defaultMonitoringInstances();
+  const instances = [
+    { ...schedule, placement: "afterListings" as const, timeZone: "UTC" as const },
+    { ...status, showLastVerified: false },
+  ];
+  const placed = executeSetNativeHomeMonitoringInstances(cards.graph, { instances });
+  assert.ok(placed.ok && placed.historyEntry);
+  assert.deepEqual(placed.historyEntry.beforeGraph, cards.graph);
+  const count = executeSetNativeHomePresentation(placed.graph, { group: "cards", field: "homeReleaseCount", value: 6 });
+  assert.ok(count.ok);
+  const badge = executeSetNativeHomePresentation(count.graph, { group: "cards", field: "homeReleaseBadgePlacement", value: "after-title" });
+  assert.ok(badge.ok);
+  assert.equal(badge.graph.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-after-title");
+  assert.equal(badge.graph.documents["doc-home"].nodes["home-listings-item-template"].props.homeReleaseBadgePlacement, undefined);
+  const saved = await saveSiteDraft(env, state.revision, { graph: badge.graph });
+
+  const reloaded = await readSiteState(env);
+  assert.equal(reloaded?.state.draft.graph?.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-after-title");
 
   const publicRead = async () => {
     const url = new URL("https://example.test/api/public/presentation");
@@ -1101,16 +1119,27 @@ test("native Home hero, monitoring, and cards publish only explicit settings and
   const before = await publicRead();
   assert.equal(resolveNativeHomePresentation(before.source, before.graph), undefined);
   assert.equal(resolveHomeReleasePresentation(before.source, before.graph)?.cardStyle, undefined);
+  assert.equal(resolveHomeReleasePresentation(before.source, before.graph)?.cardSlots?.badge, undefined);
   const activated = await publishSite(env, saved.revision);
   const after = await publicRead();
   assert.deepEqual(resolveNativeHomePresentation(after.source, after.graph), {
-    hero: {fontSizePreset:"display"}, monitoring: {scheduledLabel:"Fixture next check"},
+    hero: {fontSizePreset:"display"}, monitoring: {scheduledLabel:"Fixture next check", instances},
   });
-  assert.deepEqual(resolveHomeReleasePresentation(after.source, after.graph)?.cardStyle, {mediaFit:"contain"});
+  const publishedRelease = resolveHomeReleasePresentation(after.source, after.graph);
+  assert.deepEqual(publishedRelease?.cardStyle, {mediaFit:"contain"});
+  assert.deepEqual(publishedRelease?.cardSlots, {badge:"after-title"});
+  assert.equal(publishedRelease?.limit, 6);
   assert.deepEqual(after.pages, before.pages);
   assert.deepEqual(after.hero, before.hero);
-  await publishSite(env, activated.revision, state.active.id);
+  const newerBadge = executeSetNativeHomePresentation(badge.graph, { group: "cards", field: "homeReleaseBadgePlacement", value: "hidden" });
+  assert.ok(newerBadge.ok);
+  const newer = await saveSiteDraft(env, activated.revision, { graph: newerBadge.graph });
+  assert.deepEqual((await publicRead()).graph, after.graph);
+  await publishSite(env, newer.revision, state.active.id);
   assert.deepEqual((await publicRead()).graph, before.graph);
+  const stillPrivate = (await readSiteState(env))?.state.draft.graph;
+  assert.equal(stillPrivate?.documents["doc-home"].nodes["home-listings-card-badge"].slotName, "availability-hidden");
+  assert.equal(resolveHomeReleasePresentation("published", stillPrivate)?.cardSlots?.badge, "hidden");
 });
 
 test("Features appearance remains private until publication, preserves core content, and rolls back", async () => {
@@ -1197,4 +1226,421 @@ test("public presentation and legacy status agree on active custom-page visibili
   } finally {
     db.close();
   }
+});
+
+test("minimum error shell stays chrome-free without repairing a legacy orphan into visible content", async () => {
+  const { projectPublicSite, publicSiteView } = await import("../../publicSitePublication");
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const bundle = createDefaultPresentationConfig();
+  const graph = migratePresentationToGraph(bundle);
+  const shell = graph.shells["shell-minimal"];
+  assert.equal(shell.kind, "minimal");
+  assert.deepEqual(shell.headerNodeIds, []);
+  assert.deepEqual(shell.footerNodeIds, []);
+  assert.deepEqual(shell.nodes, {});
+  const nativeRoutes = Object.values(graph.routes).filter(route => route.builtInKey?.startsWith("error_"));
+  assert.equal(nativeRoutes.length, 3);
+  assert.ok(nativeRoutes.every(route => route.shellId === "shell-minimal"));
+  const legacy = structuredClone(graph);
+  legacy.shells["shell-minimal"].footerNodeIds = ["shell-public-footer"];
+  legacy.shells["shell-minimal"].nodes["shell-minimal-footer"] = structuredClone(
+    legacy.shells["shell-public"].nodes["shell-public-footer"],
+  );
+  const next = publicSiteView(projectPublicSite({ ...bundle, graph })).graph;
+  const old = publicSiteView(projectPublicSite({ ...bundle, graph: legacy })).graph;
+  assert.deepEqual(next?.shells["shell-minimal"], old?.shells["shell-minimal"]);
+  assert.deepEqual(next?.errorVariants, old?.errorVariants);
+  assert.deepEqual(legacy.shells["shell-minimal"].footerNodeIds, ["shell-public-footer"]);
+});
+
+test("publication review recognizes a real Home badge move without treating legacy storage as visual change", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeMoveNode } = await import("../graphCommands");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const moved = executeMoveNode(draftGraph, { documentId: "doc-home", nodeId: "home-listings-card-badge",
+    targetParentId: "home-listings-item-template", targetSlotName: "availability-after-title", targetIndex: 0 });
+  assert.ok(moved.ok);
+  const pending = await saveSiteDraft(env, baseline.revision, { graph: moved.graph });
+  const home = reviewPublicationGraphImpact(pending)?.routes.find(route => route.path === "/");
+  assert.equal(home?.projectedChanges, 1);
+  assert.equal(home?.unverifiedChanges, 0);
+
+  const legacy = structuredClone(draftGraph);
+  legacy.documents["doc-home"].nodes["home-listings-item-template"].props.homeReleaseBadgePlacement = "after-title";
+  const older = await saveSiteDraft(env, pending.revision, { graph: legacy });
+  const legacyActive = await publishSite(env, older.revision);
+  const equivalent = await saveSiteDraft(env, legacyActive.revision, { graph: moved.graph });
+  const same = reviewPublicationGraphImpact(equivalent)?.routes.find(route => route.path === "/");
+  assert.equal(same, undefined);
+  const actualMove = executeMoveNode(legacy, { documentId: "doc-home", nodeId: "home-listings-card-badge",
+    targetParentId: "home-listings-item-template", targetSlotName: "availability-before-title", targetIndex: 0 });
+  assert.ok(actualMove.ok);
+  const liveChange = await saveSiteDraft(env, equivalent.revision, { graph: actualMove.graph });
+  const changed = reviewPublicationGraphImpact(liveChange)?.routes.find(route => route.path === "/");
+  assert.equal(changed?.projectedChanges, 1);
+  assert.equal(changed?.nonPublishedChanges, 0);
+  assert.equal(changed?.unverifiedChanges, 0);
+});
+
+test("Home monitoring nodes survive save and activation without changing copy or losing a newer draft on rollback", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
+  const { resolveNativeHomeMonitoring } = await import("../nativeHomePresentation");
+  const { defaultMonitoringInstances } = await import("../nativeMonitoring");
+  const { homeMonitoringNodeId } = await import("../homeMonitoringNodes");
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const publicRead = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { graph: typeof draftGraph; pages: object };
+  };
+  const original = await publicRead();
+  const instances = defaultMonitoringInstances();
+  const authored = executeSetNativeHomeMonitoringInstances(draftGraph, { instances });
+  assert.equal(authored.ok, true);
+  const id = homeMonitoringNodeId(instances[0].id);
+  const moved = executeMoveNode(authored.graph, { documentId: "doc-home", nodeId: id,
+    targetParentId: "home-telemetry", targetSlotName: "afterListings", targetIndex: 0 });
+  assert.equal(moved.ok, true, moved.error ?? "monitoring move failed");
+  const saved = await saveSiteDraft(env, baseline.revision, { graph: moved.graph });
+  const reopened = await readSiteState(env);
+  assert.equal(reopened?.state.draft.graph?.documents["doc-home"].nodes[id].slotName, "afterListings");
+  assert.deepEqual(await publicRead(), original);
+  const activated = await publishSite(env, saved.revision);
+  const published = await publicRead();
+  assert.equal(resolveNativeHomeMonitoring(published.graph)?.instances?.find(card => card.id === instances[0].id)?.placement, "afterListings");
+  assert.deepEqual(published.pages, original.pages);
+  const removed = executeSetNativeHomeMonitoringInstances(moved.graph, { instances: [] });
+  assert.equal(removed.ok, true);
+  const newer = await saveSiteDraft(env, activated.revision, { graph: removed.graph });
+  await publishSite(env, newer.revision, baseline.active.id);
+  const restored = await publicRead();
+  assert.deepEqual(restored.graph, original.graph);
+  assert.deepEqual(restored.pages, original.pages);
+  assert.deepEqual(resolveNativeHomeMonitoring((await readSiteState(env))?.state.draft.graph)?.instances, []);
+});
+
+test("publication review distinguishes equivalent Home monitoring adoption from a visible move", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeAdoptNativeHomeMonitoringDefaults, executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
+  const { publicSiteView, reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const seed = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, seed.revision);
+  const adoption = executeAdoptNativeHomeMonitoringDefaults(draftGraph, {});
+  assert.equal(adoption.ok, true);
+  const staged = await saveSiteDraft(env, baseline.revision, { graph: adoption.graph });
+  assert.deepEqual(reviewPublicationGraphImpact(staged)?.routes, []);
+  const initialPublic = publicSiteView(baseline.published);
+  const published = await publishSite(env, staged.revision);
+  assert.deepEqual(publicSiteView(published.published).graph?.documents["doc-home"].nodes,
+    initialPublic.graph?.documents["doc-home"].nodes);
+  const moved = executeMoveNode(adoption.graph, { documentId: "doc-home", nodeId: "home-monitoring-card--home-scheduled-store-check",
+    targetParentId: "home-telemetry", targetSlotName: "afterListings", targetIndex: 0 });
+  assert.equal(moved.ok, true);
+  const moveDraft = await saveSiteDraft(env, published.revision, { graph: moved.graph });
+  const home = reviewPublicationGraphImpact(moveDraft)?.routes.find(route => route.path === "/");
+  assert.deepEqual([home?.projectedChanges, home?.nonPublishedChanges, home?.unverifiedChanges], [1,0,0]);
+  const movedActive = await publishSite(env, moveDraft.revision);
+  const explicit = executeSetNativeHomeMonitoringInstances(moved.graph, { instances: [
+    { id: "home-store-monitoring", kind: "status", placement: "telemetry" },
+    { id: "home-scheduled-store-check", kind: "schedule", placement: "afterListings" },
+  ] });
+  assert.equal(explicit.ok, true);
+  const reordered = await saveSiteDraft(env, movedActive.revision, { graph: explicit.graph });
+  assert.deepEqual(reviewPublicationGraphImpact(reordered)?.routes, []);
+});
+
+test("native footer impact counts only independently verified consumers, retaining unknowns", async () => {
+  const { bucket } = storage();
+  const { migratePresentationToGraph } = await import("../graphMigration");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  bundle.pages.site.navigation = [
+    { id: "fixture-link", label: "Example", url: "/about", enabled: true, audience: "everyone", icon: "none", placements: ["footer", "header"], group: "default" },
+    { id: "protected", label: "Protected", url: "/dashboard", enabled: true, audience: "everyone", icon: "none", placements: ["footer"], group: "default" },
+  ];
+  const graph = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState({ MEDIA_BUCKET: bucket }, async () => ({ ...bundle, graph }));
+  function review(ids: string[], mutate?: (draft: typeof graph) => void) {
+    const draft = structuredClone(graph);
+    draft.shells["shell-public"].nodes["shell-public-footer"].props.publicShellFooterHidden = ids;
+    mutate?.(draft);
+    return reviewPublicationGraphImpact({ ...state, draft: { ...state.draft, graph: draft } })!.routes;
+  }
+  assert.deepEqual(review(["fixture-link"]).filter(row => row.routeId !== "shared").map(row => [row.path, row.projectedChanges, row.unverifiedChanges]), [
+    ["/", 1, 0], ["/features", 1, 0], ["/about", 1, 0],
+  ]);
+  assert.deepEqual(review(["fixture-link"]).find(row => row.routeId === "shared")?.examples, ["Other public footer consumers"]);
+  assert.ok(review(["fixture-link"]).find(row => row.routeId === "route-home")?.examples.includes("Shared footer link visibility"));
+  assert.deepEqual(review([]), []);
+  assert.deepEqual(review(["protected"]), []);
+  const mixed = review(["fixture-link"], draft => { draft.shells["shell-minimal"].name = "Changed"; });
+  assert.equal(mixed.filter(row => row.projectedChanges === 1).length, 3);
+  assert.deepEqual(mixed.find(row => row.routeId === "shared")?.examples, ["Other public footer consumers", "shells"]);
+  const nonNative = review(["fixture-link"], draft => { draft.routes["route-about"].shellId = "shell-minimal"; });
+  assert.equal(nonNative.find(row => row.routeId === "route-about")?.projectedChanges, 0);
+  const malformed = review(["fixture-link","fixture-link"]);
+  assert.equal(malformed.filter(row => row.projectedChanges).length, 0);
+  assert.deepEqual(malformed.find(row => row.routeId === "shared")?.examples, ["shells"]);
+});
+test("native History gallery art direction stays private until activation and rolls back without changing content", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { HISTORY_DETAIL_DOC, resolveHistoryNativePresentation } = await import("../historyNativePresentation");
+  const { executeUpdateNode } = await import("../graphCommands");
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const res = await handleApiRequest(new Request(url), env, url);
+    assert.equal(res?.status, 200);
+    return await res!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages };
+  };
+  const appearance = (view: Awaited<ReturnType<typeof read>>) =>
+    resolveHistoryNativePresentation(view.source, view.graph).galleryStyle;
+  const before = await read();
+  const edit = executeUpdateNode(draftGraph, { documentId: HISTORY_DETAIL_DOC, nodeId: "history-detail-gallery", patchProps: {
+    historyGalleryFit: "contain", historyNative_historyGalleryFit: true,
+    historyGalleryFocus: "top", historyNative_historyGalleryFocus: true,
+    historyThumbnailFit: "contain", historyNative_historyThumbnailFit: true,
+  } });
+  assert.ok(edit.ok && edit.historyEntry);
+  const draft = await saveSiteDraft(env, state.revision, { graph: edit.graph });
+  assert.deepEqual(appearance(await read()), appearance(before));
+  const published = await publishSite(env, draft.revision);
+  const after = await read();
+  assert.deepEqual(appearance(after), { containImage: true, imagePosition: "50% 0%", containThumbnail: true });
+  assert.deepEqual(after.pages, before.pages);
+  const projectedDetail = after.graph?.documents[HISTORY_DETAIL_DOC];
+  assert.ok(projectedDetail);
+  assert.equal(projectedDetail.nodes["history-detail-gallery"].binding?.providerId,
+    draftGraph.documents[HISTORY_DETAIL_DOC].nodes["history-detail-gallery"].binding?.providerId);
+  await publishSite(env, published.revision, state.active.id);
+  assert.deepEqual(appearance(await read()), appearance(before));
+});
+
+test("R17 Home and Features framing are independent across active revisions and rollback", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const { executeSetNativeHomePresentation, executeSetNativeFeaturesAppearance } = await import("../graphCommands");
+  const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
+  const { resolveNativeFeaturesPresentation } = await import("../nativeFeaturesPresentation");
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const res = await handleApiRequest(new Request(url), env, url);
+    assert.equal(res?.status, 200);
+    return await res!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages; widgetDefault: typeof state.published.widgetDefault };
+  };
+  const framing = (r: Awaited<ReturnType<typeof read>>) => [
+    resolveHomeReleasePresentation(r.source, r.graph)?.cardStyle?.mediaFocus,
+    resolveNativeFeaturesPresentation(r.source, r.graph)?.galleries?.galleryImageFocus,
+  ];
+  const baseline = await read();
+  const home = executeSetNativeHomePresentation(draftGraph, { group: "cards", field: "homeReleaseMediaFocus", value: "right" });
+  assert.ok(home.ok && home.historyEntry);
+  const features = executeSetNativeFeaturesAppearance(home.graph, { section: "galleries", field: "galleryImageFocus", value: "top" });
+  assert.ok(features.ok && features.historyEntry);
+  const draft = await saveSiteDraft(env, state.revision, { graph: features.graph });
+  assert.deepEqual(framing(await read()), framing(baseline));
+  const active = await publishSite(env, draft.revision);
+  const published = await read();
+  assert.deepEqual(framing(published), ["right", "top"]);
+  assert.deepEqual(published.pages, baseline.pages);
+  assert.deepEqual(published.widgetDefault, baseline.widgetDefault);
+
+  const edit = executeSetNativeFeaturesAppearance(features.graph, { section: "galleries", field: "galleryImageFocus", value: "bottom" });
+  assert.ok(edit.ok && edit.historyEntry);
+  const newer = await saveSiteDraft(env, active.revision, { graph: edit.graph });
+  assert.deepEqual(framing(await read()), ["right", "top"]);
+  const rollback = await publishSite(env, newer.revision, state.active.id);
+  assert.deepEqual(framing(await read()), framing(baseline));
+  assert.equal(resolveNativeFeaturesPresentation("published", rollback.draft.graph)?.galleries?.galleryImageFocus, "bottom");
+});
+
+test("R21 interrupted rollback to a graphless revision preserves active and newer draft", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const baseline = await readPublishedSite(env);
+  assert.ok(baseline);
+  assert.equal(baseline.graph, undefined);
+  const draft = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const active = await publishSite(env, draft.revision);
+  assert.ok(active.published.graph);
+  const home = { ...active.draft.pages.home, sectionSubtitle: "", showFeaturesSection: false };
+  const newer = await saveSiteDraft(env, active.revision, { pages: { home } });
+
+  const bucket = env.MEDIA_BUCKET;
+  const put = bucket.put.bind(bucket);
+  bucket.put = async (key, value, options) => {
+    if (key === SITE_STATE_KEY) throw new Error("simulated interrupted rollback");
+    return put(key, value, options);
+  };
+  try {
+    await assert.rejects(() => publishSite(env, newer.revision, state.active.id), /could not be confirmed/);
+    const afterFailure = await readSiteState(env);
+    assert.deepEqual(afterFailure?.state.active, active.active);
+    assert.deepEqual(afterFailure?.state.draft, newer.draft);
+    assert.equal(afterFailure?.state.revision, newer.revision);
+  } finally {
+    bucket.put = put;
+  }
+
+  const restored = await publishSite(env, newer.revision, state.active.id);
+  assert.deepEqual(restored.draft, newer.draft);
+  const publicContent = await readPublishedSite(env);
+  assert.ok(publicContent);
+  assert.equal(publicContent.graph, undefined);
+  assert.deepEqual(publicContent.pages, baseline.pages);
+  assert.deepEqual(publicContent.hero, baseline.hero);
+  assert.ok(publicContent.version > active.published.version);
+});
+
+test("R21 saved legacy and active graph are separate editor sources", async () => {
+  const { env, state, draftGraph } = await graphFixture();
+  const graphDraft = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const active = await publishSite(env, graphDraft.revision);
+
+  // A mixed-version state can have a legacy-only saved source and a graph-backed active one.
+  const { graph: _graph, ...legacy } = active.draft;
+  legacy.pages = { ...legacy.pages, home: { ...legacy.pages.home, sectionTitle: "Saved legacy source", sectionSubtitle: "" } };
+  const bundle = editorBundle({ ...active, draft: legacy });
+  assert.equal(Object.hasOwn(bundle, "graph"), false);
+  assert.equal(bundle.pages?.home.sectionTitle, "Saved legacy source");
+  assert.equal(bundle.pages?.home.sectionSubtitle, "");
+  assert.ok(active.published.graph);
+  assert.notEqual(active.published.pages.home.sectionTitle, bundle.pages?.home.sectionTitle);
+  assert.deepEqual(editorBundle(active).graph, active.draft.graph);
+});
+
+
+test("R22 reviewed Home and hero publish is scoped, revision-bound, and reversible", async () => {
+  const { prepareScopedHomePublish, publishScopedHome } = await import("../../publicSitePublication");
+  const { env, state, draftGraph } = await graphFixture();
+  const anchored = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, anchored.revision);
+  const home = { ...baseline.draft.pages.home, sectionTitle: "Reviewed Home", sectionSubtitle: "" };
+  const about = { ...baseline.draft.pages.about, missionBody: "Unrelated saved About draft" };
+  const hero = { ...baseline.draft.hero, animationStyle: "none" as const, delayMs: 0 };
+  const { executeSetNativeFeaturesAppearance } = await import("../graphCommands");
+  const graphEdit = executeSetNativeFeaturesAppearance(baseline.draft.graph!, {
+    section: "galleries", field: "galleryImageFocus", value: "bottom",
+  });
+  assert.equal(graphEdit.ok, true);
+  const saved = await saveSiteDraft(env, baseline.revision, { pages: { home, about }, hero, graph: graphEdit.graph });
+  const review = await prepareScopedHomePublish(saved);
+  assert.ok(review);
+  const newer = await saveSiteDraft(env, saved.revision, { pages: { about: { ...about, missionBody: "Newer private About draft" } } });
+  await assert.rejects(() => publishScopedHome(env, review.revision, review.digest), SiteEditorError);
+  await assert.rejects(() => publishScopedHome(env, newer.revision, "unreviewed"), SiteEditorError);
+  const afterRejected = await readSiteState(env);
+  assert.deepEqual(afterRejected?.state.active, baseline.active);
+  assert.deepEqual(afterRejected?.state.draft, newer.draft);
+
+  const renewed = await prepareScopedHomePublish(newer);
+  assert.ok(renewed);
+  const active = await publishScopedHome(env, renewed.revision, renewed.digest);
+  const delivered = await readPublishedSite(env);
+  assert.ok(delivered);
+  assert.deepEqual(delivered.pages.home, newer.draft.pages.home);
+  assert.deepEqual(delivered.hero, newer.draft.hero);
+  assert.deepEqual(delivered.pages.about, baseline.published.pages.about);
+  assert.deepEqual(delivered.pages.site, baseline.published.pages.site);
+  assert.deepEqual(delivered.widgetDefault, baseline.published.widgetDefault);
+  assert.deepEqual(delivered.graph, baseline.published.graph);
+  assert.deepEqual(active.draft, newer.draft);
+
+  const rollback = await publishSite(env, active.revision, baseline.active.id);
+  assert.deepEqual(rollback.draft, newer.draft);
+  const restored = await readPublishedSite(env);
+  assert.ok(restored);
+  assert.deepEqual(restored.pages, baseline.published.pages);
+  assert.deepEqual(restored.hero, baseline.published.hero);
+  assert.deepEqual(restored.graph, baseline.published.graph);
+});
+
+
+test("R22 Home review refuses a saved Home graph edit or no effective Home changes", async () => {
+  const { prepareScopedHomePublish } = await import("../../publicSitePublication");
+  const { env, state, draftGraph } = await graphFixture();
+  const staged = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, staged.revision);
+  await assert.rejects(() => prepareScopedHomePublish(baseline), /no saved Home or Hero changes/i);
+
+  const { executeSetNativeHomePresentation } = await import("../graphCommands");
+  const graphEdit = executeSetNativeHomePresentation(baseline.draft.graph!, {
+    group: "cards", field: "homeReleaseBadgePlacement", value: "after-title",
+  });
+  assert.equal(graphEdit.ok, true);
+  const saved = await saveSiteDraft(env, baseline.revision, {
+    pages: { home: { ...baseline.draft.pages.home, sectionTitle: "Mixed authority" } },
+    graph: graphEdit.graph,
+  });
+  await assert.rejects(() => prepareScopedHomePublish(saved), /shared graph dependencies have pending changes/i);
+  const current = await readSiteState(env);
+  assert.deepEqual(current?.state.active, baseline.active);
+  assert.deepEqual(current?.state.draft, saved.draft);
+});
+
+
+test("R22 real HTTP scope checks admin, revision, private edits and legacy storage", async () => {
+  const { bucket, store } = storage();
+  const db = createLocalD1(":memory:");
+  const secret = "fixture-scoped-editor-secret";
+  const env = { DB: db, MEDIA_BUCKET: bucket, DISCORD_CLIENT_SECRET: secret, DISCORD_PRIMARY_ADMINISTRATOR: "123456789012345678" };
+  const admin = await createSessionToken(env.DISCORD_PRIMARY_ADMINISTRATOR, "Owner", "", secret);
+  const member = await createSessionToken("555555555555555555", "Member", "", secret);
+  const network: string[] = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = (async (input) => { network.push(String(input)); throw new Error("No external calls allowed"); }) as typeof fetch;
+  const send = (method: string, path: string, cookie?: string, body?: unknown) => {
+    const url = new URL(path, "https://example.test");
+    return handleApiRequest(new Request(url, {
+      method, headers: { "Content-Type": "application/json", Origin: url.origin, ...(cookie ? { Cookie: "everfall_session=" + cookie } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), env, url);
+  };
+  const editor = "/api/admin/pages-editor";
+  const scope = editor + "?scope=home";
+  try {
+    assert.equal((await send("GET", scope))?.status, 401);
+    assert.equal((await send("GET", scope, member))?.status, 403);
+    assert.equal((await send("GET", scope, admin))?.status, 409);
+    assert.equal(await readSiteState(env), null, "review does not bootstrap storage");
+    const cold = { action: "publish-home", expectedRevision: 1, scopeDigest: "0".repeat(64) };
+    assert.equal((await send("POST", editor, member, cold))?.status, 403);
+    assert.equal((await send("POST", editor, admin, { ...cold, scopeDigest: "invalid" }))?.status, 400);
+    assert.equal((await send("POST", editor, admin, { ...cold, expectedRevision: "1" }))?.status, 409);
+    assert.equal((await send("POST", editor, admin, cold))?.status, 409);
+    assert.equal(await readSiteState(env), null, "rejected scoped activation cannot bootstrap storage");
+    assert.equal(store.size, 0, "no revision or pointer was created");
+    const current = await getPresentationConfig(env);
+    const { state } = await ensureSiteState(env, async () => current);
+    const draft = await saveSiteDraft(env, state.revision, { pages: {
+      home: { ...state.draft.pages.home, sectionTitle: "Scoped Home test", sectionSubtitle: "" },
+      site: { ...state.draft.pages.site, storeCheckIntervalMinutes: 77 },
+      about: { ...state.draft.pages.about, missionHeading: "Still private About" },
+    } });
+    const reviewResponse = await send("GET", scope, admin);
+    assert.equal(reviewResponse?.status, 200);
+    assert.match(reviewResponse?.headers.get("Cache-Control") ?? "", /no-store/);
+    const review = await reviewResponse!.json() as { digest: string; revision: number; homeChanged: boolean; heroChanged: boolean };
+    assert.equal(review.revision, draft.revision);
+    assert.equal(review.homeChanged, true);
+    assert.equal(review.heroChanged, false);
+    assert.deepEqual((await readSiteState(env))?.state, draft, "review is read-only");
+    const request = { action: "publish-home", expectedRevision: review.revision, scopeDigest: review.digest };
+    assert.equal((await send("POST", editor, member, request))?.status, 403);
+    assert.equal((await send("POST", editor, admin, { ...request, expectedRevision: review.revision - 1 }))?.status, 409);
+    const result = await send("POST", editor, admin, request);
+    assert.equal(result?.status, 200);
+    assert.equal((await send("POST", editor, admin, request))?.status, 409, "a committed review cannot replay");
+    const active = await readPublishedSite(env);
+    assert.equal(active?.pages.home.sectionTitle, "Scoped Home test");
+    assert.equal(active?.pages.home.sectionSubtitle, "");
+    assert.deepEqual(active?.pages.site, state.published.pages.site);
+    assert.deepEqual(active?.pages.about, state.published.pages.about);
+    assert.deepEqual((await readSiteState(env))?.state.draft, draft.draft);
+    assert.deepEqual((await getPresentationConfig(env)).pages, current.pages, "scoped publish must not write D1");
+    assert.deepEqual(network, []);
+  } finally { globalThis.fetch = oldFetch; db.close(); }
 });

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
-import { executeDeleteNode } from "../graphCommands";
-import { resolveHomeReleasePresentation, projectHomeReleaseProps } from "../homeReleasePresentation";
+import { executeDeleteNode, executeMoveNode, executeInsertNode, executeCrossDocumentMove, executeSetNativeHomePresentation } from "../graphCommands";
+import { projectVisitorGraph } from "../publicGraphProjection";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, resolveHomeReleasePresentation, projectHomeReleaseProps, describeHomeReleaseCardStyle } from "../homeReleasePresentation";
 
 const makeGraph = () => migratePresentationToGraph(createDefaultPresentationConfig());
 
@@ -87,4 +88,137 @@ test("Home release style accepts only exact card properties and preserves the na
   card.props.homeReleaseCardSurface = "bg-red-500";
   assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
   assert.deepEqual(projectHomeReleaseProps(card, doc.nodes), {});
+});
+
+const nativeNodes = (graph: ReturnType<typeof makeGraph>) => graph.documents[HOME_RELEASE_DOCUMENT].nodes;
+const placement = (graph: ReturnType<typeof makeGraph>) => resolveHomeReleasePresentation("published", graph)?.cardSlots?.badge;
+const badgeMove = (graph: ReturnType<typeof makeGraph>, targetSlotName: string, inputSource: "tap" | "keyboard" | "drag" = "keyboard") =>
+  executeMoveNode(graph, { documentId: HOME_RELEASE_DOCUMENT, nodeId: HOME_RELEASE_BADGE_NODE,
+    targetParentId: HOME_RELEASE_TEMPLATE, targetSlotName, targetIndex: 0, expectedRevision: graph.documentRevision, inputSource });
+
+test("Home moves the existing bound badge without a second placement property", () => {
+  const graph = makeGraph();
+  const original = structuredClone(nativeNodes(graph)[HOME_RELEASE_BADGE_NODE]);
+  assert.equal(placement(graph), undefined);
+  nativeNodes(graph)[HOME_RELEASE_TEMPLATE].props.homeReleaseBadgePlacement = "before-title";
+  assert.equal(placement(graph), "before-title"); // an older stored snapshot still reads correctly
+  const damaged = structuredClone(graph);
+  nativeNodes(damaged)[HOME_RELEASE_BADGE_NODE].slotName = "unknown-old-field";
+  assert.equal(placement(projectVisitorGraph(damaged, createDefaultPresentationConfig().pages!.home)), "before-title");
+  for (const source of ["drag", "tap", "keyboard"] as const) {
+    const move = badgeMove(graph, "availability-after-title", source);
+    assert.ok(move.ok && move.historyEntry);
+    assert.deepEqual(move.historyEntry.beforeGraph, graph);
+    assert.deepEqual(nativeNodes(move.graph)[HOME_RELEASE_BADGE_NODE], { ...original, slotName: "availability-after-title" });
+    assert.equal(nativeNodes(move.graph)[HOME_RELEASE_TEMPLATE].props.homeReleaseBadgePlacement, undefined);
+    assert.equal(placement(move.graph), "after-title");
+    const pub = projectVisitorGraph(move.graph, createDefaultPresentationConfig().pages!.home);
+    assert.equal(nativeNodes(pub)[HOME_RELEASE_BADGE_NODE].slotName, "availability-after-title");
+    assert.equal(placement(pub), "after-title");
+    assert.equal(placement(move.historyEntry.beforeGraph), "before-title");
+  }
+
+  const before = badgeMove(graph, "availability-before-title").graph;
+  const after = badgeMove(before, "availability-after-times").graph;
+  const hidden = badgeMove(after, "availability-hidden").graph;
+  assert.equal(placement(before), "before-title");
+  assert.equal(placement(after), "after-times");
+  assert.equal(placement(hidden), "hidden");
+  const media = badgeMove(hidden, "availability-media");
+  assert.ok(media.ok);
+  assert.equal(nativeNodes(media.graph)[HOME_RELEASE_BADGE_NODE].slotName, "availability-media");
+  nativeNodes(media.graph)[HOME_RELEASE_TEMPLATE].props.homeReleaseBadgePlacement = "hidden";
+  assert.equal(placement(media.graph), undefined); // legacy prop never wins once the badge has a structural slot
+  assert.equal(placement(projectVisitorGraph(media.graph, createDefaultPresentationConfig().pages!.home)), undefined);
+  const noOp = badgeMove(media.graph, "availability-media");
+  assert.ok(noOp.ok && !noOp.historyEntry);
+  assert.equal(noOp.graph, media.graph);
+  const compatibility = executeSetNativeHomePresentation(graph, {
+    group: "cards", field: "homeReleaseBadgePlacement", value: "after-title",
+  });
+  assert.ok(compatibility.ok);
+  assert.equal(nativeNodes(compatibility.graph)[HOME_RELEASE_BADGE_NODE].slotName, "availability-after-title");
+  assert.equal(nativeNodes(compatibility.graph)[HOME_RELEASE_TEMPLATE].props.homeReleaseBadgePlacement, undefined);
+});
+
+test("Home badge cannot escape its native card, replace another node, or revive a hidden slot", () => {
+  const graph = makeGraph();
+  const node = nativeNodes(graph)[HOME_RELEASE_BADGE_NODE];
+  assert.equal(executeMoveNode(graph, { documentId: HOME_RELEASE_DOCUMENT, nodeId: node.id,
+    targetParentId: null, targetIndex: 0 }).errorCode, "NATIVE_HOME_BADGE_SCOPE");
+  assert.equal(executeCrossDocumentMove(graph, { sourceDocumentId: HOME_RELEASE_DOCUMENT, nodeId: node.id,
+    targetDocumentId: "doc-about", targetParentId: null }).errorCode, "NATIVE_HOME_BADGE_SCOPE");
+  assert.equal(executeInsertNode(graph, { documentId: HOME_RELEASE_DOCUMENT,
+    node: { ...node, id: "new-badge" }, targetParentId: HOME_RELEASE_TEMPLATE,
+    targetSlotName: "availability-after-title", targetIndex: 0 }).errorCode, "NATIVE_HOME_BADGE_SCOPE");
+  assert.equal(executeMoveNode(graph, { documentId: HOME_RELEASE_DOCUMENT, nodeId: node.id,
+    targetParentId: HOME_RELEASE_TEMPLATE, targetSlotName: "availability-after-title", targetIndex: 0,
+    expectedRevision: graph.documentRevision + 1 }).ok, false);
+  const template = nativeNodes(graph)[HOME_RELEASE_TEMPLATE];
+  template.slotOverrides = { "availability-after-title": { mode: "blank", disposition: "explicit_blank" } };
+  assert.equal(badgeMove(graph, "availability-after-title").errorCode, "NATIVE_HOME_BADGE_OCCUPIED");
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardFields?.badge, undefined);
+  template.slotOverrides.badge = { mode: "blank", disposition: "explicit_blank" };
+  assert.equal(badgeMove(graph, "availability-after-times").errorCode, "NATIVE_HOME_BADGE_OCCUPIED");
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardFields?.badge, false);
+  delete template.slotOverrides;
+  const moved = badgeMove(graph, "availability-after-title");
+  assert.ok(moved.ok);
+  const deleted = executeDeleteNode(moved.graph, { documentId: HOME_RELEASE_DOCUMENT, nodeId: node.id });
+  assert.ok(deleted.ok);
+  assert.equal(resolveHomeReleasePresentation("published",
+    projectVisitorGraph(deleted.graph, createDefaultPresentationConfig().pages!.home))?.cardFields?.badge, false);
+  nativeNodes(moved.graph)[node.id].visibleAudiences = ["admin"];
+  const projected = projectVisitorGraph(moved.graph, createDefaultPresentationConfig().pages!.home);
+  assert.equal(nativeNodes(projected)[node.id], undefined);
+  assert.equal(placement(projected), undefined); // hidden editor-only child is not a public authored deletion
+  assert.equal(resolveHomeReleasePresentation("published", projected)?.cardFields?.badge, undefined);
+});
+
+test("Home release mobile density projects independently and clearing restores inherited spacing", () => {
+  const graph = makeGraph();
+  const edit = (input: ReturnType<typeof makeGraph>, field: string, value: string | null) =>
+    executeSetNativeHomePresentation(input, { group: "cards", field, value });
+  const base = edit(graph, "homeReleaseCardDensity", "comfortable");
+  assert.equal(base.ok, true);
+  const tone = edit(base.graph, "homeReleaseCardSurface", "muted");
+  assert.equal(tone.ok, true);
+  const mobile = edit(tone.graph, "homeReleaseMobileCardDensity", "compact");
+  assert.equal(mobile.ok, true);
+  assert.deepEqual(resolveHomeReleasePresentation("published", projectVisitorGraph(mobile.graph, createDefaultPresentationConfig().pages!.home))?.cardStyle,
+    { density: "comfortable", mobileDensity: "compact", surface: "muted" });
+  assert.equal(edit(mobile.graph, "homeReleaseMobileCardDensity", "p-0").ok, false);
+  const cleared = edit(mobile.graph, "homeReleaseMobileCardDensity", null);
+  assert.equal(cleared.ok, true);
+  assert.deepEqual(resolveHomeReleasePresentation("published", projectVisitorGraph(cleared.graph, createDefaultPresentationConfig().pages!.home))?.cardStyle,
+    { density: "comfortable", surface: "muted" });
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
+});
+
+test("Native Home release appearance describes exact viewport winners without accepting malformed fields", () => {
+  const defaults = describeHomeReleaseCardStyle({ homeReleaseMobileCardDensity:"p-0", homeReleaseMediaFit:"url(x)" });
+  assert.equal(defaults.homeReleaseMediaFit, "Cover · Native default");
+  assert.equal(defaults.homeReleaseCardSurface, "Standard card surface · Native default");
+  assert.match(defaults.homeReleaseCardDensity, /Standard \(20px\).*Inherited native default/);
+  const authored = describeHomeReleaseCardStyle({ homeReleaseCardDensity:"comfortable", homeReleaseMobileCardDensity:"compact", homeReleaseMediaFit:"contain", homeReleaseCardSurface:"outline" });
+  assert.equal(authored.homeReleaseCardDensity, "Desktop (640px and up): Comfortable (24px) · Authored base. Below 640px: Compact (12px) · Authored mobile override.");
+  assert.equal(authored.homeReleaseMediaFit, "Contain · Authored");
+  assert.equal(authored.homeReleaseCardSurface, "Outline (transparent background) · Authored");
+  assert.equal(describeHomeReleaseCardStyle({homeReleaseCardDensity:"comfortable"}).homeReleaseMobileCardDensity, "Below 640px: Comfortable (24px) · Inherited from authored base.");
+});
+
+test("Home card focus is projected independently from fit and can inherit center", () => {
+  const graph = makeGraph();
+  const edit = (input: ReturnType<typeof makeGraph>, field: string, value: string | null) =>
+    executeSetNativeHomePresentation(input, { group: "cards", field, value });
+  const get = (input: ReturnType<typeof makeGraph>) =>
+    resolveHomeReleasePresentation("published", projectVisitorGraph(input, createDefaultPresentationConfig().pages!.home))?.cardStyle;
+  const fit = edit(graph, "homeReleaseMediaFit", "contain");
+  assert.ok(fit.ok);
+  const focus = edit(fit.graph, "homeReleaseMediaFocus", "left");
+  assert.ok(focus.ok);
+  assert.deepEqual(get(focus.graph), { mediaFit: "contain", mediaFocus: "left" });
+  assert.equal(edit(focus.graph, "homeReleaseMediaFocus", "90% 0%").ok, false);
+  assert.deepEqual(get(edit(focus.graph, "homeReleaseMediaFocus", null).graph), { mediaFit: "contain" });
+  assert.equal(get(graph), undefined);
 });

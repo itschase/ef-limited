@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryR2 } from "../../localR2";
-import { ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft } from "../../publicSitePublication";
+import { readSiteState, ensureSiteState, publicationSummary, publishSite, readPublishedSite, reviewPublicationGraphImpact, saveSiteDraft, publicSiteView } from "../../publicSitePublication";
 import { handleApiRequest } from "../../api";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
-import { executeSetNativeFeaturesAppearance, executeSetNativeHomePresentation } from "../graphCommands";
+import { executeSetNativeFeaturesAppearance, executeSetNativeHomePresentation, executeSetNativeHomeSections } from "../graphCommands";
 
 function storage() {
   const state = new Map<string, { value: ArrayBuffer; metadata: unknown }>();
@@ -95,4 +95,83 @@ test("review fails conservative on shared and route structure, while rejecting d
   assert.equal(history?.unverifiedChanges,1);
   if (shared) assert.equal(report?.routes.find(item => item.routeId === "shared")?.unverifiedChanges,1);
   assert.ok(!JSON.stringify(report).includes("Fixture "));
+});
+
+test("Home section changes remain private until publish and review counts only valid public layout changes", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const edit = executeSetNativeHomeSections(initial, {
+    sections: { order: ["listings", "hero"], hidden: ["telemetry", "extra:stale"] },
+  });
+  assert.ok(edit.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: edit.graph });
+  const review = reviewPublicationGraphImpact(saved);
+  assert.ok(review);
+  const route = review.routes.find(item => item.routeId === "route-home");
+  assert.equal(route?.projectedChanges, 1);
+  assert.equal(route?.nonPublishedChanges, 0);
+  assert.equal(route?.unverifiedChanges, 0);
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-home"]?.nativeHomeSections, undefined);
+  assert.deepEqual(saved.draft?.graph?.documents["doc-home"]?.nativeHomeSections?.hidden, ["telemetry", "extra:stale"]);
+  const reopened = (await readSiteState(env))?.state;
+  assert.equal(reopened?.revision, saved.revision);
+  assert.deepEqual(reopened?.draft?.graph?.documents["doc-home"]?.nativeHomeSections?.hidden, ["telemetry", "extra:stale"]);
+  const published = await publishSite(env, saved.revision);
+  const active = publicSiteView(published.published);
+  assert.deepEqual(active.graph?.documents["doc-home"]?.nativeHomeSections, {
+    order: ["listings", "hero"], hidden: ["telemetry"],
+  });
+  const pendingEdit = executeSetNativeHomeSections(published.published.graph!, {
+    sections: { hidden: ["community"] },
+  });
+  assert.ok(pendingEdit.ok);
+  const pending = await saveSiteDraft(env, published.revision, { graph: pendingEdit.graph });
+  const rolledBack = await publishSite(env, pending.revision, state.active.id);
+  assert.equal(publicSiteView(rolledBack.published).graph?.documents["doc-home"]?.nativeHomeSections, undefined);
+  const afterRollback = (await readSiteState(env))?.state;
+  assert.deepEqual(afterRollback?.draft?.graph?.documents["doc-home"]?.nativeHomeSections, { hidden: ["community"] });
+});
+
+test("History archive spacing is projected only to the browse route", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const draft = structuredClone(initial);
+  draft.documentRevision++;
+  const props = draft.documents["doc-history"].nodes["history-collection"].props;
+  props.historyGridGap = "tight";
+  props.historyNative_historyGridGap = true;
+  const saved = await saveSiteDraft(env, state.revision, { graph: draft });
+  const review = reviewPublicationGraphImpact(saved);
+  assert.ok(review);
+  // Review counts changed properties: the choice and its explicit-authorship marker.
+  assert.equal(review.routes.find(route => route.routeId === "route-history")?.projectedChanges, 2);
+  assert.ok(!review.routes.some(route => route.routeId === "route-history-detail"));
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-history"].nodes["history-collection"].props.historyGridGap, undefined);
+  const published = await publishSite(env, saved.revision);
+  assert.equal(publicSiteView(published.published).graph?.documents["doc-history"].nodes["history-collection"].props.historyGridGap, "tight");
+});
+
+test("editorial contact banner appearance is isolated from other routes and the active snapshot", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  bundle.pages.terms.showContact = true;
+  const initial = migratePresentationToGraph(bundle);
+  const { state } = await ensureSiteState(env, async () => ({ ...bundle, graph: initial }));
+  const draft = structuredClone(initial);
+  draft.documentRevision++;
+  draft.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight = "compact";
+  const saved = await saveSiteDraft(env, state.revision, { graph: draft });
+  const impact = reviewPublicationGraphImpact(saved);
+  assert.ok(impact);
+  assert.deepEqual(impact.routes.map(route => [route.routeId, route.projectedChanges]), [["route-terms", 1]]);
+  assert.equal((await readPublishedSite(env))?.graph?.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight, undefined);
+  const publish = await publishSite(env, saved.revision);
+  const active = publicSiteView(publish.published);
+  assert.equal(active.graph?.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight, "compact");
+  assert.deepEqual(active.pages.terms, state.published.pages.terms);
 });

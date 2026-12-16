@@ -91,6 +91,11 @@ export function resolveDocumentHttpPolicy(
   if (norm === "/_errors/503") return { status: 503, errorKind: "unavailable" };
   if (norm === "/_errors/403") return { status: 403, errorKind: "denied" };
 
+  // These paths identify authored editor documents, not visitor routes.
+  if (norm === "/_errors/not_found" || norm === "/_errors/unavailable" || norm === "/_errors/denied") {
+    return { status: 404, errorKind: "not_found" };
+  }
+
   // Graph route aliases & authored custom routes
   const graph = publishedSite?.graph;
   if (graph) {
@@ -115,6 +120,13 @@ export function resolveDocumentHttpPolicy(
     if (directGraphRoute) {
       if (!directGraphRoute.enabled) {
         return { status: 404, errorKind: "not_found" };
+      }
+      // The original member shells show their own sign-in gate; their API and
+      // content have separate audience checks. Retain any stricter authored gate.
+      if (directGraphRoute.minAudience === "member" &&
+          ((norm === "/changelog" && directGraphRoute.id === "route-changelog" && directGraphRoute.builtInKey === "changelog") ||
+           (norm === "/dashboard" && directGraphRoute.id === "route-dashboard" && directGraphRoute.builtInKey === "dashboard"))) {
+        return { status: 200, routeId: directGraphRoute.id };
       }
       if (!hasAudienceAccess(viewerAudience, directGraphRoute.minAudience)) {
         // Do not leak private route existence on custom paths if restricted; built-in workspaces may return 403.

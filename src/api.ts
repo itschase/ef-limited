@@ -9,7 +9,8 @@ import { handlePlatformServer, readPlatformServer } from "./platformServer";
 import { legalContentErrors } from "./shared/legalContent";
 import { notificationRoleRequest } from "./notificationRoleClient";
 import { approvedSiteFallback } from "./shared/approvedSite";
-import { readPublishedSite, readSiteState, ensureSiteState, editorBundle, publicationSummary, saveSiteDraft, publishSite, markSiteOperationalSync, SiteEditorError, projectPublicSite, publicSiteView } from "./publicSitePublication";
+import { DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "./shared/nativeDashboardSummary";
+import { readPublishedSite, readSiteState, ensureSiteState, editorBundle, publicationSummary, saveSiteDraft, publishSite, prepareScopedHomePublish, publishScopedHome, markSiteOperationalSync, SiteEditorError, projectPublicSite, publicSiteView } from "./publicSitePublication";
 import { publicLegacyCustomPages } from "./shared/routePolicy";
 import { isSameOriginMutation } from "./shared/requestSecurity";
 import { getEffectiveListingPrice, getListingPriceOverrides, setManualListingPrice } from "./listingPrices";
@@ -1254,8 +1255,15 @@ export async function handleApiRequest(
       return diff !== 0 ? diff : a.name.localeCompare(b.name);
     });
 
+    // Only the bounded active display preference crosses this authenticated
+    // response. Never return its document, draft, or any authored action.
+    const publishedDashboard = servers.length ? await readPublishedSite(env).catch(() => null) : null;
+    const summaryLayout = sanitizeDashboardSummaryLayout(
+      getDashboardSummaryAnchor(publishedDashboard?.graph)?.props[DASHBOARD_SUMMARY_LAYOUT_PROP],
+    );
     return json({
       servers,
+      ...(summaryLayout ? { summaryLayout } : {}),
       appId,
       publicOrigin: resolvePublicOrigin(env, origin),
       widgetDefault: bundle.widgetDefault,
@@ -1824,18 +1832,36 @@ export async function handleApiRequest(
     }
     if (url.pathname === "/api/admin/pages-editor") {
       try {
-        let state = (await ensureSiteState(env, () => getPresentationConfig(env))).state;
+        if (method === "GET" && url.searchParams.get("scope") === "home") {
+          const saved = await readSiteState(env);
+          if (!saved) return json({ error: "Load and save a website draft before reviewing Home." }, 409);
+          return json({ ok: true, ...await prepareScopedHomePublish(saved.state) });
+        }
+        let body: any;
         if (method === "PUT" || method === "POST") {
-          let body: any;
           try { body = await request.json(); } catch { return json({ error: "Invalid JSON payload." }, 400); }
           if (!Number.isSafeInteger(body?.expectedRevision)) return json({ error: "Reload the editor before saving." }, 409);
+        }
+        const scopedHome = method === "POST" && body?.action === "publish-home";
+        if (scopedHome && (typeof body.scopeDigest !== "string" || !/^[a-f0-9]{64}$/.test(body.scopeDigest))) {
+          return json({ error: "Review the Home changes before publishing." }, 400);
+        }
+        // A scoped review can only approve an existing saved revision. Do not
+        // initialize publication storage on the scoped activation path.
+        let state = scopedHome
+          ? await publishScopedHome(env, body.expectedRevision, body.scopeDigest)
+          : (await ensureSiteState(env, () => getPresentationConfig(env))).state;
+        if (method === "PUT" || method === "POST") {
           if (method === "PUT") state = await saveSiteDraft(env, body.expectedRevision, body);
+          else if (scopedHome) {
+            await purgePublicEdgeCaches(resolvePublicOrigin(env, origin));
+          }
           else if (body.action === "publish" || body.action === "rollback") {
             if (body.action === "rollback" && typeof body.restoreId !== "string") return json({ error: "Choose a saved revision." }, 400);
             state = await publishSite(env, body.expectedRevision, body.action === "rollback" ? body.restoreId : undefined);
             await purgePublicEdgeCaches(resolvePublicOrigin(env, origin));
           } else if (body.action !== "sync") return json({ error: "Unknown publication action." }, 400);
-          if (method === "POST") {
+          if (method === "POST" && !scopedHome) {
             try {
               await savePresentationPages(env, state.published.pages, state.published.hero, state.published.version);
               state = await markSiteOperationalSync(env, state.published.version);

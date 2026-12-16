@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useSession } from "@/features/auth/useAuthActions";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -9,21 +10,40 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { NotificationRoleStatus } from "../../../notificationRoleClient";
 
-export function NotificationRoleControl({ guildId, scope, onSaved, disabled = false }: {
+type NotificationRoleProps = {
   guildId: string; scope: "admin" | "dashboard"; onSaved?: () => void; disabled?: boolean;
+};
+
+export function notificationRoleQueryKey(accountId: string, scope: NotificationRoleProps["scope"], guildId: string) {
+  return ["notification-role", accountId, scope, guildId] as const;
+}
+
+export function NotificationRoleControl(props: NotificationRoleProps) {
+  const session = useSession();
+  const accountId = session.data?.authenticated ? session.data.user?.id : undefined;
+  if (!accountId || session.isError || (props.scope === "admin" && !session.data?.user?.isAdmin)) return null;
+  return <AccountNotificationRoleControl
+    key={JSON.stringify(notificationRoleQueryKey(accountId, props.scope, props.guildId))}
+    {...props}
+    accountId={accountId}
+  />;
+}
+
+function AccountNotificationRoleControl({ accountId, guildId, scope, onSaved, disabled = false }: NotificationRoleProps & {
+  accountId: string;
 }) {
   const id = useId();
   const restyleButton = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
   const endpoint = `/api/${scope}/servers/${guildId}/notification-role`;
-  const queryKey = ["notification-role", scope, guildId];
-  const { data, error, isPending } = useQuery({ queryKey, queryFn: () => apiFetch<NotificationRoleStatus>(endpoint), retry: false });
+  const queryKey = notificationRoleQueryKey(accountId, scope, guildId);
+  const { data, error, isPending } = useQuery({ queryKey, queryFn: ({ signal }) => apiFetch<NotificationRoleStatus>(endpoint, { signal }), retry: false });
   const [confirmation, setConfirmation] = useState<NotificationRoleStatus["roles"] | null>(null);
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) => apiFetch<NotificationRoleStatus>(endpoint, { method: "POST", body: JSON.stringify(body) }),
     onSuccess(result) {
       queryClient.setQueryData(queryKey, result);
-      void queryClient.invalidateQueries({ queryKey: ["notification-role"] });
+      void queryClient.invalidateQueries({ queryKey: ["notification-role", accountId] });
       setConfirmation(null);
       onSaved?.();
       toast.success("Notification role settings updated");

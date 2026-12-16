@@ -1,12 +1,17 @@
+import { DASHBOARD_SUMMARY_ANCHOR, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "./shared/nativeDashboardSummary";
+import { PUBLIC_SHELL_ID, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, resolveNativePublicShell } from "./shared/nativePublicShell";
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
 import { migratePresentationToGraph } from "./shared/graphMigration";
 import { projectNativeFeaturesPresentationProps, resolveNativeFeaturesPresentation } from "./shared/nativeFeaturesPresentation";
+import { projectVisitorGraph } from "./shared/publicGraphProjection";
 import { projectNativeHomePresentationProps, resolveNativeHomePresentation } from "./shared/nativeHomePresentation";
+import { HOME_MONITORING_CODEC, HOME_MONITORING_INHERITED_TOPOLOGY, HOME_MONITORING_DOC, HOME_MONITORING_NODE, isHomeMonitoringCard } from "./shared/homeMonitoringNodes";
+import { monitoringAt, monitoringPlacements } from "./shared/nativeMonitoring";
+import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "./shared/nativeHomeSections";
 import { projectNativeErrorLayoutProps, resolveNativeErrorLayout } from "./shared/nativeErrorLayout";
-import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout } from "./shared/nativeEditorialLayout";
-import { PUBLIC_SHELL_ID, projectPublicNativeShellProps } from "./shared/nativePublicShell";
+import { projectNativeEditorialLayoutProps, resolveNativeEditorialLayout, resolveNativeEditorialContactBanner } from "./shared/nativeEditorialLayout";
 import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, projectHistoryNativeProps, resolveHistoryNativePresentation, historyNativeFields } from "./shared/historyNativePresentation";
-import { HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_BADGE_SLOTS, HOME_RELEASE_TEMPLATE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_COLLECTION, HOME_RELEASE_SECTION, projectHomeReleaseProps, resolveHomeReleasePresentation } from "./shared/homeReleasePresentation";
 import { FEATURES_WIDGET_DOCUMENT, projectFeaturesPreviewNodeProps, resolveFeaturesWidgetPresentation, resolveFeaturesTabsPresentation } from "./shared/featuresWidgetPresentation";
 import {
   createDefaultPresentationConfig,
@@ -21,9 +26,7 @@ import {
   websiteDraftErrors,
   websitePublicationErrors,
 } from "./shared/websiteValidation";
-import { getStateOnlyRootState, hasAudienceAccess, STATE_ONLY_ROOT_SLOT, type GraphNode, type SiteGraphDocument, type RouteManifestEntry } from "./shared/pageGraph";
-import { PROVIDER_CAPABILITY_REGISTRY } from "./shared/dataBindings";
-import { collectChildSlotNames, resolveComponentDefinition, resolveSlotChildren } from "./shared/graphResolution";
+import { type GraphNode, type SiteGraphDocument, type RouteManifestEntry } from "./shared/pageGraph";
 import { validateSiteGraph } from "./shared/pageGraphValidation";
 import { publicLegacyCustomPages } from "./shared/routePolicy";
 
@@ -100,264 +103,6 @@ function currentPolicyCopy(pages: SitePagesConfig): SitePagesConfig {
   return { ...pages, terms: policy("terms"), privacy: policy("privacy") };
 }
 
-// Public graph data crosses a shared cache boundary. Build a new graph from
-// reachable rendering inputs. Do not send the editor's whole dependency store.
-function pick<T extends object, K extends keyof T>(source: T, ...keys: K[]): Pick<T, K> {
-  return Object.fromEntries(keys.filter(key => Object.hasOwn(source, key))
-    .map(key => [key, source[key]])) as Pick<T, K>;
-}
-
-const renderKeys = new Set(`allLabel alt badgeText body brandTitle code columns contactText defaultOpen
-  description email emptyText featuresCtaLabel footerText heading hint href hrefTemplate inStockLabel
-  kind label legend message modalNotice ordered placeholder placeholderLabel primaryActionHref
-  primaryActionLabel primaryCtaDisposition primaryCtaLabel provenanceLabel saveLabel sectionBadge
-  sectionSubtitle sectionTitle showHeroBadge signInLabel slotName soldOutLabel src subheading text
-  tip title triggerLabel value useVehicleNameAsAlt buttonLabel buttonUrl itemLimit pageSize
-  secondaryActionLabel primaryCtaUrl secondaryCtaLabel secondaryCtaUrl logoUrl icon visible
-  showArtwork showLinks showGallery showTimeline showPriceForMembers showFilterTabs
-  hasMessageSlots hasActionSlots emptyTitle`.split(/\s+/));
-
-const styleKeys = new Set(`desktop tablet mobile hover focusVisible forcedColors reducedMotion print
-  id styles minWidthPx maxWidthPx display flexDirection flexWrap alignItems justifyContent gap rowGap columnGap
-  gridTemplateColumns subgridColumns subgridRows gridColumnSpan maxInlineSize minBlockSize viewportUnitFallback
-  preferred fallback containerType containerName margin padding blockStart blockEnd inlineStart inlineEnd
-  color backgroundLayers kind angleDeg stops offsetPct imageUrl size opacity blendMode borderColor borderWidth
-  borderRadius shadows x y blur spread inset outline clipMask fontSize min max fontWeight lineHeight letterSpacing
-  textAlign measureCh zIndex position insetBlockStart overflow aspectRatio objectFit objectPosition transitionMs`.split(/\s+/));
-
-function publicStyles<T>(input: T): T {
-  if (Array.isArray(input)) return input.map(publicStyles) as T;
-  if (!input || typeof input !== "object") return input;
-  return Object.fromEntries(Object.entries(input).filter(([key]) => styleKeys.has(key))
-    .map(([key, value]) => [key, publicStyles(value)])) as T;
-}
-
-function publicProps(props: GraphNode["props"]) {
-  const out: GraphNode["props"] = {};
-  for (const [key, value] of Object.entries(props)) {
-    if (renderKeys.has(key) && ["string", "boolean", "number"].includes(typeof value)) out[key] = value;
-    if (key === "legacySection" && value && typeof value === "object") {
-      out[key] = pick(value as Record<string, unknown>, "title", "body", "buttonLabel", "buttonUrl", "style", "alignment", "spacing", "icon");
-    }
-    if (!Array.isArray(value)) continue;
-    if (key === "links") {
-      out.links = value.filter(link => link && link.enabled !== false &&
-        (link.audience === undefined || link.audience === "everyone") && !link.action)
-        .map(link => pick(link, "id", "label", "url", "icon", "audience"));
-    }
-    if (key === "images") out.images = value.filter(item => typeof item === "string");
-    if (key === "tabs" || key === "items") {
-      out[key] = value.filter(Boolean).map(item => typeof item === "string" ? item : pick(item, "label", "body", "content"));
-    }
-  }
-  return out;
-}
-
-function sanitizePublicGraph(graph: SiteGraphDocument): SiteGraphDocument {
-  const error = (key: keyof SiteGraphDocument["errorVariants"]) =>
-    pick(graph.errorVariants[key], "kind", "httpStatus", "heading", "body", "primaryActionLabel",
-      "primaryActionHref", "secondaryActionLabel", "documentId");
-  const view: SiteGraphDocument = {
-    ...pick(graph, "schemaVersion", "documentRevision", "rendererCapabilityVersion", "activeTokenSetId"),
-    routes: {}, documents: {}, shells: {}, folders: {}, definitions: {}, collections: {},
-    tokenSets: {}, sharedClasses: {}, curatedAnnotations: {}, migrationLedger: [], sourceLegacyDigest: "",
-    errorVariants: { not_found: error("not_found"), unavailable: error("unavailable"), denied: error("denied") },
-  };
-  const includeTokens = (id: string) => {
-    const tokenSet = graph.tokenSets[id];
-    if (tokenSet && !Object.hasOwn(view.tokenSets, id)) {
-      view.tokenSets[id] = { id, name: "", tokens: Object.fromEntries(
-        Object.entries(tokenSet.tokens).filter(([name, value]) => name.startsWith("--") && typeof value === "string"),
-      ) };
-    }
-  };
-  includeTokens(graph.activeTokenSetId);
-
-  function allowBinding(binding: NonNullable<GraphNode["binding"]>) {
-    if (binding.providerId === "server_summary" || binding.providerId === "server_settings" ||
-        !hasAudienceAccess("anonymous", binding.requiredAudience) ||
-        !hasAudienceAccess("anonymous", binding.calculation?.minimumAudience)) return false;
-    const keys = [binding.fieldPath, binding.sortKey, ...(binding.calculation?.inputs ?? []),
-      ...(binding.filters ?? []).map(filter => filter.field)].filter((key): key is string => !!key);
-    if (binding.filters?.some(filter => !hasAudienceAccess("anonymous", filter.minimumAudience))) return false;
-    if (binding.providerId !== "user_collection") {
-      const provider = PROVIDER_CAPABILITY_REGISTRY[binding.providerId];
-      if (!provider?.fields || !keys.every(key => Object.hasOwn(provider.fields, key) &&
-          hasAudienceAccess("anonymous", provider.fields[key].minimumAudience))) return false;
-      return true;
-    }
-    const source = binding.collectionId && graph.collections[binding.collectionId];
-    if (!source) return false;
-    const fields = source.fields.filter(field => hasAudienceAccess("anonymous", field.minimumAudience));
-    if (!keys.every(key => fields.some(field => field.key === key))) return false;
-    view.collections[source.id] = {
-      ...pick(source, "id", "name", "version"),
-      fields: fields.map(field => pick(field, "id", "label", "key", "type", "many", "enumValues")),
-      rows: source.rows.filter(row => row.status === "published").map(row => ({
-        ...pick(row, "id", "locale", "status"),
-        values: Object.fromEntries(fields.flatMap(field => {
-          const value = row.values[field.key];
-          const scalar = (item: unknown) => ["string", "number", "boolean"].includes(typeof item);
-          return scalar(value) || (field.many && Array.isArray(value) && value.every(scalar)) ?
-            [[field.key, value]] : [];
-        })),
-      })),
-    };
-    return true;
-  }
-
-  type Nodes = Record<string, GraphNode>;
-  function visit(source: Nodes, target: Nodes, id: string, rootOnly = false) {
-    const node = source[id];
-    if (!node || Object.hasOwn(target, id) || node.originTag === "synthetic_fixture" ||
-        (node.visibleAudiences?.length && !node.visibleAudiences.includes("anonymous"))) return;
-    if (node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted") {
-      target[id] = { ...pick(node, "id", "kind", "parentId", "slotName", "order", "disposition"), name: "", props: {} };
-      return;
-    }
-    if (
-        (node.action && (!hasAudienceAccess("anonymous", node.action.minimumAudience) ||
-          !["navigate", "open_modal", "close_modal", "login_oauth", "setup_invite", "copy_contact_email", "retry_provider"].includes(node.action.actionId))) ||
-        (node.binding && !allowBinding(node.binding))) return;
-    const card = node.kind === "release_card" || (node.kind === "collection" && node.binding?.providerId === "releases");
-    if (card || node.binding?.providerId === "curated_annotations") {
-      for (const [key, note] of Object.entries(graph.curatedAnnotations)) {
-        const field = node.binding?.fieldPath;
-        view.curatedAnnotations[key] = {
-          ...view.curatedAnnotations[key], ...pick(note, "listingId", "updatedAt"),
-          ...(card || field === "editorialBadge" ? pick(note, "editorialBadge") : {}),
-          ...(card || field === "ownerNote" ? pick(note, "ownerNote") : {}),
-          ...(field === "attribution" ? pick(note, "attribution") : {}),
-        };
-      }
-    }
-    const clean: GraphNode = {
-      ...pick(node, "id", "kind", "name", "parentId", "slotName", "order", "disposition", "variantId",
-        "sharedClassIds", "headingLevel", "decorative", "altText", "visibleAudiences", "tokenContextId"),
-      styles: publicStyles(node.styles), responsiveStyles: publicStyles(node.responsiveStyles),
-      containerRules: publicStyles(node.containerRules), interactionStyles: publicStyles(node.interactionStyles),
-      props: {
-        ...publicProps(node.props),
-        ...projectNativeEditorialLayoutProps(graph, node),
-        ...projectNativeErrorLayoutProps(graph, node),
-        ...projectNativeHomePresentationProps(graph, node),
-        ...projectNativeFeaturesPresentationProps(graph, node),
-        ...(graph.shells?.[PUBLIC_SHELL_ID]?.nodes === source
-          ? projectPublicNativeShellProps(graph.shells[PUBLIC_SHELL_ID], node) : {}),
-        ...(graph.documents?.[FEATURES_WIDGET_DOCUMENT]?.nodes[id] === node
-          ? projectFeaturesPreviewNodeProps(node, graph.documents[FEATURES_WIDGET_DOCUMENT].nodes) : {}),
-        ...(graph.documents?.[HOME_RELEASE_DOCUMENT]?.nodes[id] === node
-          ? projectHomeReleaseProps(node, graph.documents[HOME_RELEASE_DOCUMENT].nodes) : {}),
-        ...([HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC].reduce<GraphNode["props"]>((out, docId) => {
-          const nodes = graph.documents?.[docId]?.nodes;
-          return nodes?.[id] === node ? projectHistoryNativeProps(docId, node, nodes) : out;
-        }, {})),
-      },
-    };
-    target[id] = clean;
-    if (node.binding) clean.binding = pick(node.binding, "providerId", "collectionId", "queryId", "fieldPath",
-      "rowScopeName", "limit", "pinnedIds", "sortKey", "sortDir",
-      "fallbackDisposition", "fallbackValue", "requiredAudience");
-    if (clean.binding && node.binding) {
-      const { filters, formatter, calculation } = node.binding;
-      clean.binding.filters = filters?.map(filter => pick(filter, "id", "field", "op", "value", "minimumAudience"));
-      if (formatter) clean.binding.formatter = pick(formatter, "kind", "locale", "timeZone", "hourCycle", "currency",
-        "singularLabel", "pluralLabel", "emptyText", "zeroText", "omitWhenMissing");
-      if (calculation) clean.binding.calculation = pick(calculation, "id", "label", "op", "inputs", "outputType", "minimumAudience");
-    }
-    if (node.action) clean.action = pick(node.action, "actionId", "label", "target", "requiredContext", "minimumAudience");
-    if (node.slotOverrides) clean.slotOverrides = Object.fromEntries(Object.entries(node.slotOverrides)
-      .map(([name, slot]) => [name, pick(slot, "mode", "disposition")]));
-    if (id === HOME_RELEASE_COLLECTION &&
-        graph.documents?.[HOME_RELEASE_DOCUMENT]?.nodes[id] === node &&
-        clean.slotOverrides?.itemTemplate?.mode === "replace" &&
-        Object.values(source).some(child => child.parentId === id && child.slotName === "itemTemplate")) {
-      // A private/unknown replacement filtered out of the public graph is
-      // not evidence that the editor deliberately left the slot empty.
-      delete clean.slotOverrides.itemTemplate;
-    }
-    if (node.tokenContextId) includeTokens(node.tokenContextId);
-    for (const classId of node.sharedClassIds ?? []) {
-      const style = graph.sharedClasses[classId];
-      if (style) view.sharedClasses[classId] = {
-        id: style.id, name: style.name, styles: publicStyles(style.styles), responsive: publicStyles(style.responsive),
-        containerRules: publicStyles(style.containerRules), interaction: publicStyles(style.interaction),
-      };
-    }
-    if (rootOnly) return;
-    let definitionNodes: Nodes | undefined;
-    if (node.definitionRef) {
-      const def = resolveComponentDefinition(graph, node.definitionRef).definition;
-      if (!def) return;
-      clean.definitionRef = pick(node.definitionRef, "definitionId", "version");
-      const publicDef = {
-        ...pick(def, "id", "version", "name", "category", "rootNodeIds"),
-        slots: def.slots.map(slot => pick(slot, "name", "label")), nodes: {} as Nodes,
-      };
-      // The first referenced revision can itself be archived. Never include an
-      // unreferenced current revision merely to make the version map work.
-      const base = view.definitions[def.id] ??= publicDef;
-      const exact = base.version === def.version ? base : ((base.versions ??= {})[def.version] ??= publicDef);
-      definitionNodes = exact.nodes;
-      if (def.rootNodeIds[0]) visit(def.nodes, definitionNodes, def.rootNodeIds[0], true);
-      const preset = def.variantPresets?.find(item => item.id === node.variantId);
-      if (preset && !exact.variantPresets?.some(item => item.id === preset.id)) {
-        (exact.variantPresets ??= []).push({ id: preset.id, label: preset.label, styles: publicStyles(preset.styles) });
-      }
-    }
-    for (const slotName of collectChildSlotNames({ graph, scopeNodesById: source, parentNode: node })) {
-      const slot = resolveSlotChildren({ graph, scopeNodesById: source, parentId: id, slotName });
-      for (const child of slot.children) {
-        const dest = child.source === "definition" ? definitionNodes : target;
-        if (dest) visit(child.scopeNodesById, dest, child.node.id);
-      }
-    }
-  }
-
-  for (const [id, route] of Object.entries(graph.routes)) {
-    if (!route.enabled || route.isSyntheticFixture || route.minAudience !== "anonymous") continue;
-    const doc = graph.documents[route.documentId];
-    const shell = graph.shells[route.shellId];
-    if (doc?.routeId !== id || shell?.kind === "workspace") continue;
-    view.routes[id] = { ...pick(route, "id", "slug", "path", "aliases", "locale", "order", "shellId",
-      "documentId", "title", "description", "robots", "canonicalMode", "canonicalCustom", "socialImageRef",
-      "minAudience", "dynamicKey", "enabled", "builtInKey", "initializedBlank", "errorDocs"), folderId: null };
-    const nodes: Nodes = {};
-    const roots = (ids: string[]) => {
-      for (const root of ids) visit(doc.nodes, nodes, root);
-      return ids.filter(root => Object.hasOwn(nodes, root));
-    };
-    const defaults = doc.rootNodeIds.filter((id) => {
-      const node = doc.nodes[id];
-      return node?.parentId === null && node.slotName !== STATE_ONLY_ROOT_SLOT &&
-        !node.slotName.startsWith(STATE_ONLY_ROOT_SLOT + ":");
-    });
-    const defaultIds = new Set(defaults);
-    view.documents[doc.id] = {
-      id: doc.id, routeId: id, nodes, salvagedNodes: {}, rootNodeIds: roots(defaults),
-      stateBranches: Object.fromEntries(Object.entries(doc.stateBranches ?? {}).map(([key, ids]) => [
-        key,
-        roots(ids.filter((id) => {
-          const node = doc.nodes[id];
-          const state = getStateOnlyRootState(node);
-          return defaultIds.has(id) || (node?.parentId === null && node.slotName === "root") || (state !== null && state === key && !doc.rootNodeIds.includes(id));
-        })),
-      ])),
-    };
-    if (shell && !view.shells[shell.id]) {
-      const shellNodes: Nodes = {};
-      for (const root of [...shell.headerNodeIds, ...shell.footerNodeIds]) visit(shell.nodes, shellNodes, root);
-      view.shells[shell.id] = {
-        ...pick(shell, "id", "name", "kind", "mobileNavMode", "stickyHeader", "navigationStyle", "maxWidth"),
-        headerNodeIds: shell.headerNodeIds.filter(key => Object.hasOwn(shellNodes, key)),
-        footerNodeIds: shell.footerNodeIds.filter(key => Object.hasOwn(shellNodes, key)),
-        nodes: shellNodes,
-      };
-    }
-  }
-  return view;
-}
-
 export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
   const pages = currentPolicyCopy(content.pages);
   const graph = content.graph && !content.graph.isSyntheticSandbox ? content.graph : undefined;
@@ -370,7 +115,7 @@ export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
         customPages: publicLegacyCustomPages(pages, graph),
       },
     },
-    graph: graph ? sanitizePublicGraph(graph) : undefined,
+    graph: graph ? projectVisitorGraph(graph, pages.home) : undefined,
   };
 }
 
@@ -385,6 +130,31 @@ const impactValue = (value: unknown, path: string[]) => path.reduce((entry, key)
   Object.hasOwn(asImpactRecord(entry), key) ? asImpactRecord(entry)[key] : undefined, value);
 const sameImpactValue = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+function homeMonitoringLayoutImpact(content: PublicSiteContent) {
+  const native = resolveNativeHomePresentation("published", content.graph);
+  const home = content.pages.home;
+  const order = resolveHomeSectionOrder(home, native?.sections)
+    .filter(key => !isNativeHomeSectionHidden(native?.sections, key));
+  if (home.showTelemetry === false || !order.includes("telemetry")) return null;
+  const instances = native?.monitoring?.instances;
+  const cards = monitoringPlacements.map(placement => monitoringAt(instances, placement,
+    home.showScheduledCheck !== false, content.pages.site.monitoring.showStatus)
+    .map(({ id: _id, placement: _placement, hidden: _hidden, ...appearance }) => appearance));
+  const legacy = native?.sections === undefined && instances === undefined;
+  const hero = order.indexOf("hero");
+  const paired = home.showHero !== false && order.indexOf("telemetry") === hero + 1 &&
+    (legacy || (hero >= 0 && cards[0].length > 0));
+  // An inherited empty frame can affect placement and spacing even with no visible cards.
+  const frame = paired ? (hero < 0 ? "omitted" : "hero") : legacy || cards[0].length ? "standalone" : "none";
+  return [frame, cards];
+}
+
+const homeMonitoringNodeKeys = new Set(["id", "kind", "name", "parentId", "slotName", "order", "disposition", "props", "originTag"]);
+const isPlainHomeMonitoringNode = (node: GraphNode | undefined, id: string) =>
+  node?.id === id && isHomeMonitoringCard(node) && node.originTag === "authored" &&
+  Object.keys(node).every(key => homeMonitoringNodeKeys.has(key)) &&
+  Object.keys(node.props).every(key => key === "nativeHomeMonitoringItem");
+
 function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, content: PublicSiteContent): unknown {
   switch (route.builtInKey) {
     case "home": return [
@@ -397,7 +167,10 @@ function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocu
     ];
     case "about":
     case "terms":
-    case "privacy": return resolveNativeEditorialLayout("published", graph, route.builtInKey);
+    case "privacy": return [
+      resolveNativeEditorialLayout("published", graph, route.builtInKey),
+      resolveNativeEditorialContactBanner("published", graph, route.builtInKey),
+    ];
     case "error_not_found":
     case "error_denied":
     case "error_unavailable": {
@@ -509,12 +282,31 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
     if (!sameImpactValue(oldRoute,newRoute)) note("unverifiedChanges","route");
     if (!sameImpactValue(oldDoc?.rootNodeIds,newDoc?.rootNodeIds)) note("unverifiedChanges","document.rootNodeIds");
     if (!sameImpactValue(oldDoc?.stateBranches,newDoc?.stateBranches)) note("unverifiedChanges","document.stateBranches");
+    if (route.builtInKey === "home" && !sameImpactValue(oldDoc?.nativeHomeSections, newDoc?.nativeHomeSections)) {
+      note(!baselineNativeAnchored ? "unverifiedChanges" :
+        sameImpactValue(oldPublicDoc?.nativeHomeSections, newPublicDoc?.nativeHomeSections)
+          ? "nonPublishedChanges" : "projectedChanges", "document.nativeHomeSections");
+    }
+    const monitoringOwner = baselineNativeAnchored && route.builtInKey === "home" && oldDoc?.id === HOME_MONITORING_DOC &&
+      oldDoc.nodes[HOME_MONITORING_NODE]?.kind === "counters" &&
+      newDoc?.nodes[HOME_MONITORING_NODE]?.kind === "counters";
+    const cardsChanged = monitoringOwner && !sameImpactValue(
+      resolveNativeHomePresentation("published", publicBefore.graph)?.monitoring?.instances,
+      resolveNativeHomePresentation("published", publicAfter.graph)?.monitoring?.instances,
+    );
+    if (cardsChanged && !sameImpactValue(homeMonitoringLayoutImpact(publicBefore), homeMonitoringLayoutImpact(publicAfter)))
+      note("projectedChanges", "document.homeMonitoringCards");
     for (const id of new Set([...Object.keys(oldDoc?.nodes ?? {}), ...Object.keys(newDoc?.nodes ?? {})])) {
       if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; break; }
       const oldNode = oldDoc?.nodes[id], newNode = newDoc?.nodes[id];
       if (sameImpactValue(oldNode,newNode)) continue;
       const pubOld = oldPublicDoc?.nodes[id], pubNew = newPublicDoc?.nodes[id];
-      if (!oldNode || !newNode) { note("unverifiedChanges", "nodes." + id); continue; }
+      if (!oldNode || !newNode) {
+        if (!(monitoringOwner && isPlainHomeMonitoringNode(oldNode ?? newNode, id)))
+          note("unverifiedChanges", "nodes." + id);
+        continue;
+      }
+      if (monitoringOwner && isPlainHomeMonitoringNode(oldNode, id) && isPlainHomeMonitoringNode(newNode, id)) continue;
       const oldProps = isNative ? nativeImpactProps(oldRoute ?? route,publicBefore.graph,id) : pubOld?.props;
       const newProps = isNative ? nativeImpactProps(newRoute ?? route,publicAfter.graph,id) : pubNew?.props;
       const walk = (left: unknown,right: unknown,path: string[]) => {
@@ -529,16 +321,47 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         }
         const label = ["nodes", id, ...path].join(".");
         const key = path[0];
+        if (route.id === "route-dashboard" && id === DASHBOARD_SUMMARY_ANCHOR &&
+            key === "props" && path[1] === DASHBOARD_SUMMARY_LAYOUT_PROP && path.length === 2) {
+          // This guard-specific read never passes through the anonymous graph.
+          // Report only the count, not the preference or private route content.
+          const oldAnchor = getDashboardSummaryAnchor(before), newAnchor = getDashboardSummaryAnchor(saved);
+          const changed = !sameImpactValue(
+            sanitizeDashboardSummaryLayout(oldAnchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
+            sanitizeDashboardSummaryLayout(newAnchor?.props[DASHBOARD_SUMMARY_LAYOUT_PROP]),
+          );
+          note(!baselineNativeAnchored || !oldAnchor || !newAnchor ? "unverifiedChanges" :
+            changed ? "projectedChanges" : "nonPublishedChanges", label);
+          return;
+        }
         // Pure editor metadata is not a saved rendering edit.
         if (["originTag", "legacySourceKey", "locked", "schemaVersion"].includes(key)) return;
+        if (monitoringOwner && id === HOME_MONITORING_NODE && key === "props" &&
+            ((path[1] === HOME_MONITORING_CODEC && [undefined, 1].includes(left as number | undefined) &&
+                [undefined, 1].includes(right as number | undefined)) ||
+              (path[1] === HOME_MONITORING_INHERITED_TOPOLOGY && [undefined, 1].includes(left as number | undefined) &&
+                [undefined, 1].includes(right as number | undefined)) ||
+              (path[1] === "nativeHomeMonitoring" && path[2] === "instances"))) return;
         const projected = key === "props" ? !sameImpactValue(impactValue(oldProps,path.slice(1)), impactValue(newProps,path.slice(1))) :
           !sameImpactValue(impactValue(pubOld,path),impactValue(pubNew,path));
         if (isNative) {
-          if (key === "props" && projected && nativeChanged && baselineNativeAnchored) note("projectedChanges",label);
+          if (route.builtInKey === "home" && id === HOME_RELEASE_TEMPLATE && key === "props" &&
+              path[1] === "homeReleaseBadgePlacement" && baselineNativeAnchored &&
+              HOME_RELEASE_BADGE_SLOTS.includes(newPublicDoc?.nodes[HOME_RELEASE_BADGE_NODE]?.slotName ?? "")) {
+            // Replacing an old stored selector with a move does not count twice.
+            return;
+          }
+          else if (key === "props" && projected && nativeChanged && baselineNativeAnchored) note("projectedChanges",label);
           else if (key === "props" && !projected && baselineNativeAnchored &&
             !["kind", "httpStatus", "anchorId"].includes(path[1] ?? "") &&
             /^([A-Za-z0-9_-]+)$/.test(path[1] ?? "")) note("nonPublishedChanges",label);
           else if (ignoredNativeFields.has(key) && baselineNativeAnchored) note("nonPublishedChanges",label);
+          else if (route.builtInKey === "home" && id === HOME_RELEASE_BADGE_NODE && key === "slotName" &&
+            baselineNativeAnchored && projected) {
+            const oldBadge = resolveHomeReleasePresentation("published", publicBefore.graph)?.cardSlots?.badge ?? "media";
+            const newBadge = resolveHomeReleasePresentation("published", publicAfter.graph)?.cardSlots?.badge ?? "media";
+            if (oldBadge !== newBadge) note("projectedChanges", label);
+          }
           else if (route.builtInKey === "home" && id === HOME_RELEASE_COLLECTION && key === "binding" &&
             !sameImpactValue(resolveHomeReleasePresentation("published",publicBefore.graph)?.limit,
               resolveHomeReleasePresentation("published",publicAfter.graph)?.limit)) note("projectedChanges",label);
@@ -552,14 +375,85 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
     if (entry.projectedChanges + entry.nonPublishedChanges + entry.unverifiedChanges) output.routes.push(entry);
   }
 
+  // Only classify the narrow footer-slot contract; do not infer the effect of
+  // arbitrary shell edits, navigation changes, or non-native consumers.
+  function footerMarkerInput(graph: SiteGraphDocument) {
+    const shell = graph.shells[PUBLIC_SHELL_ID];
+    const node = shell?.nodes[PUBLIC_SHELL_FOOTER];
+    if (!shell || shell.id !== PUBLIC_SHELL_ID || shell.kind !== "public" ||
+        !Array.isArray(shell.footerNodeIds) || shell.footerNodeIds.filter(id => id === PUBLIC_SHELL_FOOTER).length !== 1 ||
+        !Array.isArray(shell.headerNodeIds) || shell.headerNodeIds.includes(PUBLIC_SHELL_FOOTER) || node?.id !== PUBLIC_SHELL_FOOTER ||
+        node.kind !== "footer" || node.parentId !== null || node.slotName !== "footer" || node.locked ||
+        node.disposition === "explicit_blank" || node.disposition === "intentionally_deleted" ||
+        !node.props || (node.visibleAudiences !== undefined && (!Array.isArray(node.visibleAudiences) ||
+          (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return;
+    const marker = node.props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    if (marker !== undefined && (!Array.isArray(marker) || marker.length > 80 ||
+        marker.some(id => typeof id !== "string" || !id || id.length > 160 || /[\u0000-\u001f\u007f]/.test(id)) ||
+        new Set(marker).size !== marker.length)) return;
+    const props = { ...node.props };
+    delete props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    const remainder = { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
+    return { marker, remainder };
+  }
+  const oldFooter = footerMarkerInput(before);
+  const newFooter = footerMarkerInput(saved);
+  const navBefore = publicBefore.pages.site.navigation;
+  const navAfter = publicAfter.pages.site.navigation;
+  const knownFooterDelta = oldFooter && newFooter &&
+    !sameImpactValue(oldFooter.marker, newFooter.marker) &&
+    sameImpactValue(oldFooter.remainder, newFooter.remainder) && sameImpactValue(navBefore, navAfter);
+  let otherPublicFooterConsumers = false;
+  if (knownFooterDelta) {
+    const beforeLinks = resolveNativePublicShell("published", publicBefore.graph, navBefore).footerLinks;
+    const afterLinks = resolveNativePublicShell("published", publicAfter.graph, navAfter).footerLinks;
+    if (!sameImpactValue(beforeLinks, afterLinks)) {
+      const measuredFooterRoutes = new Set<string>();
+      for (const [key, path] of [["home", "/"], ["features", "/features"], ["about", "/about"]] as const) {
+        const id = "route-" + key, documentId = "doc-" + key;
+        const stableNativeConsumer = (graph: SiteGraphDocument) => {
+          const route = graph.routes[id];
+          return route?.id === id && route.path === path && route.builtInKey === key &&
+            route.documentId === documentId && graph.documents[documentId]?.routeId === id &&
+            route.shellId === PUBLIC_SHELL_ID && route.minAudience === "anonymous" &&
+            route.enabled === true && !route.isSyntheticFixture;
+        };
+        if (!stableNativeConsumer(before) || !stableNativeConsumer(saved)) continue;
+        let entry = output.routes.find(item => item.routeId === id);
+        if (measured >= IMPACT_FIELD_LIMIT || (!entry && output.routes.length >= IMPACT_ROUTE_LIMIT)) {
+          output.truncated = true;
+          break;
+        }
+        if (!entry) {
+          entry = { routeId: id, path, projectedChanges: 0, nonPublishedChanges: 0, unverifiedChanges: 0, examples: [] };
+          output.routes.push(entry);
+        }
+        measured++;
+        measuredFooterRoutes.add(id);
+        entry.projectedChanges++;
+        if (entry.examples.length < 5) entry.examples.push("Shared footer link visibility");
+      }
+      otherPublicFooterConsumers = Object.values(saved.routes).some(route =>
+        !measuredFooterRoutes.has(route.id) && route.enabled === true && route.minAudience === "anonymous" &&
+        route.shellId === PUBLIC_SHELL_ID && !route.isSyntheticFixture &&
+        saved.documents[route.documentId]?.routeId === route.id);
+    }
+  }
+
   // A shared definition or shell can affect many pages. Without a route-local
   // witness, report that it changed but never guess its distribution or impact.
   const shared = ["definitions", "shells", "tokenSets", "sharedClasses", "collections", "errorVariants", "curatedAnnotations", "activeTokenSetId"] as const;
-  const changedShared = shared.filter(key => !sameImpactValue(before[key], saved[key]));
-  if (changedShared.length) {
-    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured + changedShared.length > IMPACT_FIELD_LIMIT) output.truncated = true;
+  const changedShared = shared.filter(key => {
+    if (key !== "shells" || !knownFooterDelta) return !sameImpactValue(before[key], saved[key]);
+    const withoutPublic = (graph: SiteGraphDocument) => Object.fromEntries(
+      Object.entries(graph.shells).filter(([id]) => id !== PUBLIC_SHELL_ID));
+    return !sameImpactValue(withoutPublic(before), withoutPublic(saved));
+  });
+  const unverifiedSharedCount = changedShared.length + Number(otherPublicFooterConsumers);
+  if (unverifiedSharedCount) {
+    if (output.routes.length >= IMPACT_ROUTE_LIMIT || measured + unverifiedSharedCount > IMPACT_FIELD_LIMIT) output.truncated = true;
     else output.routes.push({ routeId: "shared", path: "Shared site graph", projectedChanges: 0,
-      nonPublishedChanges: 0, unverifiedChanges: changedShared.length, examples: changedShared.slice(0,5) });
+      nonPublishedChanges: 0, unverifiedChanges: unverifiedSharedCount, examples: [...(otherPublicFooterConsumers ? ["Other public footer consumers"] : []), ...changedShared].slice(0,5) });
   }
   return output;
 }
@@ -721,13 +615,16 @@ export async function ensureSiteState(
   return saved;
 }
 export function editorBundle(state: SiteEditorState): PresentationConfigBundle {
-  return {
+  const bundle = {
     ...createDefaultPresentationConfig(),
     ...state.published,
     pages: currentPolicyCopy(state.draft.pages),
     hero: state.draft.hero,
-    ...(state.draft.graph ? { graph: state.draft.graph } : {}),
   };
+  // A graphless saved draft is a legacy source, not a reference to the active graph.
+  if (state.draft.graph) bundle.graph = state.draft.graph;
+  else delete bundle.graph;
+  return bundle;
 }
 export function publicationSummary(state: SiteEditorState, detailed = true) {
   const changes: { field: string; before: string; after: string }[] = [];
@@ -886,6 +783,60 @@ export async function saveSiteDraft(
     saved.etag,
   );
 }
+
+/** Home is the first bounded publication scope; the graph stays at its active revision. */
+function scopedHomeCandidate(state: SiteEditorState): SiteEditorState["draft"] {
+  const { draft, published } = state;
+  const inputs = (graph: SiteGraphDocument | undefined) => {
+    if (!graph) return undefined;
+    const { documents, documentRevision, migrationLedger, sourceLegacyDigest, ...shared } = graph;
+    // Other built-in documents can remain private. Shared data/definitions and route
+    // topology are conservatively treated as dependencies instead of guessing impact.
+    return { shared, home: documents[graph.routes["route-home"]?.documentId ?? "doc-home"] };
+  };
+  if (JSON.stringify(inputs(draft.graph)) !== JSON.stringify(inputs(published.graph)))
+    throw new SiteEditorError(
+      "Home or its shared graph dependencies have pending changes. Review those separately before publishing Home.",
+    );
+  if (
+    JSON.stringify(draft.pages.home) === JSON.stringify(published.pages.home) &&
+    JSON.stringify(draft.hero) === JSON.stringify(published.hero)
+  ) throw new SiteEditorError("There are no saved Home or Hero changes to publish.", 400);
+  return {
+    pages: { ...published.pages, home: draft.pages.home },
+    hero: draft.hero,
+    ...(published.graph ? { graph: published.graph } : {}),
+  };
+}
+
+/** Read-only review binds the exact payload and active revision to the next write. */
+export async function prepareScopedHomePublish(state: SiteEditorState) {
+  const candidate = scopedHomeCandidate(state);
+  validatePublicationDraft(candidate);
+  const scope = "home" as const;
+  const revision = state.revision;
+  return {
+    scope,
+    revision,
+    digest: await digest({ scope, revision, active: state.active, candidate }),
+    homeChanged: JSON.stringify(candidate.pages.home) !== JSON.stringify(state.published.pages.home),
+    heroChanged: JSON.stringify(candidate.hero) !== JSON.stringify(state.published.hero),
+  };
+}
+
+export async function publishScopedHome(env: SiteEnv, expected: number, expectedDigest: string) {
+  const saved = await readSiteState(env);
+  if (!saved || saved.state.revision !== expected)
+    throw new SiteEditorError(
+      "The website changed in another tab. Reload and review before publishing.",
+    );
+  const review = await prepareScopedHomePublish(saved.state);
+  if (expectedDigest !== review.digest)
+    throw new SiteEditorError("The Home review no longer matches. Review the saved changes again before publishing.");
+  return activateSiteDraft(env, saved, scopedHomeCandidate(saved.state), true);
+}
+
+
 export async function publishSite(
   env: SiteEnv,
   expected: number,
@@ -918,6 +869,12 @@ export async function publishSite(
       ...(old.content.graph ? { graph: old.content.graph } : {}),
     };
   }
+  validatePublicationDraft(draft);
+  const preserveDraft = Boolean(restoreId) && publicationSummary(saved.state, false).hasDraft;
+  return activateSiteDraft(env, saved, draft, preserveDraft);
+}
+
+function validatePublicationDraft(draft: SiteEditorState["draft"]) {
   if (draft.graph?.isSyntheticSandbox) {
     throw new SiteEditorError("Synthetic sandbox fixtures cannot be published.", 400);
   }
@@ -930,6 +887,15 @@ export async function publishSite(
     ...graphErrors,
   ];
   if (errors.length) throw new SiteEditorError(errors.join(" "), 400);
+}
+
+async function activateSiteDraft(
+  env: SiteEnv,
+  saved: NonNullable<Awaited<ReturnType<typeof readSiteState>>>,
+  draft: SiteEditorState["draft"],
+  preserveDraft: boolean,
+) {
+  const expected = saved.state.revision;
   const content: PublicSiteContent = {
     ...saved.state.published,
     pages: draft.pages,
@@ -939,7 +905,6 @@ export async function publishSite(
     updatedAt: Date.now(),
   };
   if (!draft.graph) delete content.graph;
-  const preserveDraft = Boolean(restoreId) && publicationSummary(saved.state, false).hasDraft;
   const active = await immutableRevision(requireBucket(env), content);
   const history = [active, ...saved.state.history].slice(0, HISTORY_LIMIT);
   const state = await replaceState(

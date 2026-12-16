@@ -690,6 +690,56 @@ test("pastes keep unique local anchors and reject duplicate IDs or cycles atomic
   }
 });
 
+test("paste inserts after an exact named-slot sibling and preserves nested copy order", () => {
+  const graph = freshGraph();
+  const doc = graph.documents["doc-about"];
+  const root = { id: "portable-wrapper", kind: "container" as const, name: "Wrapper",
+    parentId: null, slotName: "root", order: 90, disposition: "authored" as const, props: {} };
+  doc.nodes[root.id] = root;
+  doc.rootNodeIds.push(root.id);
+  const row = (id: string, order: number, slotName = "aside", parentId = root.id) =>
+    ({ ...root, id, name: id, parentId, slotName, order });
+  for (const node of [row("before", 0), row("after", 1), row("separate", 0, "default")]) doc.nodes[node.id] = node;
+  const parts = [row("inside", 0, "default", "one"), row("two", 1), row("one", 0)];
+  const parameters = { targetDocumentId: doc.id, targetParentId: root.id, targetSlotName: "aside",
+    afterSiblingId: "before", fragmentNodes: parts, idPrefix: "copy" };
+  const paste = pasteFragmentWithRemap(graph, parameters);
+  assert.equal(paste.ok, true, paste.error ?? "Paste failed");
+  const ordered = (doc: typeof graph.documents[string], slot: string) => Object.values(doc.nodes)
+    .filter(n => n.parentId === root.id && n.slotName === slot)
+    .sort((a,b) => a.order-b.order).map(n => n.id);
+  const destination = paste.graph.documents[doc.id];
+  assert.deepEqual(ordered(destination, "aside"), ["before", "copy-one", "copy-two", "after"]);
+  assert.deepEqual(ordered(destination, "default"), ["separate"]);
+  assert.equal(paste.selectedNodeId, "copy-one");
+  assert.equal(destination.nodes["copy-inside"].parentId, "copy-one");
+  const failed = pasteFragmentWithRemap(graph, { ...parameters, afterSiblingId: "separate" });
+  assert.equal(failed.errorCode, "INVALID_FRAGMENT_DESTINATION");
+  assert.equal(failed.graph, graph);
+  assert.equal(failed.historyEntry, undefined);
+  assert.deepEqual(ordered(doc, "aside"), ["before", "after"]);
+});
+
+test("cross-document move respects its index and blocks locked descendants", () => {
+  const graph = freshGraph();
+  const doc = graph.documents["doc-about"];
+  const target = graph.documents["doc-features"];
+  const root = { id: "ported", kind: "container" as const, name: "Portable", parentId: null,
+    slotName: "root", order: doc.rootNodeIds.length, disposition: "authored" as const, props: {} };
+  doc.nodes[root.id] = root;
+  doc.rootNodeIds.push(root.id);
+  doc.nodes["ported-inner"] = { ...root, id: "ported-inner", parentId: root.id, slotName: "default", order: 0, locked: true };
+  const params = { sourceDocumentId: doc.id, nodeId: root.id, targetDocumentId: target.id, targetParentId: null, targetIndex: 0 };
+  assert.equal(executeCrossDocumentMove(graph, params).graph, graph);
+  doc.nodes["ported-inner"].locked = false;
+  const move = executeCrossDocumentMove(graph, params);
+  assert.equal(move.ok, true, move.error ?? "Move failed");
+  const destination = move.graph.documents[target.id];
+  assert.deepEqual(destination.rootNodeIds, ["ported", ...target.rootNodeIds]);
+  assert.equal(destination.nodes["ported-inner"].parentId, "ported");
+  assert.equal(move.graph.documents[doc.id].nodes["ported"], undefined);
+});
+
 test("Home and History use independent slots, effective names and authored alt overrides", () => {
   const config = createDefaultPresentationConfig();
   config.pages!.home.listingsLimit = 6;

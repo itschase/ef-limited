@@ -1,7 +1,7 @@
 import type { CreatorProfile } from "@/lib/api";
 import type { SiteContentConfig } from "../../../shared/siteContent";
 import { CreatorContactCard } from "./CreatorContactCard";
-import type { NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
 import { Link } from "@tanstack/react-router";
@@ -221,18 +221,19 @@ export function AboutPageSections({
 }
 
 /** Native About sections and their conditional creator contact footer. */
-export function AboutPageContent({ about, site, creator, nativeLayout, previewMode = false, anonymousCreatorMedia }: {
+export function AboutPageContent({ about, site, creator, nativeLayout, contactBannerHeight, previewMode = false, anonymousCreatorMedia }: {
   about: AboutPageContentConfig;
   site: SiteContentConfig;
   creator?: CreatorProfile;
   anonymousCreatorMedia?: boolean;
+  contactBannerHeight?: ContactBannerHeight;
   nativeLayout?: NativeEditorialLayout;
   previewMode?: boolean;
 }) {
   return <>
     <AboutPageSections about={about} nativeLayout={nativeLayout} previewMode={previewMode} />
     {site.showCreatorContact && creator && (
-      <CreatorContactCard creator={creator} heading={site.creatorContactHeading} sectionWidth={nativeLayout?.width} previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />
+      <CreatorContactCard creator={creator} heading={site.creatorContactHeading} sectionWidth={nativeLayout?.width} bannerHeight={contactBannerHeight} previewMode={previewMode} anonymousMedia={anonymousCreatorMedia} />
     )}
   </>;
 }

@@ -1,3 +1,5 @@
+import { PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, isNativeFooterVisibilityCandidate } from "../../../shared/nativePublicShell";
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useEffect, useState } from "react";
 import type { ShellTemplate } from "../../../shared/pageGraph";
 
@@ -13,6 +15,7 @@ export type StudioShellEdit =
   | { type: "visibility"; nodeId: string; visible: boolean }
   | { type: "move"; region: Region; nodeId: string; delta: -1 | 1 }
   | { type: "link-label"; nodeId: string; property: LinkProperty; linkId: string; expectedLabel: string; label: string }
+  | { type: "footer-link-visibility"; nodeId: string; linkId: string; expectedUrl: string; hidden: boolean }
   | { type: "move-link"; nodeId: string; property: LinkProperty; index: number; delta: -1 | 1 };
 
 function moved<T>(items: readonly T[], index: number, delta: -1 | 1): T[] | null {
@@ -83,6 +86,23 @@ export function applyStudioShellEdit(shell: ShellTemplate, edit: StudioShellEdit
   }
   const node = shell.nodes[edit.nodeId];
   if (!node || node.locked || !isRegionNode(shell, edit.nodeId) || node.disposition === "intentionally_deleted") return shell;
+  if (edit.type === "footer-link-visibility") {
+    if (node.id !== PUBLIC_SHELL_FOOTER || !supportsNativeLinks(shell, node.id, "links") ||
+        node.parentId !== null || node.slotName !== "footer" || node.kind !== "footer" ||
+        shell.footerNodeIds.filter(id => id === node.id).length !== 1 || node.disposition === "explicit_blank") return shell;
+    const rows = Array.isArray(node.props.links) ? node.props.links : [];
+    const matches = rows.filter(row => row?.id === edit.linkId);
+    if (matches.length !== 1 || !isNativeFooterVisibilityCandidate(matches[0]) || matches[0].url !== edit.expectedUrl) return shell;
+    const previous = node.props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    const hidden = new Set<string>(Array.isArray(previous) ? previous.filter((id): id is string => typeof id === "string") : []);
+    if (hidden.has(edit.linkId) === edit.hidden || (edit.hidden && hidden.size >= 80)) return shell;
+    if (edit.hidden) hidden.add(edit.linkId);
+    else hidden.delete(edit.linkId);
+    const props = { ...node.props };
+    if (hidden.size) props[PUBLIC_SHELL_FOOTER_HIDDEN] = [...hidden];
+    else delete props[PUBLIC_SHELL_FOOTER_HIDDEN];
+    return { ...shell, nodes: { ...shell.nodes, [node.id]: { ...node, props } } };
+  }
   if (edit.type === "move") {
     const ids = shell[edit.region];
     const index = ids.indexOf(edit.nodeId);
@@ -195,7 +215,7 @@ export function StudioShellControls({
     <fieldset disabled={disabled} className="min-w-0 space-y-4 border-t border-border p-3">
       <legend className="sr-only">Shared navigation and footer</legend>
       <p className="text-xs text-muted-foreground">
-        Editing {shell.name} changes its shared draft, not the active site. Published public layout settings and approved link labels or order keep native destinations and access rules. Component visibility and placement stay preview-only.
+        Editing {shell.name} changes its shared draft, not the active site. Published public layout settings and approved link labels, order, or footer visibility keep native destinations and access rules. Component visibility and placement stay preview-only.
       </p>
       <div className="grid grid-cols-1 gap-3">
         <label className="grid gap-1 text-xs">
@@ -233,7 +253,7 @@ export function StudioShellControls({
         </label>
       </div>
       {(["headerNodeIds", "footerNodeIds"] as const).map((region) => (
-        <details key={region} className="space-y-2 rounded-md border border-border p-2">
+        <StudioInspectorDisclosure disclosureId={`shell-${region}`} key={region} className="space-y-2 rounded-md border border-border p-2">
           <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{region === "headerNodeIds" ? "Header" : "Footer"}</summary>
           {shell[region].length ? (
             <ol className="space-y-2">
@@ -287,6 +307,16 @@ export function StudioShellControls({
                                     </button>;
                                   })}
                                 </div>
+                                {nativeLinks && id === PUBLIC_SHELL_FOOTER && isNativeFooterVisibilityCandidate(entry) &&
+                                  value.filter(item => item?.id === entry.id).length === 1 && (
+                                  <label className="flex items-center gap-1">
+                                    <input type="checkbox" aria-label={"Hide footer link " + text} disabled={locked || !visible}
+                                      checked={Array.isArray(node.props[PUBLIC_SHELL_FOOTER_HIDDEN]) && node.props[PUBLIC_SHELL_FOOTER_HIDDEN].includes(entry.id)}
+                                      onChange={event => submit({ type: "footer-link-visibility", nodeId: id, linkId: entry.id,
+                                        expectedUrl: entry.url, hidden: event.currentTarget.checked }, "Change footer link visibility")} />
+                                    Hide in footer
+                                  </label>
+                                )}
                                 {eligible && canRenameShellLink(entry) && (
                                   <ShellLinkLabelEditor label={entry.label} disabled={locked || disabled}
                                     onApply={(expectedLabel, label) => submit(
@@ -305,7 +335,7 @@ export function StudioShellControls({
               })}
             </ol>
           ) : <p className="text-xs text-muted-foreground">No components in this region.</p>}
-        </details>
+        </StudioInspectorDisclosure>
       ))}
     </fieldset>
   );

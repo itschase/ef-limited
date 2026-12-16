@@ -19,10 +19,19 @@ export interface NativeFeaturesSectionAppearance {
   width?: "narrow" | "standard" | "wide";
   spacing?: "compact" | "standard" | "spacious";
   surface?: "plain" | "muted";
+  galleryImageFit?: "cover" | "contain";
+  galleryImageFocus?: "center" | "top" | "bottom" | "left" | "right";
+  galleryThumbnailFit?: "cover" | "contain";
 }
 export type NativeFeaturesPresentation = Partial<Record<NativeFeaturesPresentationKind, NativeFeaturesSectionAppearance>>;
 
-export function sanitizeNativeFeaturesSectionAppearance(input: unknown): NativeFeaturesSectionAppearance | undefined {
+export const nativeFeaturesGalleryFields = {
+  galleryImageFit: ["cover", "contain"],
+  galleryImageFocus: ["center", "top", "bottom", "left", "right"],
+  galleryThumbnailFit: ["cover", "contain"],
+} as const;
+
+export function sanitizeNativeFeaturesSectionAppearance(input: unknown, section?: NativeFeaturesPresentationKind): NativeFeaturesSectionAppearance | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const source = input as Record<string, unknown>;
   const own = (key: string) => Object.hasOwn(source,key) ? source[key] : undefined;
@@ -31,6 +40,12 @@ export function sanitizeNativeFeaturesSectionAppearance(input: unknown): NativeF
   if (width === "narrow" || width === "standard" || width === "wide") clean.width = width;
   if (spacing === "compact" || spacing === "standard" || spacing === "spacious") clean.spacing = spacing;
   if (surface === "plain" || surface === "muted") clean.surface = surface;
+  if (section === "galleries") {
+    const fit = own("galleryImageFit"), focus = own("galleryImageFocus"), thumbnailFit = own("galleryThumbnailFit");
+    if (fit === "cover" || fit === "contain") clean.galleryImageFit = fit;
+    if (focus === "center" || focus === "top" || focus === "bottom" || focus === "left" || focus === "right") clean.galleryImageFocus = focus;
+    if (thumbnailFit === "cover" || thumbnailFit === "contain") clean.galleryThumbnailFit = thumbnailFit;
+  }
   return Object.keys(clean).length ? clean : undefined;
 }
 
@@ -58,7 +73,7 @@ export function resolveNativeFeaturesPresentation(
   if (source !== "published") return;
   const result: NativeFeaturesPresentation = {};
   for (const key of Object.keys(nativeFeaturesPresentationAnchors) as NativeFeaturesPresentationKind[]) {
-    const appearance = sanitizeNativeFeaturesSectionAppearance(getNativeFeaturesPresentationAnchor(graph,key)?.props?.nativeFeaturesAppearance);
+    const appearance = sanitizeNativeFeaturesSectionAppearance(getNativeFeaturesPresentationAnchor(graph,key)?.props?.nativeFeaturesAppearance, key);
     if (appearance) result[key] = appearance;
   }
   return Object.keys(result).length ? result : undefined;
@@ -67,7 +82,7 @@ export function resolveNativeFeaturesPresentation(
 export function projectNativeFeaturesPresentationProps(graph: SiteGraphDocument, node: GraphNode): GraphNode["props"] {
   for (const key of Object.keys(nativeFeaturesPresentationAnchors) as NativeFeaturesPresentationKind[]) {
     if (node.id === nativeFeaturesPresentationAnchors[key].nodeId && getNativeFeaturesPresentationAnchor(graph,key) === node) {
-      const appearance = sanitizeNativeFeaturesSectionAppearance(node.props?.nativeFeaturesAppearance);
+      const appearance = sanitizeNativeFeaturesSectionAppearance(node.props?.nativeFeaturesAppearance, key);
       return appearance ? { nativeFeaturesAppearance: appearance } : {};
     }
   }

@@ -1,3 +1,6 @@
+import { HOME_MONITORING_CODEC, readHomeMonitoringNodes, retainsInheritedHomeMonitoringTopology } from "./homeMonitoringNodes";
+import { resolveNativeHomeSections, type NativeHomeSections } from "./nativeHomeSections";
+import { sanitizeMonitoringInstances, type NativeMonitoringInstance } from "./nativeMonitoring";
 import type { GraphNode, SiteGraphDocument } from "./pageGraph";
 import { DEFAULT_HERO_CONFIG, normalizeHeroAppearance, type HeroAppearance, type HeroConfig, type PageLayoutSpacing, type PageSectionAlignment } from "./presentation";
 import type { MonitoringAppearance } from "./website";
@@ -10,6 +13,7 @@ export const nativeHomePresentationAnchors = {
 export type NativeHomePresentationKind = keyof typeof nativeHomePresentationAnchors;
 export interface NativeHomeHero extends Partial<Pick<HeroAppearance, "gradientStart" | "gradientEnd" | "gradientAngle" | "textWeight" | "highlightColor">> {
   badgeText?: string;
+  actionOrder?: "features-first";
   badgeStyle?: "subtle" | "outline" | "solid";
   fontSizePreset?: HeroConfig["fontSizePreset"];
   alignment?: PageSectionAlignment;
@@ -18,11 +22,12 @@ export interface NativeHomeHero extends Partial<Pick<HeroAppearance, "gradientSt
 
 const monitoringLabels = ["title", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"] as const;
 export type NativeHomeMonitoring = Partial<Record<typeof monitoringLabels[number] | "scheduledLabel", string>> &
-  { layout?: MonitoringAppearance["layout"] };
+  { layout?: MonitoringAppearance["layout"]; instances?: NativeMonitoringInstance[] };
 
 export interface NativeHomePresentation {
   hero?: NativeHomeHero;
   monitoring?: NativeHomeMonitoring;
+  sections?: NativeHomeSections;
 }
 
 const asObject = (input: unknown): Record<string, unknown> | undefined =>
@@ -37,6 +42,7 @@ export function sanitizeNativeHomeHero(input: unknown): NativeHomeHero | undefin
   if (!props) return;
   const clean: NativeHomeHero = {};
   const badgeText = field(props,"badgeText");
+  if (field(props,"actionOrder") === "features-first") clean.actionOrder = "features-first";
   if (label(badgeText,120)) clean.badgeText = badgeText;
   const badgeStyle = field(props,"badgeStyle");
   if (badgeStyle === "subtle" || badgeStyle === "outline" || badgeStyle === "solid") clean.badgeStyle = badgeStyle;
@@ -61,6 +67,8 @@ export function sanitizeNativeHomeMonitoring(input: unknown): NativeHomeMonitori
   const props = asObject(input);
   if (!props) return;
   const clean: NativeHomeMonitoring = {};
+  const instances = sanitizeMonitoringInstances(field(props, "instances"));
+  if (instances !== undefined) clean.instances = instances;
   const layout = field(props,"layout");
   if (layout === "cards" || layout === "inline" || layout === "stacked") clean.layout = layout;
   for (const key of [...monitoringLabels, "scheduledLabel"] as const) {
@@ -90,13 +98,26 @@ export function getNativeHomePresentationAnchor(graph: SiteGraphDocument | undef
   return node;
 }
 
+export function resolveNativeHomeMonitoring(graph: SiteGraphDocument | undefined): NativeHomeMonitoring | undefined {
+  const anchor = getNativeHomePresentationAnchor(graph, "monitoring");
+  if (!graph || !anchor) return;
+  const monitoring = sanitizeNativeHomeMonitoring(anchor.props?.nativeHomeMonitoring);
+  if (!Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)) return monitoring;
+  const { instances: _legacy, ...appearance } = monitoring ?? {};
+  const instances = readHomeMonitoringNodes(graph, anchor);
+  if (instances !== undefined && !retainsInheritedHomeMonitoringTopology(graph, anchor, instances))
+    return { ...appearance, instances };
+  return Object.keys(appearance).length ? appearance : undefined;
+}
+
 export function resolveNativeHomePresentation(
   source: string | undefined, graph: SiteGraphDocument | undefined,
 ): NativeHomePresentation | undefined {
   if (source !== "published") return;
   const hero = sanitizeNativeHomeHero(getNativeHomePresentationAnchor(graph,"hero")?.props?.nativeHomeHero);
-  const monitoring = sanitizeNativeHomeMonitoring(getNativeHomePresentationAnchor(graph,"monitoring")?.props?.nativeHomeMonitoring);
-  return hero || monitoring ? { hero, monitoring } : undefined;
+  const monitoring = resolveNativeHomeMonitoring(graph);
+  const sections = resolveNativeHomeSections(graph);
+  return hero || monitoring || sections ? { hero, monitoring, ...(sections ? { sections } : {}) } : undefined;
 }
 
 export function projectNativeHomePresentationProps(graph: SiteGraphDocument, node: GraphNode): GraphNode["props"] {
@@ -105,7 +126,7 @@ export function projectNativeHomePresentationProps(graph: SiteGraphDocument, nod
     return hero ? { nativeHomeHero: hero } : {};
   }
   if (node.id === nativeHomePresentationAnchors.monitoring.nodeId && getNativeHomePresentationAnchor(graph,"monitoring") === node) {
-    const monitoring = sanitizeNativeHomeMonitoring(node.props?.nativeHomeMonitoring);
+    const monitoring = resolveNativeHomeMonitoring(graph);
     return monitoring ? { nativeHomeMonitoring: monitoring } : {};
   }
   return {};

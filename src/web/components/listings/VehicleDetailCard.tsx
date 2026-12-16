@@ -50,6 +50,7 @@ export function VehicleDetailCard({
   className,
 }: VehicleDetailCardProps) {
   const copy = historyPresentation?.detail;
+  const galleryStyle = historyPresentation?.galleryStyle;
   const showNewDrop = useNewDropBadge(listing.detectedAt);
   const images = Array.isArray(listing.images) ? listing.images : [];
   const [activeIdx, setActiveIdx] = useState(0);
@@ -168,7 +169,9 @@ export function VehicleDetailCard({
               alt={displayName}
               referrerPolicy="no-referrer"
               onError={() => markBroken(currentImg)}
-              className="h-full w-full object-cover"
+              data-ef-history-gallery-image=""
+              className={cn("h-full w-full", galleryStyle?.containImage ? "object-contain" : "object-cover")}
+              style={galleryStyle?.imagePosition ? { objectPosition: galleryStyle.imagePosition } : undefined}
             />
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-zinc-900/70 text-muted-foreground">
@@ -199,8 +202,8 @@ export function VehicleDetailCard({
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
-              <div className="absolute bottom-3 right-3 z-10 rounded-md border border-white/15 bg-black/75 px-2.5 py-1 text-xs font-medium text-zinc-200 tabular-nums backdrop-blur-sm">
-                {safeIdx + 1} / {images.length}
+              <div role="status" className="absolute bottom-3 right-3 z-10 rounded-md border border-white/15 bg-black/75 px-2.5 py-1 text-xs font-medium text-zinc-200 tabular-nums backdrop-blur-sm">
+                <span className="sr-only">Image </span>{safeIdx + 1} / {images.length}
               </div>
             </>
           )}
@@ -215,6 +218,7 @@ export function VehicleDetailCard({
                 type="button"
                 onClick={() => setActiveIdx(idx)}
                 aria-label={`View image ${idx + 1} of ${displayName}`}
+                aria-current={idx === safeIdx ? true : undefined}
                 className={cn(
                   "relative h-12 w-20 shrink-0 overflow-hidden rounded-md border transition cursor-pointer sm:h-14 sm:w-24",
                   idx === safeIdx
@@ -229,7 +233,8 @@ export function VehicleDetailCard({
                     loading="lazy"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken(src)}
-                    className="h-full w-full object-cover"
+                    data-ef-history-thumbnail=""
+                    className={cn("h-full w-full", galleryStyle?.containThumbnail ? "object-contain" : "object-cover")}
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-secondary">

@@ -1,3 +1,5 @@
+import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
+import { describeHomeReleaseCardStyle } from "../../../shared/homeReleasePresentation";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 
@@ -7,6 +9,7 @@ type Field = {
   numeric?: boolean; maxLength?: number; placeholder?: string;
 };
 const hero: readonly Field[] = [
+  { key: "actionOrder", label: "Hero action order", options: ["features-first"] },
   { key: "badgeText", label: "Existing hero badge text", maxLength: 120 },
   { key: "badgeStyle", label: "Hero badge style", options: ["subtle", "outline", "solid"] },
   { key: "fontSizePreset", label: "Hero heading size", options: ["compact", "standard", "display"] },
@@ -31,8 +34,10 @@ const monitoring: readonly Field[] = [
   { key: "noCheck", label: "No check recorded label", maxLength: 160 },
 ];
 const cards: readonly Field[] = [
+  { key: "homeReleaseMediaFocus", label: "Vehicle image focal position", options: ["center", "top", "bottom", "left", "right"] },
   { key: "homeReleaseMediaFit", label: "Vehicle image fit", options: ["cover", "contain"] },
   { key: "homeReleaseCardDensity", label: "Release card spacing", options: ["compact", "comfortable"] },
+  { key: "homeReleaseMobileCardDensity", label: "Release card spacing on mobile", options: ["compact", "comfortable"] },
   { key: "homeReleaseCardSurface", label: "Release card surface", options: ["outline", "muted"] },
 ];
 const panels = {
@@ -41,8 +46,8 @@ const panels = {
   cards: { title: "Home release card appearance", fields: cards, help: "Styles the existing release cards. The carousel, gallery, inspection, and prices keep their native behavior." },
 } as const;
 
-function OverrideField({ id, field, current, onCommit }: {
-  id: string; field: Field; current: unknown; onCommit: (value: string | number | null) => void;
+function OverrideField({ id, field, current, effective, onCommit }: {
+  id: string; field: Field; current: unknown; effective?: string; onCommit: (value: string | number | null) => void;
 }) {
   const stored = typeof current === "string" || typeof current === "number" ? String(current) : "";
   const [pending, setPending] = useState(stored);
@@ -55,10 +60,10 @@ function OverrideField({ id, field, current, onCommit }: {
     <div className="grid gap-1 text-xs">
       <label htmlFor={id}>{field.label}</label>
       {field.options ? (
-        <select id={id} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
+        <select id={id} aria-describedby={effective ? id + "-effective" : undefined} value={stored} onChange={event => onCommit(event.currentTarget.value || null)}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5">
-          <option value="">Use current page setting</option>
-          {field.options.map(option => <option key={option} value={option}>{option.replace("-", " ")}</option>)}
+          <option value="">{effective ? "Inherit" : "Use current page setting"}</option>
+          {field.options.map(option => <option key={option} value={option}>{field.key === "actionOrder" ? "Features action first" : option.replace("-", " ")}</option>)}
         </select>
       ) : (
         <Input id={id} type={field.numeric ? "number" : "text"} min={field.numeric ? 0 : undefined}
@@ -67,28 +72,48 @@ function OverrideField({ id, field, current, onCommit }: {
           value={pending} onChange={e => setPending(e.currentTarget.value)} onBlur={commit}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
       )}
+      {effective && <p id={id + "-effective"} className="text-muted-foreground">Effective: {effective}</p>}
     </div>
   );
 }
 
-export function StudioNativeHomeControls({ group, values, onEdit }: {
+export function StudioNativeHomeControls({ group, values, inheritedReleaseCount, onEdit }: {
   group: HomeControlGroup; values: Readonly<Record<string, unknown>>;
+  inheritedReleaseCount?: number;
   onEdit: (key: string, value: string | number | null) => void;
 }) {
   const uid = useId();
   const { title, fields, help } = panels[group];
+  const effective: Readonly<Record<string, string>> | undefined = group === "cards" ? describeHomeReleaseCardStyle(values) : undefined;
   return (
-    <details className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+    <StudioInspectorDisclosure disclosureId={`home-${group}`} className="min-w-0 rounded-lg border border-border bg-card p-2.5">
       <summary className="cursor-pointer text-xs font-semibold focus-visible:outline-2 focus-visible:outline-ring">{title}</summary>
       <fieldset className="mt-2 space-y-2">
         <legend className="sr-only">{title} settings</legend>
         <p className="text-xs font-medium text-foreground">Publishes here</p>
         <p className="text-xs text-muted-foreground">{help}</p>
+        {group === "cards" && inheritedReleaseCount !== undefined && (
+          <div className="grid gap-1 text-xs">
+            <label htmlFor={uid + "-release-count"}>Home release card count</label>
+            <select id={uid + "-release-count"} aria-describedby={uid + "-release-count-help"}
+              value={typeof values.homeReleaseCount === "number" ? values.homeReleaseCount : ""}
+              onChange={event => onEdit("homeReleaseCount", event.currentTarget.value ? Number(event.currentTarget.value) : null)}
+              className="w-full rounded-md border border-input bg-background px-2 py-1.5">
+              <option value="">Inherit page setting ({inheritedReleaseCount})</option>
+              {Array.from({ length: 10 }, (_, index) => index + 1).map(count =>
+                <option key={count} value={count}>{count}</option>)}
+            </select>
+            <p id={uid + "-release-count-help"} className="text-muted-foreground">
+              Maximum shown: {typeof values.homeReleaseCount === "number" ? values.homeReleaseCount : inheritedReleaseCount}.
+              Actual count depends on the available releases.
+            </p>
+          </div>
+        )}
         {fields.map(field => (
           <OverrideField key={field.key + ":" + String(values[field.key] ?? "")} id={uid + "-" + field.key}
-            field={field} current={values[field.key]} onCommit={value => onEdit(field.key, value)} />
+            field={field} current={values[field.key]} effective={effective?.[field.key]} onCommit={value => onEdit(field.key, value)} />
         ))}
       </fieldset>
-    </details>
+    </StudioInspectorDisclosure>
   );
 }

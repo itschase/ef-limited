@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { discardStudioRecovery, listStudioRecovery, recoveryPrefix, saveStudioRecovery, type RecoveryEntry, type RecoveryPayload } from "../../../shared/studioRecovery";
+import { studioInsertScope } from "@/studioInsertCatalog";
+import { StudioWorkspaceRail } from "./StudioWorkspaceRail";
+import { StudioDashboardSummary } from "./StudioDashboardSummary";
+import { DASHBOARD_SUMMARY_DOCUMENT, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "../../../shared/nativeDashboardSummary";
+import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
+  studioRailLimits, updateWorkspaceRail, type StudioRailId, type StudioRailPreference, updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
+import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
   Columns2,
@@ -23,6 +32,7 @@ import type {
   RuntimeViewState,
   SemanticElementKind,
   SiteGraphDocument,
+  PageGraphDocument,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
 import {
@@ -44,6 +54,9 @@ import {
   executeUnwrapNode,
   executeUpdateNode,
   executeSetNativeEditorialLayout,
+  executeSetNativeHomeMonitoringInstances,
+  executeAdoptNativeHomeMonitoringDefaults,
+  executeSetNativeHomeSections,
   executeSetNativeHomePresentation,
   executeSetNativeFeaturesAppearance,
   getStudioNativeHomeAnchor,
@@ -63,10 +76,15 @@ import { StudioOutlineTree } from "./StudioOutlineTree";
 import { StudioEditorialLayoutControls, StudioNativeLayoutControls } from "./StudioEditorialLayoutControls";
 import { StudioNativeFeaturesControls } from "./StudioNativeFeaturesControls";
 import { StudioNativeHomeControls } from "./StudioNativeHomeControls";
-import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, sanitizeNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
-import { sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
-import { RouteState } from "@/components/common/RouteState";
-import { getNativeErrorLayoutAnchor, resolveNativeErrorLayout, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { StudioMonitoringInstances } from "./StudioMonitoringInstances";
+import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
+import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
+import { getHomeReleaseCardCountOverride, inheritedHomeReleaseCardCount, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
+import { HOME_MONITORING_CODEC } from "../../../shared/homeMonitoringNodes";
+import { isNativeHomeSectionHidden, resolveHomeSectionOrder, resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
+import type { HomePageContentConfig } from "../../../shared/presentation";
+import { StudioNativeErrorPreview } from "./StudioErrorLayouts";
+import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { getNativeEditorialLayoutAnchor, resolveNativeEditorialLayout, type NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { StudioShellControls } from "./StudioShellControls";
 import { StudioInspectors } from "./StudioInspectors";
@@ -89,6 +107,130 @@ const ORIGINAL_PAGE_NAMES = {
 type OriginalPage = keyof typeof ORIGINAL_PAGE_NAMES;
 export type StudioHistoryRoute = "history" | "history_detail";
 export type StudioHistoryFrame = { width: ResponsivePreviewWidth; scale?: "fit" | "actual"; motion?: "system" | "reduce"; height?: number };
+
+function StudioNativeComparison({
+  viewport,
+  baselineLabel,
+  pageLabel,
+  baseline,
+  draft,
+}: {
+  viewport: StudioHistoryFrame;
+  baselineLabel: string;
+  pageLabel: string;
+  baseline: ReactNode;
+  draft: ReactNode;
+}) {
+  const host = useRef<HTMLElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(1280);
+  const fluid = viewport.width === "fluid";
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element || !fluid) return;
+    const measure = () => {
+      if (element.clientWidth > 0) setCanvasWidth(element.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fluid]);
+
+  // Measure the shared canvas once. Each pane scales the same CSS viewport to fit its own box.
+  const sharedWidth = fluid ? canvasWidth : viewport.width;
+  return (
+    <section ref={host} aria-label={pageLabel + " comparison"} className="min-w-0">
+      <p className="mb-2 text-xs text-muted-foreground">Both previews use a {sharedWidth} px viewport.</p>
+      <div className="grid min-w-0 gap-2 md:grid-cols-2">
+        {[
+          { key: "Baseline", label: baselineLabel, body: baseline, headingColor: "text-zinc-400" },
+          { key: "Draft", label: "Working Draft", body: draft, headingColor: "text-amber-300" },
+        ].map(pane => (
+          <div key={pane.key} aria-label={pane.key + " " + pageLabel} className="min-w-0 overflow-hidden rounded-lg border border-border bg-background">
+            <h3 className={"border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider " + pane.headingColor}>
+              {pane.label}
+            </h3>
+            <ResponsivePreview title={pane.label + " " + pageLabel} width={sharedWidth}
+              height={viewport.height} scaleMode={fluid ? "fit" : viewport.scale} motion={viewport.motion} isolated>
+              <div className="min-h-[640px] bg-background text-foreground">{pane.body}</div>
+            </ResponsivePreview>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function useScrollablePanel<T extends HTMLElement>() {
+  const host = useRef<T>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+
+  useEffect(() => {
+    const panel = host.current;
+    const content = body.current;
+    if (!panel || !content) return;
+    const measure = () => {
+      setScrollable(getComputedStyle(panel).overflowY === "auto" && panel.scrollHeight > panel.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
+  return { host, body, scrollable };
+}
+
+/** Narrow and very short layouts use regular page scrolling. */
+function WorkspaceSidePanel({ label, children }: { label: string; children: ReactNode }) {
+  const { host, body, scrollable } = useScrollablePanel<HTMLElement>();
+  return (
+    <aside
+      ref={host}
+      aria-label={label}
+      tabIndex={scrollable ? 0 : undefined}
+      className="min-w-0 scroll-mt-20 scroll-py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(min-height:440px)]:@[62rem]/studio:pr-1 [@media(min-height:440px)]:@[62rem]/studio:sticky [@media(min-height:440px)]:@[62rem]/studio:top-[4.5rem] [@media(min-height:440px)]:@[62rem]/studio:max-h-[var(--studio-rail-height,calc(100dvh-5.25rem))] [@media(min-height:440px)]:@[62rem]/studio:overflow-y-auto [@media(min-height:440px)]:@[62rem]/studio:overscroll-y-contain thin-scrollbar"
+    >
+      <div ref={body} className="flex min-w-0 flex-col gap-2">{children}</div>
+    </aside>
+  );
+}
+
+/** Native comparison frames own the vertical scroll; inline graph panes do not have a frame. */
+function WorkspaceComparisonPane({ label, draft, framed, children }: {
+  label: string; draft?: boolean; framed: boolean; children: ReactNode;
+}) {
+  const { host, body, scrollable } = useScrollablePanel<HTMLElement>();
+  return (
+    <section
+      ref={host}
+      aria-label={label}
+      tabIndex={scrollable ? 0 : undefined}
+      className={"min-w-0 rounded-lg border border-border bg-[#09090B] thin-scrollbar " +
+        (framed ? "" : "[@media(min-height:440px)]:@[62rem]/studio:max-h-[calc(100dvh-5.25rem)] [@media(min-height:440px)]:@[62rem]/studio:overflow-y-auto overscroll-y-contain scroll-py-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
+    >
+      <div ref={body} className="min-w-0">
+        <h3 className={"border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider " +
+          (draft ? "text-amber-300 " : "text-zinc-400 ") + (framed ? "" : "sticky top-0 z-10")}>
+          {label}
+        </h3>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 const historyPackageId = (id: string | undefined | null) => id && /^\d{1,64}$/.test(id) ? id : undefined;
 type FeaturesReferenceSection = "metadata_demo" | "galleries" | "widget_showcase" | "archive_showcase";
 const FEATURES_REFERENCE_OPTIONS = {
@@ -97,16 +239,6 @@ const FEATURES_REFERENCE_OPTIONS = {
 } as const;
 const isOriginalPage = (value: string | undefined): value is OriginalPage =>
   Boolean(value && Object.hasOwn(ORIGINAL_PAGE_NAMES, value));
-
-interface RecoveryPayload {
-  baseRevision?: number;
-  routeId: string;
-  undo: CommandHistoryEntry[];
-  redo: CommandHistoryEntry[];
-  documentRevision: number;
-  savedAt: number;
-  graph: SiteGraphDocument;
-}
 
 function defaultPropsForKind(kind: SemanticElementKind): {
   name: string;
@@ -130,6 +262,8 @@ function defaultPropsForKind(kind: SemanticElementKind): {
       return { name: "Vertical Stack", props: {} };
     case "grid":
       return { name: "Responsive Grid", props: { columns: 2 } };
+    case "divider":
+      return { name: "Divider", props: {} };
     case "heading":
       return { name: "Heading", headingLevel: 2, props: { text: "New Section Title" } };
     case "text":
@@ -189,9 +323,31 @@ function defaultPropsForKind(kind: SemanticElementKind): {
   }
 }
 
+function previewNeedsReleaseCatalog(graph: SiteGraphDocument, doc: PageGraphDocument | undefined): boolean {
+  const seen = new Set<string>();
+  function inspect(nodes: Record<string, GraphNode>): boolean {
+    for (const node of Object.values(nodes)) {
+      if (node.binding?.providerId === "releases" || (node.kind === "collection" && !node.binding)) return true;
+      const ref = node.definitionRef;
+      if (!ref) continue;
+      const key = ref.definitionId + ":" + ref.version;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = graph.definitions[ref.definitionId];
+      const definition = entry?.version === ref.version ? entry : entry?.versions?.[ref.version];
+      if (definition && inspect(definition.nodes)) return true;
+    }
+    return false;
+  }
+  return doc ? inspect(doc.nodes) : false;
+}
+
 export function StudioWorkspace({
   accountId,
   serverRevision,
+  baseServerRevision,
+  onRestoreGraph,
+  saveBlocked = false,
   publishedGraph,
   savedGraph,
   featureExampleData,
@@ -199,6 +355,8 @@ export function StudioWorkspace({
   legacyCustomPage,
   nativeCustomPreview,
   nativeHistoryPreview,
+  nativeHomePage,
+  onPreviewReadTarget,
   onOpenPageFields,
   hasPublishedBaseline,
   workingGraph,
@@ -212,6 +370,9 @@ export function StudioWorkspace({
 }: {
   accountId?: string;
   serverRevision?: number;
+  baseServerRevision?: number;
+  saveBlocked?: boolean;
+  onRestoreGraph?: (graph: SiteGraphDocument, baseRevision: number | undefined) => void;
   publishedGraph: SiteGraphDocument;
   savedGraph: SiteGraphDocument;
   featureExampleData?: (source: "saved" | "active") => StudioFeatureExampleData;
@@ -221,6 +382,8 @@ export function StudioWorkspace({
     frame: StudioHistoryFrame; working?: boolean; selectedNodeId?: string | null; onSelectNode?: (id: string) => void }) => React.ReactNode;
   nativeHistoryPreview?: (params: { route: StudioHistoryRoute; source: "active" | "saved"; audience: AudienceRole;
     packageId?: string; graph: SiteGraphDocument; frame: StudioHistoryFrame }) => React.ReactNode;
+  nativeHomePage?: HomePageContentConfig;
+  onPreviewReadTarget?: (target: { id: string; path: string; builtInKey: RouteManifestEntry["builtInKey"]; releaseCatalog: boolean; publicCustom: boolean; workingDraft: boolean }) => void;
   onOpenPageFields?: (page: OriginalPage) => void;
   hasPublishedBaseline: boolean;
   workingGraph: SiteGraphDocument;
@@ -232,28 +395,80 @@ export function StudioWorkspace({
   onChangeGraph: (next: SiteGraphDocument) => void;
   onSaveDraft: (graph: SiteGraphDocument) => void;
 }) {
-  const recoveryKey = accountId ? "ef-studio-recovery-v3:" + accountId : null;
+  const [recoverySessionId] = useState(() => crypto.randomUUID());
+  const preferencesKey = accountId && standalonePreviewId === null && !initialFocusHero
+    ? "ef-studio-view-v1:" + accountId : null;
+  const [preferences] = useState(() => {
+    try { return preferencesKey ? parseWorkspacePreferences(window.localStorage.getItem(preferencesKey)) : emptyWorkspacePreferences(); }
+    catch { return emptyWorkspacePreferences(); }
+  });
+  const preferencesRef = useRef(preferences);
+  const [disclosures, setDisclosures] = useState(preferences.disclosures);
+  const [sandboxDisclosures, setSandboxDisclosures] = useState(preferences.disclosures);
+  useEffect(() => {
+    if (workingGraph.isSyntheticSandbox) setSandboxDisclosures(preferencesRef.current.disclosures);
+  }, [workingGraph.isSyntheticSandbox]);
+  function onDisclosure(id: StudioDisclosureId, open: boolean) {
+    if (workingGraph.isSyntheticSandbox) {
+      setSandboxDisclosures(previous => ({ ...previous, [id]: open }));
+      return;
+    }
+    const updated = updateWorkspaceDisclosure(preferencesRef.current, id, open);
+    preferencesRef.current = updated;
+    setDisclosures(updated.disclosures);
+    if (!preferencesKey) return;
+    try { window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(updated)); }
+    catch { /* Browser storage is optional. */ }
+  }
+  const [rails, setRails] = useState(preferences.rails);
+  const [sandboxRails, setSandboxRails] = useState(preferences.rails);
+  useEffect(() => {
+    if (workingGraph.isSyntheticSandbox) setSandboxRails(preferencesRef.current.rails);
+  }, [workingGraph.isSyntheticSandbox]);
+  const activeRails = workingGraph.isSyntheticSandbox ? sandboxRails : rails;
+  function changeRail(id: StudioRailId, patch: StudioRailPreference) {
+    if (workingGraph.isSyntheticSandbox) {
+      setSandboxRails(previous => updateWorkspaceRail({ ...emptyWorkspacePreferences(), rails: previous }, id, patch).rails);
+      return;
+    }
+    const updated = updateWorkspaceRail(preferencesRef.current, id, patch);
+    preferencesRef.current = updated;
+    setRails(updated.rails);
+    if (!preferencesKey) return;
+    try { window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(updated)); }
+    catch { /* Browser storage is optional. */ }
+  }
+  const railWidth = (id: StudioRailId) => activeRails?.[id]?.collapsed ? "8rem"
+    : (activeRails?.[id]?.width ?? studioRailLimits[id].initial) + "px";
+  const railStyle = {
+    "--studio-outline-width": railWidth("outline"), "--studio-inspector-width": railWidth("inspector"),
+  } as CSSProperties;
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
     if (standalonePreviewId !== null) return Object.hasOwn(workingGraph.routes, standalonePreviewId) ? standalonePreviewId : "";
     if (!initialFocusHero && typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname)) {
       const requested = new URLSearchParams(window.location.search).get("studioRoute");
       if (requested && Object.hasOwn(workingGraph.routes, requested)) return requested;
     }
+    if (preferences.lastRoute && Object.hasOwn(workingGraph.routes, preferences.lastRoute) && !initialFocusHero &&
+        !workingGraph.routes[preferences.lastRoute].isSyntheticFixture) return preferences.lastRoute;
     if (workingGraph.routes["route-home"]) return "route-home";
     return Object.keys(workingGraph.routes)[0] || "route-home";
   });
+  const initialDocumentId = workingGraph.routes[activeRouteId]?.documentId;
+  const initialRoutePreference = workspaceRoutePreference(preferences, activeRouteId, initialDocumentId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() => {
     if (initialFocusHero && workingGraph.documents["doc-home"]?.nodes["home-hero"]) {
       return "home-hero";
     }
-    return null;
+    return initialDocumentId ? restoreWorkspaceSelection(workingGraph.documents[initialDocumentId], initialRoutePreference?.selection) : null;
   });
   const [bookmarkedNodeIds, setBookmarkedNodeIds] = useState<string[]>(["home-hero"]);
   const [undoStack, setUndoStack] = useState<CommandHistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<CommandHistoryEntry[]>([]);
+  const [historyStatus, setHistoryStatus] = useState<{ id: number; message: string } | null>(null);
   const [clipboardNodes, setClipboardNodes] = useState<GraphNode[]>([]);
 
-  const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>("desktop");
+  const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>(initialRoutePreference?.breakpoint ?? "desktop");
   const [comparePane, setComparePane] = useState(false);
   const [showHomeComposition, setShowHomeComposition] = useState(false);
   const [showChangelogComposition, setShowChangelogComposition] = useState(false);
@@ -276,42 +491,72 @@ export function StudioWorkspace({
   >(null);
 
   const [finderOpen, setFinderOpen] = useState(false);
+  const finderButton = useRef<HTMLButtonElement>(null);
+  const finderOpener = useRef<HTMLElement | null>(null);
+  const openFinder = useCallback((opener: HTMLElement) => {
+    finderOpener.current = opener;
+    setFinderOpen(true);
+  }, []);
+  const restoreFinderFocus = useCallback((event: Event) => {
+    event.preventDefault();
+    const opener = finderOpener.current;
+    const fallback = finderButton.current;
+    finderOpener.current = null;
+    const target = opener?.isConnected && opener.getClientRects().length && !opener.matches(':disabled') ? opener : fallback;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const bounds = target.getBoundingClientRect();
+    const parentPanel = target.closest("aside[aria-label]");
+    const panelBounds = parentPanel?.getBoundingClientRect();
+    if (bounds.top < Math.max(64, panelBounds?.top ?? 0) ||
+        bounds.bottom > Math.min(window.innerHeight, panelBounds?.bottom ?? window.innerHeight)) {
+      target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    }
+  }, []);
   const [routesModalOpen, setRoutesModalOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
 
-  const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null} | null>(null);
+  const preSandboxHistory = useRef<{undo: CommandHistoryEntry[]; redo: CommandHistoryEntry[]; route: string; selected: string | null;
+    view: Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale"> } | null>(null);
   const preSandboxGraphRef = useRef<SiteGraphDocument | null>(null);
-  const [localRecovery, setLocalRecovery] = useState<RecoveryPayload | null>(() => {
+  const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
+  const [selectedRecoveryKey, setSelectedRecoveryKey] = useState<string | null>(null);
+  const refreshRecovery = useCallback(() => {
     try {
-      if (!recoveryKey) return null;
-      const raw = window.localStorage.getItem(recoveryKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as RecoveryPayload;
-      if (
-        parsed &&
-        parsed.graph &&
-        !parsed.graph.isSyntheticSandbox &&
-        parsed.graph.routes[parsed.routeId] &&
-        parsed.graph.documentRevision === parsed.documentRevision &&
-        Number.isSafeInteger(parsed.documentRevision) &&
-        Array.isArray(parsed.undo) && Array.isArray(parsed.redo) &&
-        [parsed.graph, ...[...parsed.undo, ...parsed.redo].flatMap(e => [e.beforeGraph, e.afterGraph])].every(g =>
-          g && !g.isSyntheticSandbox && !validateSiteGraph(g).some(i => i.severity === "error"))
-      ) {
-        return parsed;
-      }
+      const entries = accountId ? listStudioRecovery(window.localStorage, accountId) : [];
+      setRecoveryEntries(entries);
+      // Keep the selected backup stable even when another tab writes a newer snapshot.
+      setSelectedRecoveryKey(key => entries.some(entry => entry.key === key) ? key : entries[0]?.key ?? null);
     } catch {
-      // Ignore storage parsing errors cleanly
+      setRecoveryEntries([]);
+      setSelectedRecoveryKey(null);
     }
-    return null;
-  });
+  }, [accountId]);
+  useEffect(() => {
+    if (!sandboxModalOpen || !accountId) return;
+    refreshRecovery();
+    const listen = (event: StorageEvent) => {
+      if (event.storageArea === window.localStorage && (event.key === null ||
+          event.key.startsWith(recoveryPrefix(accountId)) || event.key === "ef-studio-recovery-v3:" + accountId))
+        refreshRecovery();
+    };
+    window.addEventListener("storage", listen);
+    return () => window.removeEventListener("storage", listen);
+  }, [sandboxModalOpen, accountId, refreshRecovery]);
+  const scopedRecoveryEntries = accountId ? recoveryEntries.filter(({ key }) =>
+    key.startsWith(recoveryPrefix(accountId)) || key === "ef-studio-recovery-v3:" + accountId) : [];
+  const selectedRecovery = scopedRecoveryEntries.find(entry => entry.key === selectedRecoveryKey) ?? scopedRecoveryEntries[0];
+  const localRecovery = selectedRecovery?.payload;
 
   // Sync route validity if graph resets or imports
   useEffect(() => {
     if (standalonePreviewId === null && !workingGraph.routes[activeRouteId]) {
       const firstId = Object.keys(workingGraph.routes)[0];
-      if (firstId) setActiveRouteId(firstId);
+      if (firstId) {
+        setActiveRouteId(firstId);
+        setSelectedNodeId(null);
+      }
     }
   }, [workingGraph.routes, activeRouteId, standalonePreviewId]);
 
@@ -329,15 +574,74 @@ export function StudioWorkspace({
   const errorKind = activePageKey === "error_not_found" ? "not_found"
     : activePageKey === "error_denied" ? "denied"
       : activePageKey === "error_unavailable" ? "unavailable" : undefined;
-  const errorAnchor = errorKind && activeDocument?.id === workingGraph.errorVariants[errorKind]?.documentId
+  const nativeErrorAvailable = Boolean(errorKind && activeDocument && activeDocument.id === workingGraph.errorVariants[errorKind]?.documentId && !workingGraph.isSyntheticSandbox);
+  const errorAnchor = errorKind && nativeErrorAvailable
     ? getNativeErrorLayoutAnchor(workingGraph, errorKind) : undefined;
   const [showErrorDocumentByRoute, setShowErrorDocumentByRoute] = useState<Record<string, boolean>>({});
-  const showNativeError = Boolean(errorAnchor && !showErrorDocumentByRoute[activeRouteId]);
+  const showNativeError = Boolean(nativeErrorAvailable && !showErrorDocumentByRoute[activeRouteId] && previewState === "default");
   const [detailId, setDetailId] = useState(() => typeof window === "undefined" ? ""
     : historyPackageId(new URLSearchParams(window.location.search).get("vehicle")) ?? "");
   const [enteredHistoryId, setEnteredHistoryId] = useState("");
-  const [previewScale, setPreviewScale] = useState<"fit" | "actual">("fit");
-  const [desktopWidth, setDesktopWidth] = useState<"fluid" | 1280>("fluid");
+  const [previewScale, setPreviewScale] = useState<"fit" | "actual">(initialRoutePreference?.scale ?? "fit");
+  const [desktopWidth, setDesktopWidth] = useState<"fluid" | 1280>(initialRoutePreference?.desktopWidth ?? "fluid");
+  function persistWorkspaceView(route: RouteManifestEntry, patch: Partial<StudioWorkspaceRoutePreference>) {
+    if (!preferencesKey || workingGraph.isSyntheticSandbox || route.isSyntheticFixture) return;
+    const previous = workspaceRoutePreference(preferencesRef.current, route.id, route.documentId);
+    const preference: StudioWorkspaceRoutePreference = {
+      ...defaultWorkspaceView, selection: [], ...previous, ...patch, documentId: route.documentId,
+    };
+    preferencesRef.current = updateWorkspacePreferences(preferencesRef.current, route.id, preference);
+    try {
+      window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(preferencesRef.current));
+    } catch {
+      // A private or full browser store must not prevent editing.
+    }
+  }
+  function selectWorkspaceNode(nodeId: string | null) {
+    setSelectedNodeId(nodeId);
+    if (!activeRoute || !activeDocument || previewState !== "default") return;
+    const trail = workspaceNodeTrail(activeDocument, nodeId);
+    if (!nodeId || restoreWorkspaceSelection(activeDocument, trail) === nodeId)
+      persistWorkspaceView(activeRoute, { selection: trail });
+  }
+  const restoreHistoryEntry = useRef(false);
+  function isWorkspaceHistoryLocation() {
+    return standalonePreviewId === null && !initialFocusHero && !workingGraph.isSyntheticSandbox &&
+      typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname) &&
+      !new URLSearchParams(window.location.search).has("savedPreview");
+  }
+  function openWorkspaceRoute(routeId: string, nodeId?: string, fromHistory = false) {
+    if (!Object.hasOwn(workingGraph.routes, routeId)) return;
+    const route = workingGraph.routes[routeId];
+    const doc = workingGraph.documents[route.documentId];
+    const remembered = workingGraph.isSyntheticSandbox ? undefined :
+      workspaceRoutePreference(preferencesRef.current, routeId, route.documentId);
+    const view = remembered ?? (fromHistory ? defaultWorkspaceView : { breakpoint, desktopWidth, scale: previewScale });
+    const selection = nodeId && doc ? workspaceNodeTrail(doc, nodeId) : remembered?.selection ?? [];
+    const fallback = restoreWorkspaceSelection(doc, selection);
+    if (!fromHistory && routeId !== activeRouteId && !route.isSyntheticFixture && isWorkspaceHistoryLocation()) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("studioRoute", routeId);
+      const vehicle = route.builtInKey === "history_detail" ? historyPackageId(detailId) : null;
+      if (vehicle) url.searchParams.set("vehicle", vehicle);
+      else url.searchParams.delete("vehicle");
+      if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
+    }
+    setActiveRouteId(routeId);
+    setSelectedNodeId(nodeId && doc && Object.hasOwn(doc.nodes, nodeId) ? nodeId : fallback);
+    setBreakpoint(view.breakpoint);
+    setDesktopWidth(view.desktopWidth);
+    setPreviewScale(view.scale);
+    if (!fromHistory) persistWorkspaceView(route, { ...view, selection: fallback && doc ? workspaceNodeTrail(doc, fallback) : [] });
+  }
+  function changeWorkspaceView(patch: Partial<Pick<StudioWorkspaceRoutePreference, "breakpoint" | "desktopWidth" | "scale">>) {
+    if (patch.breakpoint) setBreakpoint(patch.breakpoint);
+    if (patch.desktopWidth) setDesktopWidth(patch.desktopWidth);
+    if (patch.scale) setPreviewScale(patch.scale);
+    if (activeRoute) persistWorkspaceView(activeRoute, {
+      breakpoint, desktopWidth, scale: previewScale, ...patch,
+    });
+  }
   const [reducePreviewMotion, setReducePreviewMotion] = useState(false);
   const [simulateServerContext, setSimulateServerContext] = useState(false);
   const [compareSaved, setCompareSaved] = useState(false);
@@ -346,6 +650,28 @@ export function StudioWorkspace({
   const baseline = useSaved ? savedGraph : publishedGraph;
   const baselineRoute = baseline.routes[activeRouteId];
   const activePublishedDocument = baselineRoute ? baseline.documents[baselineRoute.documentId] : undefined;
+  const readTargetId = workingGraph.isSyntheticSandbox ? "" : activeRoute?.id ?? "";
+  const readTargetPath = activeRoute?.path ?? "";
+  const readBuiltInKey = activeRoute?.builtInKey;
+  const nativeHistoryRoute = readBuiltInKey === "history" || readBuiltInKey === "history_detail" ? readBuiltInKey : undefined;
+  const showNativeHistory = Boolean(nativeHistoryRoute && nativeHistoryPreview && activeRoute && !workingGraph.isSyntheticSandbox &&
+    !showHistoryComposition && previewState === "default" && hasAudienceAccess(previewAudience, activeRoute.minAudience));
+  const isPublicCustomRead = (route: RouteManifestEntry | undefined) =>
+    Boolean(route?.enabled && !route.builtInKey && route.minAudience === "anonymous" && !route.isSyntheticFixture);
+  const readPublicCustom = isPublicCustomRead(activeRoute) || (comparePane && isPublicCustomRead(baselineRoute));
+  const workingNeedsCatalog = useMemo(() => previewNeedsReleaseCatalog(workingGraph, activeDocument), [workingGraph, activeDocument]);
+  const baselineNeedsCatalog = useMemo(() => comparePane && previewNeedsReleaseCatalog(baseline, activePublishedDocument), [comparePane, baseline, activePublishedDocument]);
+  const workingReleaseRead = activeRoute?.enabled && hasAudienceAccess(previewAudience, activeRoute.minAudience) &&
+    workingNeedsCatalog;
+  const compareReleaseRead = comparePane && baselineRoute?.enabled && hasAudienceAccess(previewAudience, baselineRoute.minAudience) &&
+    baselineNeedsCatalog;
+  // Native History owns its gated archive/detail reader; only the graph composition uses the public catalog.
+  const readsReleaseCatalog = Boolean(!showNativeHistory &&
+    (readBuiltInKey !== "home" || showHomeComposition || previewState !== "default") &&
+    (workingReleaseRead || compareReleaseRead));
+  useEffect(() => {
+    onPreviewReadTarget?.({ id:readTargetId, path:readTargetPath, builtInKey:readBuiltInKey, publicCustom:readPublicCustom, releaseCatalog:readsReleaseCatalog, workingDraft:dirty });
+  }, [onPreviewReadTarget, readTargetId, readTargetPath, readBuiltInKey, readPublicCustom, readsReleaseCatalog, dirty]);
   const selectedNode =
     activeDocument && selectedNodeId ? activeDocument.nodes[selectedNodeId] : undefined;
   const selectionTrail: GraphNode[] = [];
@@ -381,8 +707,7 @@ export function StudioWorkspace({
       audience: previewAudience,
       state: previewState,
       listings: listings.map(record => ({ ...record })),
-      allowPublicReleaseCollections: Object.values(activeDocument?.nodes ?? {}).some(node =>
-        node.binding?.providerId === "releases" || (node.kind === "collection" && !node.binding)),
+      allowPublicReleaseCollections: workingNeedsCatalog,
       detailId,
       simulateServerContext,
       sandboxRecords: workingGraph.isSyntheticSandbox ? sandboxRecords ?? undefined : undefined,
@@ -394,15 +719,35 @@ export function StudioWorkspace({
     !workingGraph.isSyntheticSandbox && previewState === "default";
   const showNativeFeatures = builtInKey === "features" && !showFeaturesComposition && !workingGraph.isSyntheticSandbox &&
     previewAudience === "anonymous" && previewState === "default" && hasAudienceAccess("anonymous", activeRoute.minAudience);
-  const nativeHistoryRoute = builtInKey === "history" || builtInKey === "history_detail" ? builtInKey : undefined;
-  const showNativeHistory = Boolean(nativeHistoryRoute && nativeHistoryPreview && activeRoute && !workingGraph.isSyntheticSandbox &&
-    !showHistoryComposition && previewState === "default" && hasAudienceAccess(previewAudience, activeRoute.minAudience));
   const savedPreviewPackage = standalonePreviewId !== null && typeof window !== "undefined"
     ? new URLSearchParams(window.location.search).get("vehicle") : null;
   const historyId = savedPreviewPackage === null
     ? historyPackageId(detailId) ?? historyPackageId(detailRecord?.id)
     : historyPackageId(savedPreviewPackage);
   useEffect(() => {
+    if (!isWorkspaceHistoryLocation()) return;
+    function onPopState() {
+      if (!isWorkspaceHistoryLocation()) return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") === "sections") return;
+      const target = params.get("studioRoute");
+      if (!target || !Object.hasOwn(workingGraph.routes, target) || workingGraph.routes[target].isSyntheticFixture) return;
+      const vehicle = workingGraph.routes[target].builtInKey === "history_detail"
+        ? historyPackageId(params.get("vehicle")) ?? "" : "";
+      if (activeRouteId !== target || detailId !== vehicle) restoreHistoryEntry.current = true;
+      if (activeRouteId !== target) openWorkspaceRoute(target, undefined, true);
+      setDetailId(vehicle);
+      setEnteredHistoryId("");
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  });
+
+  useEffect(() => {
+    if (restoreHistoryEntry.current) {
+      restoreHistoryEntry.current = false;
+      return;
+    }
     if (standalonePreviewId !== null || initialFocusHero || !activeRoute || workingGraph.isSyntheticSandbox ||
         typeof window === "undefined" || !/^\/admin\/pages\/?$/.test(window.location.pathname)) return;
     const url = new URL(window.location.href);
@@ -451,6 +796,8 @@ export function StudioWorkspace({
       : null;
   const hasOriginalReference = Boolean(originalPage || originalCustom);
   const legacyComparison = hasOriginalReference && Boolean(legacyComparisonByRoute[activeRouteId]);
+  const framedComparison = Boolean(showNativeFeatures || showNativeHistory || showNativeChangelog || showNativeEditorial || showNativeCustom);
+  const framedLegacyComparison = legacyComparison && (originalPage === "features" || Boolean(editorialPage));
   const originalPageName = originalPage ? ORIGINAL_PAGE_NAMES[originalPage] : "";
   const supportsSavedPreview = Boolean(activeRoute && activeDocument && !workingGraph.isSyntheticSandbox &&
     ((nativeChangelog && activeRoute.minAudience === "member") ||
@@ -464,17 +811,21 @@ export function StudioWorkspace({
   const warningCount = validationIssues.filter((i) => i.severity === "warning").length;
 
   const persistLocalBackup = useCallback((graph: SiteGraphDocument, undo: CommandHistoryEntry[], redo: CommandHistoryEntry[]) => {
-    if (!recoveryKey || graph.isSyntheticSandbox) return;
+    if (!accountId || standalonePreviewId || graph.isSyntheticSandbox) return;
     // Keep the newest operations within the browser's storage quota.
     for (const depth of [8, 4, 2, 1, 0]) {
       const payload: RecoveryPayload = {
-        routeId: activeRouteId, baseRevision: serverRevision,
+        routeId: activeRouteId, baseRevision: onRestoreGraph ? baseServerRevision : serverRevision,
         documentRevision: graph.documentRevision, savedAt: Date.now(), graph,
         undo: depth ? undo.slice(-depth) : [], redo: depth ? redo.slice(-depth) : [],
       };
       try {
-        window.localStorage.setItem(recoveryKey, JSON.stringify(payload));
-        setLocalRecovery(payload);
+        const result = saveStudioRecovery(window.localStorage, accountId, recoverySessionId, payload);
+        if (result === "limit") {
+          toast.error("Recovery storage is full. Save your draft or discard a specific backup in Draft Recovery.");
+          return;
+        }
+        if (sandboxModalOpen) refreshRecovery();
         if (!depth) toast.warning("Only the current draft fits in local storage.");
         return;
       } catch {
@@ -482,7 +833,7 @@ export function StudioWorkspace({
       }
     }
     toast.error("Local recovery unavailable. Save a draft before leaving.");
-  }, [recoveryKey, activeRouteId, serverRevision]);
+  }, [accountId, standalonePreviewId, recoverySessionId, activeRouteId, baseServerRevision, serverRevision, onRestoreGraph, sandboxModalOpen, refreshRecovery]);
 
   const applyCommand = useCallback(
     (result: CommandResult, customNotice?: string) => {
@@ -535,6 +886,7 @@ export function StudioWorkspace({
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedBefore);
+    setHistoryStatus(previous => ({ id: (previous?.id ?? 0) + 1, message: `Undid: ${entry.label}` }));
     persistLocalBackup(entry.beforeGraph, undoStack.slice(0, -1), [...redoStack, entry]);
     onChangeGraph(entry.beforeGraph);
   }, [undoStack, redoStack, onChangeGraph, persistLocalBackup]);
@@ -545,53 +897,80 @@ export function StudioWorkspace({
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, entry]);
     setSelectedNodeId(entry.selectedAfter);
+    setHistoryStatus(previous => ({ id: (previous?.id ?? 0) + 1, message: `Redid: ${entry.label}` }));
     persistLocalBackup(entry.afterGraph, [...undoStack, entry], redoStack.slice(0, -1));
     onChangeGraph(entry.afterGraph);
   }, [redoStack, undoStack, onChangeGraph, persistLocalBackup]);
 
-  // Global Studio keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"]')) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      const target = e.target as HTMLElement | null;
-      const isEditableTarget = Boolean(
-        target &&
-          (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable),
-      );
-      if (e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setFinderOpen((open) => !open);
-      } else if (e.key.toLowerCase() === "z" && !e.shiftKey) {
-        if (isEditableTarget) return;
-        e.preventDefault();
-        handleUndo();
-      } else if ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y") {
-        if (isEditableTarget) return;
-        e.preventDefault();
-        handleRedo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo]);
+  // React portal events may cross an iframe or dialog even though DOM focus does not.
+  // Only the editor's own non-text controls may consume workspace shortcuts.
+  const handleWorkspaceShortcut = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
+        target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="dialog"], iframe') ||
+        target.isContentEditable || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        event.defaultPrevented || event.repeat || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+    const key = event.key.toLowerCase();
+    if (key === "k" && !event.shiftKey) {
+      event.preventDefault();
+      openFinder(target);
+    } else if (key === "z" && !event.shiftKey && undoStack.length > 0) {
+      event.preventDefault();
+      handleUndo();
+    } else if (((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) && redoStack.length > 0) {
+      event.preventDefault();
+      handleRedo();
+    }
+  };
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
+  const compareNativeHomeOrError = comparePane && Boolean(activePublishedDocument) && (
+    showNativeHome || (showNativeError && Boolean(errorKind))
+  );
   const nativeCanvas = !candidateGraph && (showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
-  const experimentalCanvas = Boolean((builtInKey || nativeCustom) && !nativeCanvas && !candidateGraph && !workingGraph.isSyntheticSandbox);
   const canReturnToNative = Boolean(builtInKey === "home" || builtInKey === "features" || nativeHistoryRoute ||
-    nativeChangelog || editorialPage || errorAnchor || nativeCustom);
-  const returnToNative = () => {
+    nativeChangelog || editorialPage || nativeErrorAvailable || nativeCustom);
+  const previewMode = resolveStudioPreviewMode({
+    componentComparison: Boolean(candidateGraph), sandbox: Boolean(workingGraph.isSyntheticSandbox),
+    native: nativeCanvas, nativeAvailable: canReturnToNative, builtIn: Boolean(builtInKey),
+    explicitComposition: (builtInKey === "home" && showHomeComposition) ||
+      (builtInKey === "features" && showFeaturesComposition) ||
+      (Boolean(nativeHistoryRoute) && showHistoryComposition) ||
+      (builtInKey === "changelog" && showChangelogComposition) ||
+      Boolean(editorialPage && editorialCompositionByRoute[activeRouteId]) ||
+      Boolean(nativeErrorAvailable && showErrorDocumentByRoute[activeRouteId]),
+    runtimeState: previewState,
+  });
+  const previewModeLabel = {
+    component: "Component comparison", sandbox: "Sandbox", native: "Native preview",
+    simulation: "Simulated preview", experimental: "Experimental composition",
+    composition: "Studio composition", custom: "Custom layout",
+  }[previewMode];
+  const compositionWarning = previewMode === "experimental" || previewMode === "composition" || previewMode === "simulation";
+  const resetPreviewMode = useCallback(() => {
     setShowHomeComposition(false);
     setShowFeaturesComposition(false);
     setShowHistoryComposition(false);
     setShowChangelogComposition(false);
-    setEditorialCompositionByRoute(current => ({ ...current, [activeRouteId]: false }));
-    setShowErrorDocumentByRoute(current => ({ ...current, [activeRouteId]: false }));
+    setEditorialCompositionByRoute({});
+    setShowErrorDocumentByRoute({});
     setPreviewState("default");
+    setSimulatedNowMs(undefined);
+    setSimulateServerContext(false);
+  }, []);
+  const previewRoute = useRef({ id: activeRouteId, sandbox: Boolean(workingGraph.isSyntheticSandbox) });
+  useEffect(() => {
+    const sandbox = Boolean(workingGraph.isSyntheticSandbox);
+    if (previewRoute.current.id === activeRouteId && previewRoute.current.sandbox === sandbox) return;
+    previewRoute.current = { id: activeRouteId, sandbox };
+    resetPreviewMode();
+    // Keep compatible role and framing preferences. This does not touch draft/history.
+    if (editorialPage || builtInKey === "features" || nativeCustom) setPreviewAudience("anonymous");
+  }, [activeRouteId, workingGraph.isSyntheticSandbox, resetPreviewMode, editorialPage, builtInKey, nativeCustom]);
+  const returnToNative = () => {
+    resetPreviewMode();
     if (editorialPage || builtInKey === "features" || nativeCustom || (activeRoute && !hasAudienceAccess(previewAudience, activeRoute.minAudience)))
       setPreviewAudience("anonymous");
   };
@@ -606,13 +985,56 @@ export function StudioWorkspace({
   const renderCustom = (route: RouteManifestEntry, source: "active" | "saved", graph: SiteGraphDocument,
     dimensions: StudioHistoryFrame, working = false) => nativeCustomPreview?.({
       route, source, graph, frame: dimensions, working,
-      ...(working ? { selectedNodeId, onSelectNode: setSelectedNodeId } : {}),
+      ...(working ? { selectedNodeId, onSelectNode: selectWorkspaceNode } : {}),
     });
+
+  const workspaceGrid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const grid = workspaceGrid.current;
+    if (!grid) return;
+    let pending = 0;
+    const measure = () => {
+      pending = 0;
+      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const top = Math.max(4.5 * rootFont, grid.getBoundingClientRect().top);
+      const next = Math.max(180, Math.floor(window.innerHeight - top - 0.75 * rootFont)) + "px";
+      if (grid.style.getPropertyValue("--studio-rail-height") !== next)
+        grid.style.setProperty("--studio-rail-height", next);
+    };
+    const schedule = () => { if (!pending) pending = window.requestAnimationFrame(measure); };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
+    observer?.observe(grid);
+    if (grid.parentElement?.previousElementSibling) observer?.observe(grid.parentElement.previousElementSibling);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule);
+      if (pending) window.cancelAnimationFrame(pending);
+    };
+  }, [standalonePreviewId]);
+  const savedPreviewToolbar = useRef<HTMLElement>(null);
+  const [savedFrameHeight, setSavedFrameHeight] = useState(780);
+  useEffect(() => {
+    const toolbar = savedPreviewToolbar.current;
+    if (standalonePreviewId === null || !toolbar) return;
+    const measure = () => setSavedFrameHeight(Math.max(1, Math.floor(window.innerHeight - toolbar.getBoundingClientRect().height)));
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(toolbar);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [standalonePreviewId]);
 
   if (standalonePreviewId !== null) {
     return (
       <div className="min-h-dvh min-w-0 bg-background text-foreground">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-sm">
+        <header ref={savedPreviewToolbar} className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-sm">
           <div><strong>Saved draft preview</strong> <span className="text-muted-foreground">· Private, read only</span></div>
           <div className="flex gap-3">
             {livePath && <a className="underline" href={livePath} target="_blank" rel="noopener noreferrer">Open live page</a>}
@@ -626,21 +1048,21 @@ export function StudioWorkspace({
           No saved preview is available for this page.
         </main> : nativeHistoryRoute ? (
           renderHistory("saved", workingGraph, "anonymous",
-            { width: "fluid", height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { width: "fluid", height: savedFrameHeight })
         ) : nativeChangelog ? (
           legacyPage("changelog", "saved", "member", undefined, "fluid", undefined, workingGraph,
-            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { height: savedFrameHeight })
         ) : nativeCustom ? (
           renderCustom(activeRoute, "saved", workingGraph, { width: "fluid",
-            height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            height: savedFrameHeight })
         ) : builtInKey === "features" || editorialPage ? (
           legacyPage(editorialPage ?? "features", "saved", "anonymous", undefined, "fluid", editorialDraft || undefined, workingGraph,
-            { height: typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56) })
+            { height: savedFrameHeight })
         ) : (
-          <ResponsivePreview width="fluid" height={typeof window === "undefined" ? 780 : Math.max(420, window.innerHeight - 56)} isolated>
+          <ResponsivePreview width="fluid" height={savedFrameHeight} isolated>
             <div className="min-w-0" inert={builtInKey !== "home"}>
               {builtInKey === "home" ? legacyPage("home", "saved", "anonymous", undefined, "fluid", undefined, workingGraph)
-                : errorKind ? <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                : errorKind ? <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
                 : <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
                     renderShellChrome audience="anonymous" previewMode />}
             </div>
@@ -651,7 +1073,7 @@ export function StudioWorkspace({
   }
 
   return (
-    <div className="ef-studio-chrome space-y-3 rounded-xl border border-border bg-[#09090B] p-3 text-[#FAFAFA]">
+    <div onKeyDown={handleWorkspaceShortcut} className="ef-studio-chrome space-y-3 rounded-xl border border-border bg-[#09090B] p-3 text-[#FAFAFA]">
       {/* Synthetic Sandbox Isolation Banner */}
       {workingGraph.isSyntheticSandbox && (
         <div
@@ -678,7 +1100,12 @@ export function StudioWorkspace({
               setUndoStack(previous?.undo ?? []);
               setRedoStack(previous?.redo ?? []);
               setSelectedNodeId(previous?.selected ?? null);
-              if (previous) setActiveRouteId(previous.route);
+              if (previous) {
+                setActiveRouteId(previous.route);
+                setBreakpoint(previous.view.breakpoint);
+                setDesktopWidth(previous.view.desktopWidth);
+                setPreviewScale(previous.view.scale);
+              }
               preSandboxHistory.current = null;
               onChangeGraph(restored);
               toast.info("Exited synthetic sandbox cleanly.");
@@ -689,19 +1116,23 @@ export function StudioWorkspace({
         </div>
       )}
 
+      <div role="status" aria-atomic="true" className="sr-only">
+        {historyStatus && <span key={historyStatus.id}>{historyStatus.message}</span>}
+      </div>
       {/* Top Studio Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-[#121215] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="Editing commands" className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 px-2 text-xs"
-            disabled={undoStack.length === 0}
+            className="h-7 px-2 text-xs aria-disabled:opacity-50"
+            aria-label={undoStack.length > 0 ? `Undo: ${undoStack[undoStack.length - 1].label}` : "Undo"}
+            aria-disabled={undoStack.length === 0}
             onClick={handleUndo}
             title={undoStack.length > 0 ? `Undo: ${undoStack[undoStack.length - 1].label}` : "Nothing to undo"}
           >
-            <Undo2 className="h-3.5 w-3.5" />
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden xl:inline max-w-[140px] truncate">
               {undoStack.length > 0 ? `Undo: ${undoStack[undoStack.length - 1].label}` : "Undo"}
             </span>
@@ -710,12 +1141,13 @@ export function StudioWorkspace({
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 px-2 text-xs"
-            disabled={redoStack.length === 0}
+            className="h-7 px-2 text-xs aria-disabled:opacity-50"
+            aria-label={redoStack.length > 0 ? `Redo: ${redoStack[redoStack.length - 1].label}` : "Redo"}
+            aria-disabled={redoStack.length === 0}
             onClick={handleRedo}
             title={redoStack.length > 0 ? `Redo: ${redoStack[redoStack.length - 1].label}` : "Nothing to redo"}
           >
-            <Redo2 className="h-3.5 w-3.5" />
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden xl:inline max-w-[140px] truncate">
               {redoStack.length > 0 ? `Redo: ${redoStack[redoStack.length - 1].label}` : "Redo"}
             </span>
@@ -728,7 +1160,9 @@ export function StudioWorkspace({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
-            onClick={() => setFinderOpen(true)}
+            ref={finderButton}
+            onClick={(event) => openFinder(event.currentTarget)}
+            aria-keyshortcuts="Control+K Meta+K"
             title="Quick Finder (Ctrl+K)"
           >
             <Command className="h-3.5 w-3.5" />
@@ -749,9 +1183,10 @@ export function StudioWorkspace({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
+            aria-label="Find and replace"
             onClick={() => setFindReplaceOpen(true)}
           >
-            <Replace className="h-3.5 w-3.5" />
+            <Replace className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Replace</span>
           </Button>
           <Button
@@ -799,7 +1234,7 @@ export function StudioWorkspace({
                 size="sm"
                 variant={breakpoint === bp ? "secondary" : "ghost"}
                 className="h-6 px-2 text-[11px]"
-                onClick={() => setBreakpoint(bp)}
+                onClick={() => changeWorkspaceView({ breakpoint: bp })}
                 aria-label={title}
                 aria-pressed={breakpoint === bp}
                 title={title}
@@ -825,7 +1260,7 @@ export function StudioWorkspace({
             type="button"
             size="sm"
             className="h-7 px-2.5 text-xs"
-            disabled={saving || !dirty || Boolean(workingGraph.isSyntheticSandbox) || errorCount > 0}
+            disabled={saving || saveBlocked || !dirty || Boolean(workingGraph.isSyntheticSandbox) || errorCount > 0}
             onClick={() => onSaveDraft(workingGraph)}
           >
             <Save className="h-3.5 w-3.5" />
@@ -836,9 +1271,10 @@ export function StudioWorkspace({
 
       {/* 3-Column Studio Workspace Grid */}
       <div className="@container/studio min-w-0">
-      <div data-studio-workspace-grid className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)_minmax(16rem,19rem)] @[90rem]/studio:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)_minmax(19rem,23rem)]">
+      <div ref={workspaceGrid} data-studio-workspace-grid style={railStyle} data-studio-rail-outline={activeRails?.outline?.collapsed ? "collapsed" : "expanded"} data-studio-rail-inspector={activeRails?.inspector?.collapsed ? "collapsed" : "expanded"} className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(0,var(--studio-outline-width))_minmax(0,1fr)_minmax(0,var(--studio-inspector-width))]">
         {/* Left Pane: Route & Outline Tree */}
-        <aside aria-label="Page outline" className="min-w-0 @[62rem]/studio:h-[680px]">
+        <WorkspaceSidePanel label="Page outline">
+          <StudioWorkspaceRail rail="outline" preference={activeRails?.outline} onChange={patch => changeRail("outline", patch)}>
           <StudioOutlineTree
             graph={workingGraph}
             activeRouteId={activeRouteId}
@@ -846,11 +1282,8 @@ export function StudioWorkspace({
             selectedNodeId={selectedNodeId}
             bookmarkedNodeIds={bookmarkedNodeIds}
             hasClipboard={clipboardNodes.length > 0}
-            onSelectRoute={(routeId) => {
-              setActiveRouteId(routeId);
-              setSelectedNodeId(null);
-            }}
-            onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+            onSelectRoute={openWorkspaceRoute}
+            onSelectNode={selectWorkspaceNode}
             onToggleBookmark={(nodeId) =>
               setBookmarkedNodeIds((prev) =>
                 prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId],
@@ -885,6 +1318,7 @@ export function StudioWorkspace({
             }}
             onInsertNode={(kind, targetParentId, slotName = "default") => {
               if (!activeDocument) return;
+              if (kind === "divider" && studioInsertScope(activeRoute, workingGraph.isSyntheticSandbox) !== "custom-visitor") return;
               const defaults = defaultPropsForKind(kind);
               const nodeId = `node-${kind}-${Date.now()}`;
               applyCommand(
@@ -992,13 +1426,15 @@ export function StudioWorkspace({
               setClipboardNodes(collected);
               toast.success(`Copied ${collected.length} element(s) to studio clipboard.`);
             }}
-            onPasteFragment={(targetParentId) => {
+            onPasteFragment={(selected) => {
               if (!activeDocument || clipboardNodes.length === 0) return;
               applyCommand(
                 pasteFragmentWithRemap(workingGraph, {
                   targetDocumentId: activeDocument.id,
                   fragmentNodes: clipboardNodes,
-                  targetParentId,
+                  targetParentId: selected.parentId,
+                  targetSlotName: selected.slotName,
+                  afterSiblingId: selected.id,
                   idPrefix: `paste-${Date.now()}`,
                 }),
               );
@@ -1036,7 +1472,8 @@ export function StudioWorkspace({
               );
             }}
           />
-        </aside>
+        </StudioWorkspaceRail>
+        </WorkspaceSidePanel>
         {/* Center Pane: Responsive Isolated Preview Stage */}
         <div className="min-w-0">
           <div className="rounded-xl border border-border bg-[#121215] p-2.5">
@@ -1045,9 +1482,8 @@ export function StudioWorkspace({
                 Previewing <strong className="font-mono text-zinc-100">{activeRoute?.path || "/"}</strong> ·{" "}
                 {previewAudience} · {previewState} ({previewWidth === "fluid" ? "fits canvas" : `${previewWidth}px`})
               </span>
-              {activeRoute && <Badge variant="outline" className={experimentalCanvas ? "border-amber-500/50 text-amber-200" : "text-zinc-200"}>
-                {candidateGraph ? "Component comparison" : workingGraph.isSyntheticSandbox ? "Sandbox"
-                  : nativeCanvas ? "Native preview" : experimentalCanvas ? "Experimental composition" : "Custom layout"}
+              {activeRoute && <Badge variant="outline" className={compositionWarning ? "border-amber-500/50 text-amber-200" : "text-zinc-200"}>
+                {previewModeLabel}
               </Badge>}
               {savedPreviewHref && <a href={savedPreviewHref} target="_blank" rel="noopener noreferrer"
                 className="rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
@@ -1062,14 +1498,15 @@ export function StudioWorkspace({
               )}
             </div>
 
-            {experimentalCanvas && (
+            {compositionWarning && (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                 <p role="status"><strong>Preview only.</strong> This model can look different from the live page.
-                  On built-in pages, only supported native fields affect what publishes.</p>
+                  {previewMode === "simulation" ? " The selected role or state is a simulation, not the live page." :
+                    " On built-in pages, only supported native fields affect what publishes."}</p>
                 {canReturnToNative && <Button type="button" size="sm" variant="outline" onClick={returnToNative}>Return to native preview</Button>}
               </div>
             )}
-            {activeRoute && !workingGraph.isSyntheticSandbox && !experimentalCanvas && (
+            {activeRoute && !workingGraph.isSyntheticSandbox && !compositionWarning && (
               <p className="mb-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                 {!activeRoute.builtInKey
                   ? "Custom page: the public page reads this page's published layout."
@@ -1109,14 +1546,14 @@ export function StudioWorkspace({
                 {dirty && <span className="text-muted-foreground">Save your Studio draft before switching editors.</span>}
               </div>
             )}
-            {activeDocument && (!comparePane || candidateGraph) && (
+            {activeDocument && (!comparePane || candidateGraph || compareNativeHomeOrError) && (
               <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
                 {breakpoint === "desktop" && <label className="flex items-center gap-1.5">
                   Desktop width
                   <select className="rounded border border-border bg-background p-1"
                     aria-label="Desktop width"
                     value={desktopWidth}
-                    onChange={event => setDesktopWidth(event.currentTarget.value === "1280" ? 1280 : "fluid")}>
+                    onChange={event => changeWorkspaceView({ desktopWidth: event.currentTarget.value === "1280" ? 1280 : "fluid" })}>
                     <option value="fluid">Fit available space</option>
                     <option value="1280">Fixed 1280 px</option>
                   </select>
@@ -1125,8 +1562,9 @@ export function StudioWorkspace({
                   Preview scale
                   <select
                     className="rounded border border-border bg-background p-1"
+                    aria-label="Preview scale"
                     value={previewScale}
-                    onChange={event => setPreviewScale(event.target.value === "actual" ? "actual" : "fit")}
+                    onChange={event => changeWorkspaceView({ scale: event.currentTarget.value === "actual" ? "actual" : "fit" })}
                   >
                     <option value="fit">Fit</option>
                     <option value="actual">Actual size</option>
@@ -1216,7 +1654,7 @@ export function StudioWorkspace({
                 Show experimental Changelog composition
               </label>
             )}
-            {!candidateGraph && errorAnchor && (
+            {!candidateGraph && nativeErrorAvailable && (
               <label className="mb-2 flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={showNativeError} onChange={event => {
                   const showDocument = !event.currentTarget.checked;
@@ -1298,21 +1736,30 @@ export function StudioWorkspace({
                     </div>
                   ))}
                 </section>
+              ) : compareNativeHomeOrError && showNativeHome ? (
+                <StudioNativeComparison
+                  viewport={{ width: previewWidth, ...frame }}
+                  baselineLabel={useSaved ? "Saved draft" : "Published"}
+                  pageLabel="native Home page"
+                  baseline={legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
+                  draft={legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
+                />
+              ) : compareNativeHomeOrError && errorKind ? (
+                <StudioNativeComparison
+                  viewport={{ width: previewWidth, ...frame }}
+                  baselineLabel={useSaved ? "Saved draft" : "Published"}
+                  pageLabel="native error preview"
+                  baseline={<div inert>
+                    <StudioNativeErrorPreview kind={errorKind} graph={baseline} />
+                  </div>}
+                  draft={<div inert>
+                    <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
+                  </div>}
+                />
               ) : comparePane && activePublishedDocument ? (
-                <div className="grid gap-2 md:grid-cols-2">
-                  <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
-                    <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      {useSaved ? "Saved draft" : "Published"}
-                    </div>
-                    {showNativeError && errorKind ? (
-                      <div inert aria-label="Baseline native error preview" className="[&>main]:min-h-[600px]">
-                        <RouteState kind={errorKind} graph={baseline} nativeLayout={resolveNativeErrorLayout("published", baseline, errorKind)} />
-                      </div>
-                    ) : showNativeHome ? (
-                      <div aria-label="Baseline native Home page">
-                        {legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
-                      </div>
-                    ) : showNativeFeatures ? (
+                <div className="grid min-w-0 items-start gap-2 md:grid-cols-2">
+                  <WorkspaceComparisonPane label={useSaved ? "Saved draft" : "Published"} framed={framedComparison || framedLegacyComparison}>
+                    {showNativeFeatures ? (
                       <div aria-label="Baseline native Features page">
                         {legacyPage("features", comparisonSource, "anonymous", featuresReferenceSection, previewWidth, undefined, baseline, frame)}
                       </div>
@@ -1352,18 +1799,11 @@ export function StudioWorkspace({
                       previewMode
                       simulatedNowMs={simulatedNowMs}
                     /></StudioFeatureExamples.Provider>}
-                  </div>
-                  <div className="h-[640px] overflow-y-auto rounded-lg border border-border bg-[#09090B] thin-scrollbar">
-                    <div className="sticky top-0 z-10 border-b border-border bg-zinc-950/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                      Working Draft
-                    </div>
+                  </WorkspaceComparisonPane>
+                  <WorkspaceComparisonPane label="Working Draft" draft framed={framedComparison}>
                     {showNativeCustom ? (
                       <div aria-label="Draft native custom page">
                         {activeRoute && renderCustom(activeRoute, "saved", workingGraph, { width: previewWidth, ...frame }, true)}
-                      </div>
-                    ) : showNativeHome ? (
-                      <div aria-label="Draft native Home page">
-                        {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                       </div>
                     ) : showNativeFeatures ? (
                       <div aria-label="Draft native Features page">
@@ -1381,10 +1821,6 @@ export function StudioWorkspace({
                       <div aria-label="Draft native editorial page">
                         {legacyPage(editorialPage, "saved", "anonymous", undefined, previewWidth, editorialDraft || undefined, workingGraph, frame)}
                       </div>
-                    ) : showNativeError && errorKind ? (
-                      <div inert aria-label="Draft native error preview" className="[&>main]:min-h-[600px]">
-                        <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
-                      </div>
                     ) : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
@@ -1397,10 +1833,10 @@ export function StudioWorkspace({
                       activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
-                      onSelectNode={(id) => setSelectedNodeId(id)}
+                      onSelectNode={selectWorkspaceNode}
                       simulatedNowMs={simulatedNowMs}
                     />}
-                  </div>
+                  </WorkspaceComparisonPane>
                 </div>
               ) : showNativeCustom && activeRoute ? (
                 <div aria-label="Studio native custom page">
@@ -1427,8 +1863,8 @@ export function StudioWorkspace({
                   <div className="min-h-[640px] bg-[#09090B] text-[#FAFAFA]">
                     {showNativeHome ? <div aria-label="Native Home page preview">
                       {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
-                    </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview" className="[&>main]:min-h-[640px]">
-                      <RouteState kind={errorKind} graph={workingGraph} nativeLayout={sanitizeNativeErrorLayout(errorAnchor?.props.nativeErrorLayout)} />
+                    </div> : showNativeError && errorKind ? <div inert aria-label="Native error layout preview">
+                      <StudioNativeErrorPreview kind={errorKind} graph={workingGraph} />
                     </div> : <GraphRenderer
                       document={activeDocument}
                       graph={workingGraph}
@@ -1441,7 +1877,7 @@ export function StudioWorkspace({
                       activeRecord={previewRecord}
                       previewMode
                       selectedNodeId={selectedNodeId}
-                      onSelectNode={(id) => setSelectedNodeId(id)}
+                      onSelectNode={selectWorkspaceNode}
                       simulatedNowMs={simulatedNowMs}
                     />}
                   </div>
@@ -1456,7 +1892,9 @@ export function StudioWorkspace({
         </div>
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
-        <aside aria-label="Editor inspector" className="flex min-w-0 flex-col gap-2 @[62rem]/studio:max-h-[calc(100dvh-6rem)] @[62rem]/studio:overflow-y-auto @[62rem]/studio:pr-1">
+        <WorkspaceSidePanel label="Editor inspector">
+          <StudioWorkspaceRail rail="inspector" preference={activeRails?.inspector} onChange={patch => changeRail("inspector", patch)}>
+          <StudioDisclosureContext.Provider value={{ values: workingGraph.isSyntheticSandbox ? sandboxDisclosures : disclosures, onDisclosure }}>
           {activeRoute && (
             <nav aria-label="Selected element path" className="rounded-lg border border-border bg-card px-2.5 py-2">
               <ol className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs">
@@ -1464,7 +1902,7 @@ export function StudioWorkspace({
                   <button
                     type="button"
                     aria-current={selectedNode ? undefined : "location"}
-                    onClick={() => setSelectedNodeId(null)}
+                    onClick={() => selectWorkspaceNode(null)}
                     className="rounded px-1 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {activeRoute.title || activeRoute.path}
@@ -1476,7 +1914,7 @@ export function StudioWorkspace({
                     <button
                       type="button"
                       aria-current={index === selectionTrail.length - 1 ? "location" : undefined}
-                      onClick={() => setSelectedNodeId(part.id)}
+                      onClick={() => selectWorkspaceNode(part.id)}
                       className="min-w-0 rounded px-1 py-0.5 text-start text-muted-foreground [overflow-wrap:anywhere] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=location]:bg-muted aria-[current=location]:font-medium aria-[current=location]:text-foreground"
                     >
                       {part.name || part.kind}
@@ -1489,14 +1927,56 @@ export function StudioWorkspace({
           {builtInKey === "home" && !workingGraph.isSyntheticSandbox && (["hero", "monitoring", "cards"] as const).map(group => {
             const anchor = getStudioNativeHomeAnchor(workingGraph, group);
             if (!anchor) return null;
+            const monitoring = group === "monitoring"
+              ? resolveNativeHomeMonitoring(workingGraph)
+              : undefined;
+            const homeLayout = group === "monitoring" ? resolveNativeHomeSections(workingGraph) : undefined;
+            const homeOrder = group === "monitoring" && nativeHomePage
+              ? resolveHomeSectionOrder(nativeHomePage, homeLayout)
+              : [];
             const values = group === "hero" ? sanitizeNativeHomeHero(anchor.props[nativeHomePresentationAnchors.hero.prop])
-              : group === "monitoring" ? sanitizeNativeHomeMonitoring(anchor.props[nativeHomePresentationAnchors.monitoring.prop])
-                : sanitizeHomeReleaseCardStyleProps(anchor.props);
-            return <StudioNativeHomeControls key={group} group={group} values={{ ...values }}
-              onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
-                group, field, value, selectedNodeId,
-              }))} />;
+              : group === "monitoring" ? monitoring
+                : { ...sanitizeHomeReleaseCardStyleProps(anchor.props), homeReleaseCount: getHomeReleaseCardCountOverride(workingGraph) };
+            return (
+              <div key={group} className="grid min-w-0 gap-2">
+                <StudioNativeHomeControls group={group} values={{ ...values }}
+                  inheritedReleaseCount={group === "cards" && nativeHomePage ? inheritedHomeReleaseCardCount(nativeHomePage.listingsLimit) : undefined}
+                  onEdit={(field, value) => applyCommand(executeSetNativeHomePresentation(workingGraph, {
+                    group, field, value, selectedNodeId,
+                    inheritedReleaseCount: nativeHomePage ? inheritedHomeReleaseCardCount(nativeHomePage.listingsLimit) : undefined,
+                  }))} />
+                {group === "monitoring" && (
+                  <StudioMonitoringInstances instances={monitoring?.instances}
+                    monitoringVisible={nativeHomePage?.showTelemetry !== false && homeOrder.includes("telemetry")
+                      && !isNativeHomeSectionHidden(homeLayout, "telemetry")}
+                    releasesVisible={nativeHomePage?.showListingsSection !== false && homeOrder.includes("listings")
+                      && !isNativeHomeSectionHidden(homeLayout, "listings")}
+                    adoptedDefaults={anchor.props[HOME_MONITORING_CODEC] === 1 && monitoring?.instances === undefined}
+                    onAdopt={monitoring?.instances === undefined && !Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)
+                      ? () => applyCommand(executeAdoptNativeHomeMonitoringDefaults(workingGraph, { selectedNodeId }))
+                      : undefined}
+                    onChange={instances => applyCommand(executeSetNativeHomeMonitoringInstances(workingGraph, {
+                      instances, selectedNodeId,
+                    }))} />
+                )}
+              </div>
+            );
           })}
+          {builtInKey === "home" && nativeHomePage && !workingGraph.isSyntheticSandbox && (
+            <StudioNativeHomeSections home={nativeHomePage} sections={resolveNativeHomeSections(workingGraph)}
+              onChange={sections => applyCommand(executeSetNativeHomeSections(workingGraph, {
+                sections, selectedNodeId,
+              }))} />
+          )}
+          {builtInKey === "dashboard" && (() => {
+            const anchor = getDashboardSummaryAnchor(workingGraph);
+            if (!anchor) return null;
+            return <StudioDashboardSummary layout={sanitizeDashboardSummaryLayout(anchor.props[DASHBOARD_SUMMARY_LAYOUT_PROP])}
+              onChange={layout => applyCommand(executeUpdateNode(workingGraph, {
+                documentId: DASHBOARD_SUMMARY_DOCUMENT, nodeId: anchor.id, label: "Edit Dashboard summary layout",
+                patchProps: { [DASHBOARD_SUMMARY_LAYOUT_PROP]: layout },
+              }))} />;
+          })()}
           {builtInKey === "features" && !workingGraph.isSyntheticSandbox && (
             <StudioNativeFeaturesControls graph={workingGraph} onEdit={(section, field, value) =>
               applyCommand(executeSetNativeFeaturesAppearance(workingGraph, { section, field, value, selectedNodeId }))} />
@@ -1616,7 +2096,7 @@ export function StudioWorkspace({
               document={activeDocument}
               previewState={previewState}
               disabled={Boolean(workingGraph.isSyntheticSandbox)}
-              onSelectNode={setSelectedNodeId}
+              onSelectNode={selectWorkspaceNode}
               onPreviewState={setPreviewState}
               onAddElement={(state, kind) => {
                 if (workingGraph.isSyntheticSandbox) return;
@@ -1662,7 +2142,7 @@ export function StudioWorkspace({
             </div>
           )}
           {activeRoute && workingGraph.shells[activeRoute.shellId] && (
-            <details className="min-w-0 rounded-lg border border-border bg-card">
+            <StudioInspectorDisclosure disclosureId="shared-shell" className="min-w-0 rounded-lg border border-border bg-card">
               <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
                 Shared navigation and footer
               </summary>
@@ -1676,9 +2156,11 @@ export function StudioWorkspace({
                 });
               }}
               />
-            </details>
+            </StudioInspectorDisclosure>
           )}
-        </aside>
+        </StudioDisclosureContext.Provider>
+        </StudioWorkspaceRail>
+        </WorkspaceSidePanel>
       </div>
       </div>
 
@@ -1686,11 +2168,9 @@ export function StudioWorkspace({
       <StudioCommandFinderModal
         open={finderOpen}
         onOpenChange={setFinderOpen}
+        onCloseAutoFocus={restoreFinderFocus}
         graph={workingGraph}
-        onSelectRouteAndNode={(routeId, nodeId) => {
-          setActiveRouteId(routeId);
-          setSelectedNodeId(nodeId);
-        }}
+        onSelectRouteAndNode={(routeId, nodeId) => openWorkspaceRoute(routeId, nodeId ?? undefined)}
       />
 
       <StudioRoutesAndErrorsModal
@@ -1749,6 +2229,7 @@ export function StudioWorkspace({
             };
           });
           setActiveRouteId(routeId);
+          setSelectedNodeId(null);
         }}
         onRenameRoute={(routeId, newPath, keepOldPathAsAlias) => {
           const normalized = newPath.startsWith("/") ? newPath : `/pages/${newPath}`;
@@ -1778,8 +2259,7 @@ export function StudioWorkspace({
         onOpenErrorDocument={(routeId) => {
           const route = workingGraph.routes[routeId];
           if (!route || !workingGraph.documents[route.documentId]) return;
-          setActiveRouteId(routeId);
-          setSelectedNodeId(null);
+          openWorkspaceRoute(routeId);
           setPreviewAudience("anonymous");
           setPreviewState("default");
           setRoutesModalOpen(false);
@@ -1807,7 +2287,10 @@ export function StudioWorkspace({
       <StudioSandboxAndRecoveryModal
         open={sandboxModalOpen}
         onOpenChange={setSandboxModalOpen}
-        backupMatchesSaved={Boolean(localRecovery && JSON.stringify(localRecovery.graph) === JSON.stringify(savedGraph))}
+        recoveryEntries={scopedRecoveryEntries}
+        selectedRecoveryKey={selectedRecovery?.key}
+        onSelectRecovery={setSelectedRecoveryKey}
+        backupMatchesSaved={Boolean(sandboxModalOpen && localRecovery && JSON.stringify(localRecovery.graph) === JSON.stringify(savedGraph))}
         recoveryComparison={sandboxModalOpen && localRecovery && (
           <div className="grid gap-2 sm:grid-cols-2">
             {[savedGraph, localRecovery.graph].map((version, index) => {
@@ -1830,7 +2313,8 @@ export function StudioWorkspace({
           if (!fx) return;
           if (!workingGraph.isSyntheticSandbox) {
             preSandboxGraphRef.current = structuredClone(workingGraph);
-            preSandboxHistory.current = {undo: undoStack, redo: redoStack, route: activeRouteId, selected: selectedNodeId};
+            preSandboxHistory.current = {undo: undoStack, redo: redoStack, route: activeRouteId, selected: selectedNodeId,
+              view: { breakpoint, desktopWidth, scale: previewScale } };
           }
           setSandboxRecords(fx.sampleRecords || null);
           setUndoStack([]);
@@ -1842,21 +2326,25 @@ export function StudioWorkspace({
         onRestoreLocalBackup={() => {
           if (!localRecovery?.graph || localRecovery.graph.isSyntheticSandbox) return;
           setSelectedNodeId(null);
+          resetPreviewMode();
+          setPreviewAudience("anonymous");
           setActiveRouteId(localRecovery.routeId);
           setUndoStack(localRecovery.undo);
           setRedoStack(localRecovery.redo);
           setSandboxRecords(null);
-          onChangeGraph(structuredClone(localRecovery.graph));
+          if (onRestoreGraph) onRestoreGraph(structuredClone(localRecovery.graph), localRecovery.baseRevision);
+          else onChangeGraph(structuredClone(localRecovery.graph));
           toast.success(`Recovered local draft snapshot r${localRecovery.documentRevision}.`);
         }}
         onDiscardLocalBackup={() => {
           try {
-            if (recoveryKey) window.localStorage.removeItem(recoveryKey);
+            if (!accountId || !selectedRecovery || !discardStudioRecovery(window.localStorage, accountId, selectedRecovery.key)) return;
           } catch {
             toast.error("Could not clear the local backup.");
             return;
           }
-          setLocalRecovery(null);
+          setSelectedRecoveryKey(null);
+          refreshRecovery();
           toast.info("Cleared local crash-recovery backup.");
         }}
       />

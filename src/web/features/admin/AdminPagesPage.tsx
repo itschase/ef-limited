@@ -41,6 +41,7 @@ import {
   AboutPageContentConfig,
   AboutSectionKey,
   apiFetch,
+  ApiError,
   EditableFeatureCard,
   EditableTextSection,
   FeaturesPageContentConfig,
@@ -97,7 +98,8 @@ import {
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
-import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
+import { projectVisitorGraph } from "../../../shared/publicGraphProjection";
+import { galleryArtworkRecovery, useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeaturesPresentation";
 import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { resolveFeaturesTabsPresentation, resolveFeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
@@ -659,13 +661,24 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     window.history.replaceState(window.history.state, "", path);
   }
   const { presentation: livePresentation, isLoading: isPublicPresentationLoading } = useSitePresentation();
-  const savedLegacyCustom = standalonePreviewId !== null && !presentationRes?.bundle.graph &&
-    presentationRes?.bundle.pages?.site.customPages.some(page => page.enabled &&
-      `route-custom-${page.id}` === standalonePreviewId && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
-  const shouldReadNativeHome = editorMode === "studio" || standalonePreviewId === "route-home" || Boolean(savedLegacyCustom);
-  const shouldReadFeatures = editorMode === "studio" || standalonePreviewId === "route-features";
+  const [readTarget, setReadTarget] = useState<Parameters<NonNullable<React.ComponentProps<typeof StudioWorkspace>["onPreviewReadTarget"]>>[0]>();
+  const inStudio = editorMode === "studio" || standalonePreviewId !== null;
+  const activePreviewTarget = inStudio && readTarget?.id ? readTarget : undefined;
+  const shouldReadNativeHome = activePreviewTarget?.builtInKey === "home";
+  const shouldReadFeatures = activePreviewTarget?.builtInKey === "features";
+  const publicCustom = Boolean(activePreviewTarget?.publicCustom);
+  const legacyCustomModules = publicCustom && [presentationRes?.bundle,
+    ...(standalonePreviewId === null ? [presentationRes?.activeBundle] : [])].some(bundle => {
+      const page = activePreviewTarget && findStudioCustomPageReference(bundle?.pages?.site.customPages ?? [], activePreviewTarget);
+      return !bundle?.graph && Boolean(page?.enabled && page.sections.some(section => section.enabled && section.kind && section.kind !== "text"));
+    });
+  const shouldReadReleaseCatalog = !inStudio || shouldReadFeatures ||
+    Boolean(activePreviewTarget?.releaseCatalog && (!publicCustom || !legacyCustomModules || activePreviewTarget.workingDraft ||
+      presentationRes?.bundle.graph || presentationRes?.activeBundle?.graph)) ||
+    (activePreviewTarget?.builtInKey === "history_detail" && standalonePreviewId === null);
   const featuresListingsQuery = useQuery({
     ...publicFeaturesListingsQuery,
+    enabled: shouldReadReleaseCatalog,
     // Keep the legacy Page Sections refresh window; native Studio uses the Features read policy.
     staleTime: shouldReadFeatures ? publicFeaturesListingsQuery.staleTime : 120_000,
     refetchOnReconnect: shouldReadFeatures ? false : undefined,
@@ -679,13 +692,14 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
           "/api/session", { credentials: "omit", cache: "no-store", signal });
       return { creatorProfile, publicOrigin, archiveFallback, botStatus, scheduledIntervalMs, monitorStatus };
     },
-    enabled: editorMode === "studio" || standalonePreviewId !== null,
+    enabled: shouldReadNativeHome || publicCustom || activePreviewTarget?.builtInKey === "about" ||
+      activePreviewTarget?.builtInKey === "terms" || activePreviewTarget?.builtInKey === "privacy",
     staleTime: 120_000,
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const homeRead = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome });
-  const heartbeatRead = useQuery({ ...publicStatusQuery, enabled: shouldReadNativeHome || shouldReadFeatures });
+  const homeRead = useQuery({ ...homeListingsQuery, enabled: shouldReadNativeHome || legacyCustomModules });
+  const heartbeatRead = useQuery({ ...publicStatusQuery, enabled: shouldReadNativeHome || shouldReadFeatures || legacyCustomModules });
   const { data: homeListings } = homeRead;
   const { data: homeHeartbeat, dataUpdatedAt: statusUpdatedAt } = heartbeatRead;
   useEffect(() => {
@@ -718,6 +732,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     normalizeSitePagesConfig(DEFAULT_SITE_PAGES_CONFIG, DEFAULT_SITE_PAGES_CONFIG)
   );
   const [graphDraft, setGraphDraft] = useState<SiteGraphDocument | null>(null);
+  const [graphEditBase, setGraphEditBase] = useState<number | undefined>();
+  const graphEditGeneration = useRef(0);
   const [previewCollapsed, setPreviewCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
   const [previewSelection, setPreviewSelection] = useState<string>("auto");
   const [replayNonce, setReplayNonce] = useState<number>(0);
@@ -725,6 +741,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   const previousBaseline = useRef<{ hero: HeroConfig; pages: SitePagesConfig } | null>(null);
   const previousGraphBaseline = useRef<SiteGraphDocument | null>(null);
+  const ownSectionRevision = useRef<number | undefined>(undefined);
+  const [sectionConflicts, setSectionConflicts] = useState<ReadonlySet<PageTabKey>>(() => new Set());
   const saving = useRef(false);
   const [failedSnapshot, setFailedSnapshot] = useState<string | null>(null);
   useEffect(() => {
@@ -734,6 +752,20 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       pages: normalizeSitePagesConfig(presentationRes.bundle.pages, DEFAULT_SITE_PAGES_CONFIG),
     };
     const previous = previousBaseline.current;
+    const revision = presentationRes.publication?.revision;
+    const isOwnSectionSave = revision !== undefined && ownSectionRevision.current === revision;
+    if (isOwnSectionSave) ownSectionRevision.current = undefined;
+    if (previous && !isOwnSectionSave) {
+      const externallyChangedDirtyTabs = (Object.keys(TAB_LABELS) as PageTabKey[]).filter(key => {
+        const slice = (source: { hero: HeroConfig; pages: SitePagesConfig }) =>
+          JSON.stringify(key === "home" ? [source.hero, source.pages.home] : source.pages[key]);
+        const local = slice({ hero: heroDraft, pages: pagesDraft });
+        return local !== slice(previous) && local !== slice(incoming) && slice(previous) !== slice(incoming);
+      });
+      if (externallyChangedDirtyTabs.length) {
+        setSectionConflicts(conflicts => new Set([...conflicts, ...externallyChangedDirtyTabs]));
+      }
+    }
     previousBaseline.current = incoming;
     setHeroDraft(draft => !previous || JSON.stringify(draft) === JSON.stringify(previous.hero) ? incoming.hero : draft);
     setPagesDraft(draft => Object.fromEntries((Object.keys(TAB_LABELS) as PageTabKey[]).map(key => [key,
@@ -790,10 +822,19 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE,
       bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE) : { ids: "", banner: false };
   const featuresArtworkVersion = livePresentation?.version ?? presentationRes?.publication?.active?.version;
-  const { data: draftFeaturesArtwork } = useGalleryPreviewArtwork(
+  const draftFeaturesArtworkQuery = useGalleryPreviewArtwork(
     featuresArtworkRequest(presentationRes?.bundle), listingsData?.catalogVersion, featuresArtworkVersion);
-  const { data: activeFeaturesArtwork } = useGalleryPreviewArtwork(
+  const activeFeaturesArtworkQuery = useGalleryPreviewArtwork(
     featuresArtworkRequest(presentationRes?.activeBundle), listingsData?.catalogVersion, featuresArtworkVersion);
+  const draftFeaturesArtwork = draftFeaturesArtworkQuery.data;
+  const activeFeaturesArtwork = activeFeaturesArtworkQuery.data;
+  const featuresOrigin = livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin);
+  const draftFeaturesArtworkRecovery = galleryArtworkRecovery(
+    draftFeaturesArtworkQuery, projectStudioGalleryArtwork(draftFeaturesArtwork, featuresOrigin),
+  );
+  const activeFeaturesArtworkRecovery = galleryArtworkRecovery(
+    activeFeaturesArtworkQuery, projectStudioGalleryArtwork(activeFeaturesArtwork, featuresOrigin),
+  );
 
   const featureExampleData = (source: "saved" | "active") => {
     const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
@@ -824,6 +865,23 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     [graphDraft, savedGraph, presentationRes?.bundle]
   );
 
+  const currentServerRevision = presentationRes?.publication?.revision;
+  const graphHasRevisionConflict = graphDirty && (!Number.isSafeInteger(graphEditBase) || graphEditBase !== currentServerRevision);
+
+  function acceptWorkspaceGraph(graph: SiteGraphDocument) {
+    if (!graph.isSyntheticSandbox && !graphDirty && !graphDraft?.isSyntheticSandbox) {
+      graphEditGeneration.current++;
+      setGraphEditBase(currentServerRevision);
+    }
+    setGraphDraft(graph);
+  }
+
+  function restoreWorkspaceGraph(graph: SiteGraphDocument, baseRevision: number | undefined) {
+    graphEditGeneration.current++;
+    setGraphEditBase(Number.isSafeInteger(baseRevision) ? baseRevision : undefined);
+    setGraphDraft(graph);
+  }
+
   const dirtyTabs = useMemo<Record<PageTabKey, boolean>>(() => {
     if (!presentationRes?.bundle) {
       return { site: false, home: false, features: false, about: false, privacy: false, terms: false };
@@ -849,21 +907,27 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       hero?: HeroConfig;
       pages?: Partial<SitePagesConfig>;
       graph?: SiteGraphDocument;
+      graphBaseRevision?: number;
+      graphGeneration?: number;
     }) =>
       apiFetch<PresentationBundleResponse>("/api/admin/pages-editor", {
         method: "PUT",
         body: JSON.stringify({
-          expectedRevision: presentationRes?.publication?.revision,
+          expectedRevision: payload.graph ? payload.graphBaseRevision : currentServerRevision,
           ...(payload.hero ? { hero: payload.hero } : {}),
           ...(payload.pages ? { pages: payload.pages } : {}),
           ...(payload.graph && !payload.graph.isSyntheticSandbox ? { graph: payload.graph } : {}),
         }),
       }),
     onSuccess: (res, vars) => {
+      if (!vars.graph) ownSectionRevision.current = res.publication?.revision;
       queryClient.setQueryData(["pages-editor", accountId], res);
       // Preserve edits made during the request and drafts on every other page.
       if (vars.hero) setHeroDraft(prev => JSON.stringify(prev) === JSON.stringify(vars.hero) ? normalizeHeroConfig(res.bundle.hero) : prev);
       if (vars.graph && res.bundle.graph) {
+        // Only our own confirmed save can carry edits made during that save forward.
+        if (vars.graphGeneration === graphEditGeneration.current)
+          setGraphEditBase(base => base === vars.graphBaseRevision ? res.publication?.revision : base);
         setGraphDraft((prev) =>
           prev && JSON.stringify(prev) === JSON.stringify(vars.graph) ? res.bundle.graph! : prev,
         );
@@ -883,11 +947,37 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     onError: (err: Error, vars) => {
       saving.current = false;
       setFailedSnapshot(JSON.stringify(vars));
+      if (err instanceof ApiError && err.status === 409) void refetch();
       toast.error(err.message || "Failed to save page changes.");
     },
   });
 
-  const navigationBlocker = useBlocker({ shouldBlockFn: () => Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending, enableBeforeUnload: Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending, withResolver: true });
+  // A whole legacy draft import is one guarded save, never a sequence of tab autosaves.
+  const importMutation = useMutation({
+    mutationFn: (payload: { pages: SitePagesConfig; hero: HeroConfig; expectedRevision: number }) =>
+      apiFetch<PresentationBundleResponse>("/api/admin/pages-editor", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["pages-editor", accountId], result);
+      setFailedSnapshot(null);
+    },
+  });
+  const applyReviewedImport = async (pages: SitePagesConfig, hero: HeroConfig, reviewedRevision: number) => {
+    if (saving.current || graphDirty || Object.values(dirtyTabs).some(Boolean) ||
+        reviewedRevision !== presentationRes?.publication?.revision) {
+      throw new Error("The saved draft changed. Reload and review the import again.");
+    }
+    saving.current = true;
+    try {
+      await importMutation.mutateAsync({ pages, hero, expectedRevision: reviewedRevision });
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const navigationBlocker = useBlocker({ shouldBlockFn: () => Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending || importMutation.isPending, enableBeforeUnload: Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending || importMutation.isPending, withResolver: true });
 
   const activeMessages = heroDraft.messages.filter((m) => m.enabled);
   const previewIndex =
@@ -985,7 +1075,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   };
 
   const handleSaveTab = (tab: PageTabKey) => {
-    if (saving.current || !dirtyTabs[tab]) return;
+    if (saving.current || !dirtyTabs[tab] || sectionConflicts.has(tab)) return;
     saving.current = true;
     if (tab === "home") {
       saveMutation.mutate({
@@ -1004,7 +1094,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   const saveLatest = useRef(() => {});
   saveLatest.current = () => {
     const tab = (Object.keys(dirtyTabs) as PageTabKey[]).find(key => {
-      if (!dirtyTabs[key]) return false;
+      if (!dirtyTabs[key] || sectionConflicts.has(key)) return false;
       const payload = { tab: key, ...(key === "home" ? { hero: heroDraft } : {}), pages: { [key]: pagesDraft[key] } };
       return JSON.stringify(payload) !== failedSnapshot;
     });
@@ -1015,7 +1105,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   useEffect(() => {
     const timer = window.setTimeout(() => saveLatest.current(), 1000);
     return () => window.clearTimeout(timer);
-  }, [heroDraft, pagesDraft, dirtyTabs, saveMutation.isPending, failedSnapshot]);
+  }, [heroDraft, pagesDraft, dirtyTabs, saveMutation.isPending, failedSnapshot, sectionConflicts]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (Object.values(dirtyTabs).some(Boolean) || graphDirty) { event.preventDefault(); event.returnValue = ""; }
@@ -1025,6 +1115,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   }, [dirtyTabs, graphDirty]);
 
   const handleCancelTab = (tab: PageTabKey) => {
+    setSectionConflicts(conflicts => { const next = new Set(conflicts); next.delete(tab); return next; });
     saveMutation.reset();
     setFailedSnapshot(null);
     if (tab === "home") {
@@ -1040,6 +1131,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     if (!resetTarget) return;
     const tab = resetTarget;
     setResetTarget(null);
+    if (sectionConflicts.has(tab)) return;
     const defaults = normalizeSitePagesConfig(
       DEFAULT_SITE_PAGES_CONFIG,
       DEFAULT_SITE_PAGES_CONFIG
@@ -1090,7 +1182,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               type="button"
               variant="outline"
               size="sm"
-              disabled={saveMutation.isPending}
+              disabled={saveMutation.isPending || sectionConflicts.has(tab)}
               onClick={() => setResetTarget(tab)}
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -1108,7 +1200,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
             <Button
               type="button"
               size="sm"
-              disabled={saveMutation.isPending || !isDirty}
+              disabled={saveMutation.isPending || !isDirty || sectionConflicts.has(tab)}
               onClick={() => handleSaveTab(tab)}
             >
               {saveMutation.isPending ? (
@@ -1585,11 +1677,15 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     <StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
               featureExampleData={featureExampleData}
               standalonePreviewId={standalonePreviewId}
+              onPreviewReadTarget={setReadTarget}
               key={legalPreviewSession?.user?.id}
               accountId={accountId}
-              serverRevision={presentationRes?.publication?.revision}
+              serverRevision={currentServerRevision}
+              baseServerRevision={graphDirty || graphDraft.isSyntheticSandbox ? graphEditBase : currentServerRevision}
+              saveBlocked={graphHasRevisionConflict}
               publishedGraph={publishedGraph ?? savedGraph}
               savedGraph={savedGraph}
+              nativeHomePage={presentationRes?.bundle?.pages?.home ?? pagesDraft.home}
               onOpenPageFields={(page) => {
                 if (graphDirty || saveMutation.isPending) return;
                 setActiveTab(page === "changelog" ? "site" : page);
@@ -1599,11 +1695,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
                 const detail = route === "history_detail";
+                const visitorGraph = !graph.isSyntheticSandbox ? projectVisitorGraph(graph, bundle.pages.home) : undefined;
                 return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
                   <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId}
                     publicOrigin={livePresentation?.publicOrigin}
-                    historyPresentation={resolveHistoryNativePresentation("published", graph)}
-                    readOnlyShell={{ graph, creator: legalPreviewSession?.creatorProfile,
+                    historyPresentation={resolveHistoryNativePresentation("published", visitorGraph)}
+                    readOnlyShell={{ graph: visitorGraph, creator: legalPreviewSession?.creatorProfile,
                       currentPath: detail && packageId ? "/history/" + packageId : "/history" }} />
                 </StudioHistoryFrame>;
               }}
@@ -1612,7 +1709,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 if (!bundle?.pages) return null;
                 const legacySnapshot = !bundle.graph && (!working || !graphDirty);
                 const canReadPage = route.enabled && route.minAudience === "anonymous" && !route.isSyntheticFixture;
-                return <StudioNativeCustomPage site={bundle.pages.site} route={route} graph={graph}
+                return <StudioNativeCustomPage site={bundle.pages.site} home={bundle.pages.home} route={route} graph={graph}
                   audience="anonymous" listings={canReadPage && !legacySnapshot ? listingsData?.listings : undefined}
                   frame={frame} legacySnapshot={legacySnapshot}
                   legacyReadState={canReadPage && legacySnapshot ? { listings: homeRead, heartbeat: heartbeatRead } : undefined}
@@ -1639,8 +1736,14 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     <ChangelogStudioReference audience={audience} site={bundle.pages.site} />
                   </StudioHistoryFrame>;
                 }
+                const home = page === "home"
+                  ? normalizeSitePagesConfig(bundle.pages, DEFAULT_SITE_PAGES_CONFIG).home
+                  : bundle.pages.home;
+                const rawGraph = liveShapeGraph ?? bundle.graph;
+                const visitorGraph = rawGraph && !rawGraph.isSyntheticSandbox
+                  ? projectVisitorGraph(rawGraph, home) : undefined;
                 if (page === "about" || page === "terms" || page === "privacy") {
-                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={liveShapeGraph ?? bundle.graph}
+                  return <StudioEditorialReference page={page} pages={bundle.pages} graph={visitorGraph}
                     creator={publicPreviewVisitor?.creatorProfile}
                     publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
                     frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
@@ -1648,8 +1751,9 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
                 const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
                 const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
-                const featuresGraph = liveShapeGraph ?? bundle.graph;
+                const featuresGraph = visitorGraph;
                 const featuresArtwork = source === "active" ? activeFeaturesArtwork : draftFeaturesArtwork;
+                const featuresArtworkRecovery = source === "active" ? activeFeaturesArtworkRecovery : draftFeaturesArtworkRecovery;
                 return <WebsitePreviewContext.Provider value={bundle.pages.site}>
                   <WebsiteBoundary>
                     {page === "features" ? <StudioFeaturesReference
@@ -1659,8 +1763,8 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         inStockTemplate={bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE}
                         soldOutTemplate={soldOut}
                         widgetTemplate={widget}
-                        widgetShowcase={resolveFeaturesWidgetPresentation("published", liveShapeGraph ?? bundle.graph, widget)}
-                        previewTabs={resolveFeaturesTabsPresentation("published", liveShapeGraph ?? bundle.graph, inStock, soldOut, widget)}
+                        widgetShowcase={resolveFeaturesWidgetPresentation("published", featuresGraph, widget)}
+                        previewTabs={resolveFeaturesTabsPresentation("published", featuresGraph, inStock, soldOut, widget)}
                         nativePresentation={resolveNativeFeaturesPresentation("published", featuresGraph)}
                         shell={{ graph: featuresGraph, creator: legalPreviewSession?.creatorProfile }}
                         publicOrigin={livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin)}
@@ -1670,11 +1774,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportScale={frame?.scale}
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
+                        artworkRecovery={featuresArtworkRecovery}
                       />
-                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: liveShapeGraph ?? bundle.graph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
-                      <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
-                        releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
-                        nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
+                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: visitorGraph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
+                      <HomePageSections homePageCopy={home} siteContent={bundle.pages.site}
+                        releasePresentation={resolveHomeReleasePresentation("published", visitorGraph)}
+                        nativePresentation={resolveNativeHomePresentation("published", visitorGraph)}
                         communityJoinUrl={livePresentation?.joinUrl}
                         heroConfig={bundle.hero}
                         {...nativeHomeReadState}
@@ -1685,17 +1790,22 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               }}
               hasPublishedBaseline={Boolean(publishedGraph)}
               workingGraph={standalonePreviewId === null ? graphDraft : savedGraph}
-              listings={listingsData?.listings || []}
+              listings={shouldReadNativeHome && !shouldReadReleaseCatalog ? homeListings?.listings ?? [] : listingsData?.listings ?? []}
               dirty={graphDirty}
               saving={saveMutation.isPending}
               initialFocusHero={initialFocusHero}
-              onChangeGraph={setGraphDraft}
+              onChangeGraph={acceptWorkspaceGraph}
+              onRestoreGraph={restoreWorkspaceGraph}
               onSaveDraft={(graph) => {
                 if (graph.isSyntheticSandbox) {
                   toast.error("Exit synthetic sandbox before saving to draft.");
                   return;
                 }
-                saveMutation.mutate({ tab: activeTab, graph });
+                if (graphHasRevisionConflict || !Number.isSafeInteger(graphEditBase)) {
+                  toast.error("The saved draft changed. Your Studio edits were not uploaded.");
+                  return;
+                }
+                saveMutation.mutate({ tab: activeTab, graph, graphBaseRevision: graphEditBase, graphGeneration: graphEditGeneration.current });
               }}
             /></StudioFeatureExamples.Provider>
   ) : null;
@@ -1731,6 +1841,12 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       }
     >
       {presentationError && presentationRes && <QueryState error={presentationError} title="Showing your last loaded content" onRetry={() => void refetch()}>Refresh failed. Your current draft remains available.</QueryState>}
+      {sectionConflicts.size > 0 && <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
+        <strong>Page Sections draft conflict.</strong> Saving is paused for {Array.from(sectionConflicts, tab => TAB_LABELS[tab].label).join(", ")} because the saved version changed while you were editing. Your edits are still here. Use Discard Unsaved for the affected section before reapplying your edits.
+      </div>}
+      {graphHasRevisionConflict && <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
+        <strong>Studio draft conflict.</strong> Your edits are still in this workspace, but were based on a different or unverified saved revision. Saving is blocked to protect both copies. Compare with the saved draft before reapplying your edits.
+      </div>}
       <Dialog open={navigationBlocker.status === "blocked"} onOpenChange={open => { if (!open) navigationBlocker.reset?.(); }}><DialogContent><DialogHeader><DialogTitle>Leave the page editor?</DialogTitle><DialogDescription>Some changes are unsaved or still saving. Stay to finish saving, or leave and discard unsaved edits.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => navigationBlocker.reset?.()}>Stay and edit</Button><Button variant="destructive" onClick={() => navigationBlocker.proceed?.()}>Leave page</Button></DialogFooter></DialogContent></Dialog>
       {isLoading ? (
         <div className="space-y-6">
@@ -1747,7 +1863,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
           </div>
 
           <div className="space-y-6" onBlurCapture={(event) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) saveLatest.current(); }}>
-          <PublicationControls accountId={accountId} response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending} onImport={(pages, hero) => { setPagesDraft(normalizeSitePagesConfig(pages)); setHeroDraft(normalizeHeroConfig(hero)); }} />
+          <PublicationControls accountId={accountId} response={presentationRes} unsaved={Object.values(dirtyTabs).some(Boolean) || graphDirty || saveMutation.isPending} onImport={applyReviewedImport} />
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

@@ -107,3 +107,24 @@ test("catalog and presentation invalidation preserves each public route's differ
   assert.equal(shouldRefreshPublicPresentation({presentationVersion:1},{version:0},"home"),true);
   assert.equal(shouldRefreshPublicPresentation({presentationVersion:1},{version:0},"features"),false);
 });
+
+test("Home status and archive retries read only their own source without cancelling an in-flight read", () => {
+  const calls: Array<[string, boolean]> = [];
+  const state = resolvePublicHomeReadState({
+    listingsQuery: { isPending: false, isFetching: false, isError: false,
+      data: { listings: [listing], hasMoreArchive: false },
+      refetch: ({ cancelRefetch }) => calls.push(["catalog", cancelRefetch]) },
+    heartbeatQuery: { isError: true, isFetching: false,
+      data: { lastCheckedAt: 100, lastSuccessAt: 90 },
+      refetch: ({ cancelRefetch }) => calls.push(["status", cancelRefetch]) },
+  });
+  assert.equal(state.statusFailed, true);
+  assert.equal(state.listingsFailed, false);
+  assert.equal(state.monitorHealth.state, "data_stale");
+  assert.equal(state.lastVerifiedSuccessAt, 90);
+  assert.deepEqual(state.listings, [listing]);
+  state.onRetryStatus?.();
+  assert.deepEqual(calls, [["status", false]]);
+  state.onRetryListings?.();
+  assert.deepEqual(calls, [["status", false], ["catalog", false]]);
+});

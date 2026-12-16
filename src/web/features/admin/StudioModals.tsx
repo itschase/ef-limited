@@ -1,5 +1,6 @@
+import type { RecoveryEntry } from "../../../shared/studioRecovery";
 import { StudioErrorLayouts } from "./StudioErrorLayouts";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   AlertTriangle,
   Command,
@@ -38,10 +39,12 @@ export function StudioCommandFinderModal({
   onOpenChange,
   graph,
   onSelectRouteAndNode,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   graph: SiteGraphDocument;
+  onCloseAutoFocus?: (event: Event) => void;
   onSelectRouteAndNode: (routeId: string, nodeId: string | null) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -74,7 +77,7 @@ export function StudioCommandFinderModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Command className="h-4 w-4" aria-hidden="true" />
@@ -334,6 +337,8 @@ export function StudioFindReplaceModal({
   selectedNodeId: string | null;
   onRunReplace: (searchText: string, replaceText: string, targetNodeIds: string[]) => void;
 }) {
+  const inputId = useId();
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [searchText, setSearchText] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [scope, setScope] = useState<"document" | "selection">("document");
@@ -352,7 +357,21 @@ export function StudioFindReplaceModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg"
+        onOpenAutoFocus={(event) => {
+          if (!(event.target instanceof HTMLElement)) return;
+          const owner = event.target.ownerDocument;
+          const opener = owner.activeElement;
+          returnFocusRef.current = opener instanceof HTMLElement && opener !== owner.body && !event.target.contains(opener)
+            ? opener : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const opener = returnFocusRef.current;
+          returnFocusRef.current = null;
+          if (!opener?.isConnected || opener.matches(":disabled")) return;
+          event.preventDefault();
+          opener.focus({ preventScroll: true });
+        }}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Replace className="h-4 w-4" aria-hidden="true" />
@@ -365,22 +384,22 @@ export function StudioFindReplaceModal({
         <div className="space-y-3 text-xs">
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label className="text-[11px]">Find Text</Label>
-              <Input value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+              <Label htmlFor={inputId + "-find"} className="text-[11px]">Find Text</Label>
+              <Input id={inputId + "-find"} value={searchText} onChange={(e) => setSearchText(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <Label className="text-[11px]">Replace With</Label>
-              <Input value={replaceText} onChange={(e) => setReplaceText(e.target.value)} />
+              <Label htmlFor={inputId + "-replace"} className="text-[11px]">Replace With</Label>
+              <Input id={inputId + "-replace"} value={replaceText} onChange={(e) => setReplaceText(e.target.value)} />
             </div>
           </div>
           <Select value={scope} onValueChange={(v) => setScope(v as "document" | "selection")}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Replacement scope" className="h-8 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="document">Active Document ({docNodes.length} nodes)</SelectItem>
               <SelectItem value="selection">Selected Node Only</SelectItem>
             </SelectContent>
           </Select>
-          <div className="rounded-md border border-border bg-zinc-950 p-2.5 text-[11px] text-zinc-300">
+          <div role="status" className="rounded-md border border-border bg-zinc-950 p-2.5 text-[11px] text-zinc-300">
             {matchingIds.length} unlocked node(s) matched.
           </div>
         </div>
@@ -405,6 +424,9 @@ export function StudioSandboxAndRecoveryModal({
   open,
   onOpenChange,
   backupMatchesSaved,
+  recoveryEntries,
+  selectedRecoveryKey,
+  onSelectRecovery,
   recoveryConflict,
   recoveryComparison,
   localBackupRevision,
@@ -416,6 +438,9 @@ export function StudioSandboxAndRecoveryModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   backupMatchesSaved: boolean;
+  recoveryEntries: RecoveryEntry[];
+  selectedRecoveryKey?: string;
+  onSelectRecovery: (key: string) => void;
   recoveryConflict: boolean;
   recoveryComparison: React.ReactNode;
   localBackupRevision: number | null;
@@ -439,6 +464,19 @@ export function StudioSandboxAndRecoveryModal({
           </DialogDescription>
         </DialogHeader>
 
+        {recoveryEntries.length > 1 && (
+          <label className="grid gap-1 text-sm">
+            Recoverable session
+            <select aria-label="Recoverable session" className="w-full rounded-md border border-border bg-card p-2" value={selectedRecoveryKey ?? ""}
+              onChange={event => onSelectRecovery(event.target.value)}>
+              {recoveryEntries.map(({ key, payload }, index) => (
+                <option key={key} value={key}>
+                  {index + 1}. {key.startsWith("ef-studio-recovery-v3:") ? "Legacy backup" : "Session backup"} · {new Date(payload.savedAt).toLocaleString()} · revision #{payload.documentRevision}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {recoveryComparison}
         {recoveryConflict && !backupMatchesSaved && localBackupRevision !== null && <p role="alert">The saved version changed. Review both copies before restoring. Restoring only changes the local workspace.</p>}
         {localBackupRevision !== null && (

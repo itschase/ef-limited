@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
+import { Component, type ReactNode, useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle } from "lucide-react";
 import { getStateOnlyRootState, hasAudienceAccess } from "../../../shared/pageGraph";
 import type {
@@ -13,11 +13,13 @@ import type {
 import {
   getEffectiveInstanceNode,
   collectChildSlotNames,
+  createScopeChildrenIndex,
   resolveSlotChildren,
 } from "../../../shared/graphResolution";
 import {
   buildPortalBridgeVars,
   compileNodeStyles,
+  nodeContainerQueryNames,
   type CompiledNodeStyleResult,
 } from "../../../shared/styleCompiler";
 import { PUBLIC_SHELL_ID, PUBLIC_SHELL_NAVBAR, resolveNativePublicShell } from "../../../shared/nativePublicShell";
@@ -64,6 +66,7 @@ export interface GraphRendererProps {
   renderShellChrome?: boolean;
   audience?: AudienceRole;
   runtimeState?: RuntimeViewState;
+  releaseRead?: import("@/lib/customReleaseReadState").CustomReleaseRead;
   breakpoint?: ViewportBreakpoint;
   records?: Array<{ id: string } & Record<string, unknown>>;
   activeRecord?: ({ id: string } & Record<string, unknown>) | null;
@@ -71,28 +74,29 @@ export interface GraphRendererProps {
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
   simulatedNowMs?: number;
-  containerWidths?: Record<string, number>;
   reducedMotion?: boolean;
   forcedColors?: boolean;
 }
 
-function subscribeViewport(callback: () => void) {
-  window.addEventListener("resize", callback);
+function subscribeViewport(view: Window | null, callback: () => void) {
+  if (!view) return () => {};
+  view.addEventListener("resize", callback);
   const queries = ["(forced-colors: active)", "(prefers-reduced-motion: reduce)", "print"]
-    .map((query) => window.matchMedia(query));
+    .map((query) => view.matchMedia(query));
   for (const query of queries) query.addEventListener("change", callback);
   return () => {
-    window.removeEventListener("resize", callback);
+    view.removeEventListener("resize", callback);
     for (const query of queries) query.removeEventListener("change", callback);
   };
 }
 
-function readViewport() {
-  const width = window.innerWidth;
+function readViewport(view: Window | null) {
+  if (!view) return 2;
+  const width = view.innerWidth;
   return (width < 640 ? 0 : width < 1024 ? 1 : 2) |
-    (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 4 : 0) |
-    (window.matchMedia("(forced-colors: active)").matches ? 8 : 0) |
-    (window.matchMedia("print").matches ? 16 : 0);
+    (view.matchMedia("(prefers-reduced-motion: reduce)").matches ? 4 : 0) |
+    (view.matchMedia("(forced-colors: active)").matches ? 8 : 0) |
+    (view.matchMedia("print").matches ? 16 : 0);
 }
 
 export function GraphRenderer({
@@ -102,6 +106,7 @@ export function GraphRenderer({
   renderShellChrome = false,
   audience = "anonymous",
   runtimeState = "default",
+  releaseRead,
   breakpoint: previewBreakpoint,
   records = [],
   activeRecord = null,
@@ -109,18 +114,24 @@ export function GraphRenderer({
   selectedNodeId = null,
   onSelectNode,
   simulatedNowMs,
-  containerWidths,
   reducedMotion = false,
   forcedColors = false,
 }: GraphRendererProps) {
   const [simulatedNotice, setSimulatedNotice] = useState<string | null>(null);
 
-  const viewport = useSyncExternalStore(subscribeViewport, readViewport, () => 2);
+  // An isolated Studio portal has its own viewport and media settings.
+  // A single reader serves both visitor rendering and authored previews.
+  const [ownerView, setOwnerView] = useState<Window | null>(null);
+  const captureViewport = useCallback((node: HTMLDivElement | null) => {
+    if (node) setOwnerView(node.ownerDocument.defaultView);
+  }, []);
+  const subscribe = useCallback((listener: () => void) => subscribeViewport(ownerView, listener), [ownerView]);
+  const read = useCallback(() => readViewport(ownerView), [ownerView]);
+  const viewport = useSyncExternalStore(subscribe, read, () => 2);
   const breakpoint = previewBreakpoint ?? (["mobile", "tablet", "desktop"] as const)[viewport & 3];
   const compileContext = useMemo(
     () => ({
       breakpoint,
-      containerWidths,
       reducedMotion: reducedMotion || Boolean(viewport & 4),
       forcedColors: forcedColors || Boolean(viewport & 8),
       printMode: Boolean(viewport & 16),
@@ -129,7 +140,7 @@ export function GraphRenderer({
       sharedClasses: graph.sharedClasses,
       definitions: graph.definitions,
     }),
-    [viewport, breakpoint, containerWidths, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
+    [viewport, breakpoint, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
   );
 
   const previewMobileLinks = useMemo(() => {
@@ -167,6 +178,7 @@ export function GraphRenderer({
     });
   }, [document.nodes, document.rootNodeIds, document.stateBranches, runtimeState, previewMode]);
 
+  const childrenInScope = createScopeChildrenIndex();
   const renderNodeInScope = (
     node: GraphNode,
     scopeNodesById: Record<string, GraphNode>,
@@ -174,16 +186,18 @@ export function GraphRenderer({
     visitedDefs: Set<string> = new Set(),
   ): ReactNode => {
     const effectiveNode = getEffectiveInstanceNode(graph, node);
+    const containerNamesKey = nodeContainerQueryNames(node, compileContext).join(" ");
     const compiled =
       (scopeNodesById === document.nodes ? compiledMap.get(node.id) : undefined) ?? compileNodeStyles(node, compileContext);
 
     const ctx: SlotRenderContext = {
       graph,
       slotNames: node.kind === "component_instance"
-        ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node })
+        ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node, childrenInScope })
         : undefined,
       audience,
       runtimeState,
+      releaseRead,
       records,
       activeRecord: recordOverride ?? activeRecord,
       previewMode,
@@ -206,6 +220,7 @@ export function GraphRenderer({
           parentId,
           slotName,
           visitedDefs,
+          childrenInScope,
         });
         if (slotName === "itemTemplate" && res.mode === "replace" && res.children.length === 0) {
           return "blank";
@@ -222,6 +237,7 @@ export function GraphRenderer({
           parentId,
           slotName,
           visitedDefs,
+          childrenInScope,
         });
 
         if (resolvedSlot.revisionMismatch) {
@@ -260,6 +276,11 @@ export function GraphRenderer({
         <PrimitiveSlotView
           node={effectiveNode}
           ctx={ctx}
+          containerNamesKey={containerNamesKey}
+          compileContainerCss={containerNamesKey ? widths => ({
+            ...(node.tokenContextId ? compiled.inlineVars : {}),
+            ...compileNodeStyles(node, { ...compileContext, containerWidths: widths }).cssDeclarations,
+          }) as React.CSSProperties : undefined}
           compiledCss={{
             ...(node.tokenContextId ? compiled.inlineVars : {}),
             ...compiled.cssDeclarations,
@@ -272,7 +293,7 @@ export function GraphRenderer({
   const previewRoute = previewMode ? graph.routes[document.routeId] : undefined;
   if (previewRoute && !hasAudienceAccess(audience, previewRoute.minAudience)) {
     return (
-      <div data-ef-authored-scope="" data-ef-document={document.id} className="p-4 text-sm text-muted-foreground">
+      <div ref={captureViewport} data-ef-authored-scope="" data-ef-document={document.id} className="p-4 text-sm text-muted-foreground">
         <div role="status"><h2 className="font-medium text-foreground">Access Restricted</h2><p>This preview hides the page body for the selected role.</p></div>
       </div>
     );
@@ -296,6 +317,7 @@ export function GraphRenderer({
 
   return (
     <div
+      ref={captureViewport}
       data-ef-authored-scope=""
       data-ef-document={document.id}
       data-ef-shell={shell?.id}

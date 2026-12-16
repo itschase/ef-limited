@@ -31,7 +31,7 @@ import {
   formatScheduledCadence,
 } from "../../../shared/appConfig";
 import { formatLocalDateTime, formatLocalTime, safeExternalUrl } from "@/lib/utils";
-import { ADMIN_OVERVIEW_KEY, useAdminOverview } from "./useAdminOverview";
+import { useAdminOverview, useAdminOverviewScope } from "./useAdminOverview";
 import { MonitorStatistics } from "./MonitorStatistics";
 import { AppShell } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
@@ -79,8 +79,13 @@ function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function AdminMonitorPage() {
+  const { accountId } = useAdminOverviewScope();
+  return <AdminMonitorPageContent key={accountId ?? "no-admin"} />;
+}
+
+function AdminMonitorPageContent() {
   const queryClient = useQueryClient();
-  const { data, isLoading } = useAdminOverview();
+  const { data, isLoading, overviewKey, overviewAccountId } = useAdminOverview();
   const intervalLabel = formatScheduledCadence(data?.scheduledIntervalMs, false);
   const intervalShort = formatScheduledCadence(data?.scheduledIntervalMs);
   const [inspectItem, setInspectItem] = useState<ListingItem | null>(null);
@@ -101,12 +106,12 @@ export function AdminMonitorPage() {
   const currentCatalogVersion = data?.catalogVersion ?? data?.monitorStatus?.catalogVersion ?? 0;
 
   const { data: deltaData, isFetching: isDeltaFetching } = useQuery({
-    queryKey: ["admin-monitor-updates", currentCheckedAt, currentCatalogVersion],
-    queryFn: () =>
+    queryKey: ["admin-monitor-updates", overviewAccountId, currentCheckedAt, currentCatalogVersion],
+    queryFn: ({ signal }) =>
       apiFetch<AdminMonitorUpdatesResponse>(
-        `/api/admin/monitor/updates?checkedAt=${currentCheckedAt}&catalogVersion=${currentCatalogVersion}`
+        `/api/admin/monitor/updates?checkedAt=${currentCheckedAt}&catalogVersion=${currentCatalogVersion}`, { signal }
       ),
-    enabled: Boolean(data),
+    enabled: Boolean(overviewAccountId && data),
     staleTime: 25_000,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
@@ -115,7 +120,7 @@ export function AdminMonitorPage() {
 
   useEffect(() => {
     if (!deltaData?.changed) return;
-    queryClient.setQueryData<AdminOverviewResponse>(ADMIN_OVERVIEW_KEY, (old) => {
+    queryClient.setQueryData<AdminOverviewResponse>(overviewKey, (old) => {
       if (!old) return old;
       const nextListings = deltaData.listings ?? old.listings;
       return {
@@ -139,7 +144,7 @@ export function AdminMonitorPage() {
       void queryClient.invalidateQueries({ queryKey: ["public-listings"] });
       void queryClient.invalidateQueries({ queryKey: ["public-status"] });
     }
-  }, [deltaData, queryClient]);
+  }, [deltaData, queryClient, overviewAccountId]);
 
   const scanMutation = useMutation({
     mutationFn: () =>
@@ -154,9 +159,11 @@ export function AdminMonitorPage() {
         listings?: ListingItem[];
         scannedAt: number;
       }>("/api/admin/monitor/scan", { method: "POST" }),
-    onSuccess: (res) => {
+    onMutate: () => ({ key: overviewKey }),
+    onSuccess: (res, _variables, origin) => {
+      if (!origin || origin.key[1] !== overviewAccountId) return;
       setLastScanSummary(res);
-      queryClient.setQueryData<AdminOverviewResponse>(ADMIN_OVERVIEW_KEY, (old) => {
+      queryClient.setQueryData<AdminOverviewResponse>(overviewKey, (old) => {
         if (!old) return old;
         const nextListings = res.listings ?? old.listings;
         return {

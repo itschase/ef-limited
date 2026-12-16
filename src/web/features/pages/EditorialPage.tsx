@@ -1,8 +1,9 @@
 import { useLocation, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
-import { apiFetch, type PublicListingsResponse, type PublicPresentationResponse } from "@/lib/api";
-import { useSiteContent } from "@/lib/useSiteContent";
+import { apiFetch } from "@/lib/api";
+import { resolveCustomReleaseReadState, type CustomReleaseCatalog, type CustomReleaseRead } from "@/lib/customReleaseReadState";
+import { useSitePresentation } from "@/lib/useSiteContent";
 import { useSession } from "@/features/auth/useAuthActions";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import type { FeatureModuleReadState } from "@/components/common/FeatureModule";
@@ -66,7 +67,7 @@ export function NativeLegacyCustomContent({ page, previewMode = false, readState
 }
 
 export function NativeCustomPageView({ target, graph, source, audience, records, readOnlyShell,
-  selectedNodeId, onSelectNode, breakpoint, reducedMotion, legacyReadState, previewMode = false }: {
+  selectedNodeId, onSelectNode, breakpoint, reducedMotion, legacyReadState, releaseRead, previewMode = false }: {
   target: ReturnType<typeof resolveNativeCustomPage>;
   graph?: SiteGraphDocument;
   source?: string;
@@ -78,6 +79,7 @@ export function NativeCustomPageView({ target, graph, source, audience, records,
   breakpoint?: GraphRendererProps["breakpoint"];
   reducedMotion?: boolean;
   legacyReadState?: FeatureModuleReadState;
+  releaseRead?: CustomReleaseRead;
   previewMode?: boolean;
 }) {
   if (target.kind === "missing") return <RouteState missing graph={graph}
@@ -86,6 +88,7 @@ export function NativeCustomPageView({ target, graph, source, audience, records,
   if (target.kind === "graph") {
     const { route, doc, shell } = target;
     const body = <GraphRenderer document={doc} graph={target.graph} shell={shell} audience={audience} records={records}
+      releaseRead={releaseRead}
       previewMode={previewMode} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} breakpoint={breakpoint} reducedMotion={reducedMotion} />;
     const seo = previewMode ? null : <PageSeo title={route.title} description={route.description || route.title} />;
 
@@ -108,27 +111,33 @@ export function NativeCustomPageView({ target, graph, source, audience, records,
 export function EditorialPage({ explicitPath }: { explicitPath?: string } = {}) {
   const { slug } = useParams({ strict: false }) as { slug?: string };
   const location = useLocation();
-  const site = useSiteContent();
+  const { site, presentation } = useSitePresentation();
   const { data: session } = useSession();
-  const { data: presentationData } = useQuery<PublicPresentationResponse>({
-    queryKey: ["public-presentation"],
-    queryFn: () => apiFetch<PublicPresentationResponse>("/api/public/presentation"),
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  });
-  const { data: listingsData } = useQuery<PublicListingsResponse>({
-    queryKey: ["public-listings"],
-    queryFn: () => apiFetch<PublicListingsResponse>("/api/public/listings"),
-    staleTime: 120_000,
-    refetchOnWindowFocus: false,
-  });
-
   const audience = resolveViewerAudience(session?.user);
-  const graph = presentationData?.graph;
+  const graph = presentation?.graph;
   const target = resolveNativeCustomPage({
     graph, pages: site.customPages, audience,
     path: explicitPath || (slug ? `/pages/${slug}` : location.pathname || "/"),
   });
-  return <NativeCustomPageView target={target} source={presentationData?.source} graph={graph} audience={audience}
-    records={(listingsData?.listings || []) as unknown as GraphRendererProps["records"]} />;
+
+  // Only graph rendering consumes this catalog. Native legacy modules
+  // independently request their own heartbeat or Home feed when mounted.
+  const listingsQuery = useQuery<CustomReleaseCatalog>({
+    queryKey: ["public-listings"],
+    queryFn: async ({ signal }) => {
+      const result = await apiFetch<CustomReleaseCatalog>("/api/public/listings", { signal });
+      if (!Array.isArray(result?.listings)) throw new Error("Collection response unavailable");
+      return result;
+    },
+    enabled: target.kind === "graph",
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+  });
+  const releaseRead = target.kind === "graph" ? {
+    state: resolveCustomReleaseReadState(listingsQuery),
+    retry: listingsQuery.isFetching ? undefined : () => { void listingsQuery.refetch({ cancelRefetch: false }); },
+  } : undefined;
+  return <NativeCustomPageView target={target} source={presentation?.source} graph={graph} audience={audience}
+    releaseRead={releaseRead}
+    records={releaseRead ? listingsQuery.data?.listings as unknown as GraphRendererProps["records"] : undefined} />;
 }

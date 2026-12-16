@@ -218,10 +218,17 @@ export function CommandSearch() {
   );
   useEffect(() => {
     const hotkey = (event: KeyboardEvent) => {
+      const target = event.target;
+      // A focused workspace may already own the chord. Never steal native
+      // text/IME keys or stack a global dialog over the one in use.
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          document.querySelector('[role="dialog"][data-state="open"]') ||
+          (target instanceof HTMLElement && (target.isContentEditable ||
+            target.closest('input, textarea, select, [role="textbox"], [role="combobox"]')))) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "k" &&
-        !event.repeat
+        !event.repeat && !event.shiftKey && !event.altKey
       ) {
         event.preventDefault();
         setOpen((previous) => !previous);

@@ -1,4 +1,4 @@
-import { resolveNativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import { resolveNativeEditorialLayout, resolveNativeEditorialContactBanner } from "../../../shared/nativeEditorialLayout";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, PublicPresentationResponse } from "@/lib/api";
 import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
@@ -23,6 +23,7 @@ export function PrivacyPage() {
         kind="privacy"
         config={config}
         nativeLayout={resolveNativeEditorialLayout(data?.source, data?.graph, "privacy")}
+        contactBannerHeight={resolveNativeEditorialContactBanner(data?.source, data?.graph, "privacy")}
         creator={session?.creatorProfile}
       />
     </PublicLayout>
