@@ -1,4 +1,5 @@
 import { LiveStatusDot } from "./LiveStatusDot";
+import type { HTMLAttributes } from "react";
 import { Activity, Clock } from "lucide-react";
 import {
   fillWebsiteValues,
@@ -34,7 +35,8 @@ export type MonitoringSnapshot = Readonly<{
 }>;
 
 type MonitoringCardProps = { settings: MonitoringAppearance; snapshot: MonitoringSnapshot };
-type MonitoringInstanceProps = MonitoringCardProps & { instance?: NativeMonitoringInstance };
+type MonitoringCanvasProps = Pick<HTMLAttributes<HTMLDivElement>, "onClick" | "onKeyDown" | "tabIndex"> & { "data-ef-native-selection"?: string };
+type MonitoringInstanceProps = MonitoringCardProps & { instance?: NativeMonitoringInstance; canvasProps?: MonitoringCanvasProps };
 
 function monitoringCardSurface(settings: MonitoringAppearance, instance?: NativeMonitoringInstance) {
   const base = settings.layout === "inline"
@@ -70,7 +72,7 @@ function monitoringValues(settings: MonitoringAppearance, snapshot: MonitoringSn
 }
 
 export function ScheduledStoreCheckCard({
-  settings, snapshot, instance, scheduledLabel = "Scheduled Store Check",
+  settings, snapshot, instance, canvasProps, scheduledLabel = "Scheduled Store Check",
 }: MonitoringInstanceProps & { scheduledLabel?: string }) {
   const { copy } = settings;
   const { intervalMs, lastCheckedAt } = snapshot;
@@ -82,7 +84,7 @@ export function ScheduledStoreCheckCard({
   const checkSuffix = timestampIndex < 0 ? "" : copy.lastCheck.slice(timestampIndex + timestampToken.length).trim();
   const surface = monitoringCardSurface(settings, instance);
   return (
-    <Card className={surface}>
+    <Card className={surface} {...canvasProps}>
       <div className={cn("flex min-w-0 items-center justify-center gap-1.5 text-xs text-muted-foreground", instance?.align === "left" && "justify-start")}>
         {instance?.showIcon !== false && <Clock aria-hidden="true" className="h-4 w-4 shrink-0" />}
         {instance?.label ?? scheduledLabel}
@@ -110,7 +112,7 @@ export function ScheduledStoreCheckCard({
 }
 
 export function StoreMonitoringStatusCard({
-  settings, snapshot, instance, pairedWithSchedule = false,
+  settings, snapshot, instance, canvasProps, pairedWithSchedule = false,
 }: MonitoringInstanceProps & { pairedWithSchedule?: boolean }) {
   const { copy } = settings;
   const { state, lastCheckedAt, lastSuccessAt, pending, refreshing } = snapshot;
@@ -125,7 +127,7 @@ export function StoreMonitoringStatusCard({
     : copy.waiting;
   const surface = monitoringCardSurface(settings, instance);
   return (
-    <Card className={surface}>
+    <Card className={surface} {...canvasProps}>
       <div className={cn("flex min-w-0 items-center justify-center gap-1.5 text-xs text-muted-foreground", instance?.align === "left" && "justify-start")}>
         {instance?.showIcon !== false && <Activity aria-hidden="true" className="h-4 w-4 shrink-0" />}
         {instance?.label ?? copy.title}
@@ -163,13 +165,14 @@ export function StoreMonitoringStatusCard({
 
 export function MonitoringCardLayout({
   settings, snapshot, showScheduled = true, showStatus = settings.showStatus, scheduledLabel,
-  instances, placement = "telemetry",
+  instances, placement = "telemetry", canvasPropsFor,
 }: MonitoringCardProps & {
   showScheduled?: boolean;
   showStatus?: boolean;
   scheduledLabel?: string;
   instances?: readonly NativeMonitoringInstance[];
   placement?: MonitoringPlacement;
+  canvasPropsFor?: (card: NativeMonitoringInstance) => MonitoringCanvasProps;
 }) {
   const cards = monitoringAt(instances, placement, showScheduled, showStatus);
   if (!cards.length && (instances !== undefined || placement !== "telemetry")) return null;
@@ -177,8 +180,8 @@ export function MonitoringCardLayout({
   return (
     <div className={cn("grid gap-2.5 sm:gap-3", settings.layout === "cards" && cards.length > 1 && "grid-cols-2")}>
       {cards.map(card => card.kind === "schedule"
-        ? <ScheduledStoreCheckCard key={card.id} instance={card} settings={settings} snapshot={snapshot} scheduledLabel={scheduledLabel} />
-        : <StoreMonitoringStatusCard key={card.id} instance={card} settings={settings} snapshot={snapshot} pairedWithSchedule={paired} />
+        ? <ScheduledStoreCheckCard key={card.id} instance={card} canvasProps={canvasPropsFor?.(card)} settings={settings} snapshot={snapshot} scheduledLabel={scheduledLabel} />
+        : <StoreMonitoringStatusCard key={card.id} instance={card} canvasProps={canvasPropsFor?.(card)} settings={settings} snapshot={snapshot} pairedWithSchedule={paired} />
       )}
     </div>
   );

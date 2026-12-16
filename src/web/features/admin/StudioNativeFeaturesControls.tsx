@@ -2,23 +2,9 @@ import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
 import { useId } from "react";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import {
-  getNativeFeaturesPresentationAnchor, nativeFeaturesGalleryFields, sanitizeNativeFeaturesSectionAppearance,
+  getNativeFeaturesPresentationAnchor, nativeFeaturesSectionLabels as sections, nativeFeaturesGalleryFields, sanitizeNativeFeaturesSectionAppearance,
   type NativeFeaturesPresentationKind, type NativeFeaturesSectionAppearance,
 } from "../../../shared/nativeFeaturesPresentation";
-
-const sections = {
-  header: "Features heading",
-  previews: "Discord preview tabs",
-  workflow: "How it works",
-  metadata_demo: "Metadata example",
-  galleries: "Vehicle galleries",
-  widget_showcase: "Standalone widget",
-  archive_showcase: "Drop archive",
-  server_controls: "Server setup controls",
-  capabilities: "Capabilities",
-  slash_commands: "Slash commands",
-  cta: "Closing call to action",
-} satisfies Record<NativeFeaturesPresentationKind, string>;
 
 const fields = {
   width: ["narrow", "standard", "wide"],

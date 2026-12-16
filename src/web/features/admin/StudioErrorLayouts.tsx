@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { nativeErrorLayoutVariants, resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
+import { getNativeErrorLayoutAnchor, nativeErrorLayoutVariants, resolveNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
 import { projectVisitorGraph } from "../../../shared/publicGraphProjection";
 import { RouteState } from "@/components/common/RouteState";
@@ -21,16 +21,24 @@ export function resolveStudioErrorDocument(graph: SiteGraphDocument, kind: Error
     route.builtInKey === "error_" + kind ? { document, route } : null;
 }
 
-export function StudioNativeErrorPreview({ graph, kind }: {
+export function StudioNativeErrorPreview({ graph, kind, selectedNodeId, onSelectNode }: {
   graph: SiteGraphDocument;
   kind: ErrorDocVariant["kind"];
+  selectedNodeId?: string | null;
+  onSelectNode?: (nodeId: string) => void;
 }) {
   // Preview the selected revision through the same visitor filter as publication.
   // Keep raw nodes available to the inspector, not the native fallback renderer.
   const visitorGraph = useMemo(() => graph.isSyntheticSandbox ? undefined :
     projectVisitorGraph(graph, DEFAULT_SITE_PAGES_CONFIG.home, { routeId: nativeErrorLayoutVariants[kind].routeId }),
     [graph, kind]);
-  return <RouteState kind={kind} graph={visitorGraph} nativeLayout={resolveNativeErrorLayout("published", visitorGraph, kind)} />;
+  const rawAnchor = getNativeErrorLayoutAnchor(graph, kind);
+  const projectedAnchor = getNativeErrorLayoutAnchor(visitorGraph, kind);
+  const selectable = onSelectNode && rawAnchor && rawAnchor.props.visible !== false && rawAnchor.id === projectedAnchor?.id;
+  return <RouteState kind={kind} graph={visitorGraph} nativeLayout={resolveNativeErrorLayout("published", visitorGraph, kind)}
+    readOnlyActions={Boolean(onSelectNode) || undefined}
+    previewSelection={selectable ? { nodeId: rawAnchor.id, selected: selectedNodeId === rawAnchor.id,
+      select: () => onSelectNode(rawAnchor.id) } : undefined} />;
 }
 
 export function StudioErrorLayouts({ graph, onOpen }: {

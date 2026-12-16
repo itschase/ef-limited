@@ -3,6 +3,7 @@ import { resolveHistoryNativePresentation } from "../../../shared/historyNativeP
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { projectStudioFeatureListings } from "../../../shared/studioFeaturePreviewData";
 import { normalizeHistorySearch } from "../../../shared/historySearch";
+import { nativeCanvasHit } from "@/components/common/nativeCanvasHit";
 import type { AudienceRole } from "../../../shared/pageGraph";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -36,6 +37,15 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 type HistoryFilters = ReturnType<typeof normalizeHistorySearch>;
 type HistoryPresentation = ReturnType<typeof resolveHistoryNativePresentation>;
 type ReadOnlyShell = ComponentProps<typeof PublicLayout>["readOnlyPreview"];
+type HistoryStudioSelection = { selectedNodeId?: string | null; canSelect(id: string): boolean; onSelectNode(id: string): void };
+const historySelectionAttr = "data-native-history-node";
+
+function historyMark(selection: HistoryStudioSelection | undefined, id: string) {
+  return selection?.canSelect(id) ? {
+    [historySelectionAttr]: id, tabIndex: 0,
+    style: selection.selectedNodeId === id ? { outline: "2px solid var(--ring)", outlineOffset: "2px" } : undefined,
+  } : {};
+}
 
 export function HistoryPage() {
   const navigate = useNavigate();
@@ -49,32 +59,48 @@ export function HistoryPage() {
   return <HistorySurface activePackageId={activePackageId} showDetail={Boolean(activePackageId)} filters={filters} onNavigate={onNavigate} />;
 }
 
-export function HistoryStudioReference({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }: {
+export function HistoryStudioReference({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin, selection }: {
   audience: AudienceRole;
   packageId?: string;
   isDetail?: boolean;
   historyPresentation: HistoryPresentation;
   readOnlyShell?: ReadOnlyShell;
   publicOrigin?: string;
+  selection?: HistoryStudioSelection;
 }) {
   return <HistoryStudioSession key={(isDetail ? "detail:" : "browse:") + (packageId ?? "")}
-    {...{ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }} />;
+    {...{ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin, selection }} />;
 }
 
-function HistoryStudioSession({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin }: {
+function HistoryStudioSession({ audience, packageId, isDetail, historyPresentation, readOnlyShell, publicOrigin, selection }: {
   audience: AudienceRole;
   packageId?: string;
   isDetail?: boolean;
   historyPresentation: HistoryPresentation;
   readOnlyShell?: ReadOnlyShell;
   publicOrigin?: string;
+  selection?: HistoryStudioSelection;
 }) {
   const [view, setView] = useState(() => ({
     id: packageId?.trim() || "", detail: Boolean(isDetail || packageId), filters: normalizeHistorySearch({}),
   }));
   const onNavigate = useCallback((id: string, filters: HistoryFilters) => setView({ id, detail: Boolean(id), filters: normalizeHistorySearch(filters) }), []);
-  return <HistorySurface activePackageId={view.id} showDetail={view.detail} filters={view.filters} onNavigate={onNavigate}
-    studio={{ audience, historyPresentation, readOnlyShell: readOnlyShell ?? {}, publicOrigin }} />;
+  const surface = <HistorySurface activePackageId={view.id} showDetail={view.detail} filters={view.filters} onNavigate={onNavigate}
+    studio={{ audience, historyPresentation, readOnlyShell: readOnlyShell ?? {}, publicOrigin, selection }} />;
+  if (!selection) return surface;
+  const select = (target: EventTarget | null, scope: HTMLDivElement, keyboard: boolean) => {
+    const id = nativeCanvasHit(target, scope, historySelectionAttr, keyboard);
+    if (!id || !selection.canSelect(id)) return false;
+    selection.onSelectNode(id);
+    return true;
+  };
+  return <div className="contents"
+    onClickCapture={event => { if (select(event.target, event.currentTarget, false)) { event.preventDefault(); event.stopPropagation(); } }}
+    onKeyDownCapture={event => { if ((event.key === "Enter" || event.key === " ") && select(event.target, event.currentTarget, true)) {
+      event.preventDefault(); event.stopPropagation();
+    } }}>
+    {surface}
+  </div>;
 }
 
 function HistorySurface({ activePackageId, showDetail, filters, onNavigate, studio }: {
@@ -82,11 +108,12 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
   showDetail: boolean;
   filters: HistoryFilters;
   onNavigate: (id: string, search: HistoryFilters, replace?: boolean) => void;
-  studio?: { audience: AudienceRole; historyPresentation: HistoryPresentation; readOnlyShell: NonNullable<ReadOnlyShell>; publicOrigin?: string };
+  studio?: { audience: AudienceRole; historyPresentation: HistoryPresentation; readOnlyShell: NonNullable<ReadOnlyShell>; publicOrigin?: string; selection?: HistoryStudioSelection };
 }) {
   const { site: siteCopy, presentation } = useSitePresentation();
   const history = studio?.historyPresentation ?? resolveHistoryNativePresentation(presentation?.source, presentation?.graph);
   const { browse, detail } = history;
+  const mark = (id: string) => historyMark(studio?.selection, id);
   const archiveGridGap = browse("history-collection", "historyGridGap");
   const archiveGridClass = `grid @2xl/main:grid-cols-2 @5xl/main:grid-cols-3 ${archiveGridGap === "tight" ? "gap-4" : archiveGridGap === "roomy" ? "gap-8" : "gap-6"}`;
   const detailBackLabel = detail("history-detail-back","label");
@@ -179,7 +206,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
         <>
           {detailQuery.data?.archiveFallback && <SavedArchiveNotice {...archiveCopy(true)} savedAt={detailQuery.data.archiveSavedAt} fetching={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} />}
           <VehicleDetailCard listing={inspectedListing} onClose={closeInspect} closeLabel={detailBackLabel}
-            isAdmin={isAdmin} readOnly={Boolean(studio)} showMemberPrice={!studio || isAuthenticated} historyPresentation={history} />
+            isAdmin={isAdmin} readOnly={Boolean(studio)} showMemberPrice={!studio || isAuthenticated} historyPresentation={history} studioSelectionAttrs={studio?.selection ? mark : undefined} />
         </>
       ) : (
         <div className="space-y-4">
@@ -192,7 +219,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
             <ArrowLeft className="h-4 w-4" />
             {detailBackLabel ?? "Back to Limited Drop History"}
           </Button>
-          <Card className="mx-auto max-w-2xl p-8 text-center">
+          <Card {...mark(stateId)} className="mx-auto max-w-2xl p-8 text-center">
             <AlertCircle className="mx-auto mb-3 h-10 w-10 text-red-400" />
             <h2 className="text-lg font-bold text-white">
               {!activePackageId || detailError instanceof ApiError && detailError.status === 400
@@ -252,7 +279,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
     return (
       <PublicLayout readOnlyPreview={studio?.readOnlyShell}>
         <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-          <div className="mb-6 border-b border-border pb-4">
+          <div {...mark("history-detail-guest-heading")} className="mb-6 border-b border-border pb-4">
             <h1 className="text-2xl font-bold tracking-tight text-white">
               {detail("history-detail-guest-heading","text") ?? "Limited Drop History"}
             </h1>
@@ -297,7 +324,7 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
     >
       {data?.archiveFallback && <SavedArchiveNotice {...archiveCopy(false)} savedAt={data.archiveSavedAt} fetching={isFetching} onRetry={() => void refetch()} />}
       {/* Filters & Search */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div {...mark("history-filter-bar")} className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <Tabs
           value={status}
           onValueChange={(val) => {
@@ -330,13 +357,13 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
 
       {/* Results Grid */}
       {isLoading ? (
-        <div data-history-results-grid="loading" className={archiveGridClass}>
+        <div {...mark("history-collection")} data-history-results-grid="loading" className={archiveGridClass}>
           {[0, 1, 2].map((s) => (
             <Skeleton key={s} className="h-[400px] w-full rounded-xl" />
           ))}
         </div>
       ) : isError && !data ? (
-        <Card className="p-8 text-center">
+        <Card {...mark("history-unavailable-copy")} className="p-8 text-center">
           <p className="text-sm text-red-400">
             {browse("history-unavailable-copy","sectionSubtitle") ?? ((error as Error)?.message || "Failed to load historical archive.")}
           </p>
@@ -351,14 +378,14 @@ function HistorySurface({ activePackageId, showDetail, filters, onNavigate, stud
           </Button>
         </Card>
       ) : items.length === 0 ? (
-        <Card className="p-10 text-center">
+        <Card {...mark("history-empty-copy")} className="p-10 text-center">
           <p className="text-sm text-muted-foreground">
             {data?.archiveFallback && status === "in_stock" ? (browse("history-collection","staleInStockEmptyText") ?? "Live stock is temporarily unavailable. Select All to see saved vehicles.") : (browse("history-empty-copy","text") ?? "No vehicles match your search. Try another name or vehicle ID.")}
           </p>
         </Card>
       ) : (
         <>
-          <div data-history-results-grid="results" className={archiveGridClass}>
+          <div {...mark("history-collection")} data-history-results-grid="results" className={archiveGridClass}>
             {items.map((item) => (
               <VehicleCard
                 key={item.id}

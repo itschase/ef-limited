@@ -1,11 +1,15 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { EditorialCanvasSelection } from "@/components/common/EditorialCanvasSelection";
+import { NativeCanvasSelectionContext } from "@/components/common/nativeCanvasHit";
 import type { CreatorProfile } from "@/lib/api";
 import { PublicLayout } from "@/components/layout/PublicLayout";
 import { AboutPageContent } from "@/features/about/AboutPageSections";
 import { LegalPageSections } from "@/features/legal/LegalPageSections";
 import {
   nativeEditorialLayoutRoutes,
+  getNativeEditorialLayoutAnchor,
+  getNativeEditorialContact,
   resolveNativeEditorialLayout,
   resolveNativeEditorialContactBanner,
   type NativeEditorialLayoutPage,
@@ -84,14 +88,27 @@ export function StudioEditorialReference({ page, pages, graph, creator, publicOr
   const nativeLayout = resolveNativeEditorialLayout("published", graph, page);
   const contactBannerHeight = resolveNativeEditorialContactBanner("published", graph, page);
   const publicCreator = projectStudioEditorialCreator(creator, publicOrigin);
+  const selectCanvasNode = useContext(NativeCanvasSelectionContext);
+  const layoutNode = selectCanvasNode ? getNativeEditorialLayoutAnchor(graph, page) : undefined;
+  const contactNode = selectCanvasNode ? getNativeEditorialContact(graph, page) : undefined;
+  const layoutKey = ({
+    "about-mission": "mission", "about-workflow": "workflow",
+    "about-architecture-disclaimer": "architecture_disclaimer", "about-creator-credit": "contact",
+  } as Record<string, string>)[layoutNode?.id ?? ""] ?? "header";
+  const markers = {
+    ...(layoutNode ? { [layoutKey]: layoutNode.id } : {}),
+    ...(contactNode ? { contact: contactNode.id } : {}),
+  };
   return (
     <QueryClientProvider client={queryClient}><StudioHistoryFrame site={site} frame={frame} title={editorialPreviewTitle[page]} allowDiscordPublicImages>
       <PublicLayout readOnlyPreview={{ graph, creator: publicCreator, anonymousCreatorMedia: true, currentPath: nativeEditorialLayoutRoutes[page].path }}>
+        <EditorialCanvasSelection.Provider value={selectCanvasNode ? { markers, select: selectCanvasNode } : null}>
         {page === "about"
           ? <AboutPageContent about={pages.about} nativeLayout={nativeLayout} contactBannerHeight={contactBannerHeight} creator={publicCreator}
               site={site} previewMode anonymousCreatorMedia />
           : <LegalPageSections kind={page} config={pages[page]} nativeLayout={nativeLayout} contactBannerHeight={contactBannerHeight} creator={publicCreator}
               previewMode anonymousCreatorMedia />}
+        </EditorialCanvasSelection.Provider>
       </PublicLayout>
     </StudioHistoryFrame></QueryClientProvider>
   );

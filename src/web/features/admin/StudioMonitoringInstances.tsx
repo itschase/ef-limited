@@ -1,5 +1,5 @@
 import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,7 +70,7 @@ function InstanceFields({ card, update }: { card: Instance; update: (patch: Part
 }
 
 export function StudioMonitoringInstances({
-  instances, onChange, onAdopt, adoptedDefaults = false, monitoringVisible, releasesVisible,
+  instances, onChange, onAdopt, adoptedDefaults = false, monitoringVisible, releasesVisible, canvasSelection,
 }: {
   instances?: Instance[];
   onChange: (instances: Instance[] | null) => void;
@@ -78,10 +78,12 @@ export function StudioMonitoringInstances({
   adoptedDefaults?: boolean;
   monitoringVisible: boolean;
   releasesVisible: boolean;
+  canvasSelection?: Readonly<{ cardId: string }>;
 }) {
   const cards = instances ?? defaultMonitoringInstances();
   const placementId = useId();
   const [selected, setSelected] = useState<string>();
+  useEffect(() => { if (canvasSelection) setSelected(canvasSelection.cardId); }, [canvasSelection]);
   const [notice, setNotice] = useState("");
   const [newCardPlacement, setNewCardPlacement] = useState<MonitoringPlacement>("telemetry");
   const destination = !releasesVisible && (newCardPlacement === "beforeListings" || newCardPlacement === "afterListings")

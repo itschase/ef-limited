@@ -1,5 +1,6 @@
 import type { CreatorProfile } from "@/lib/api";
 import type { SiteContentConfig } from "../../../shared/siteContent";
+import { useEditorialCanvasMarker } from "@/components/common/EditorialCanvasSelection";
 import { CreatorContactCard } from "./CreatorContactCard";
 import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
 import { orderedPageSections } from "../../../shared/pageSections";
@@ -26,6 +27,7 @@ export function AboutPageSections({
   nativeLayout?: NativeEditorialLayout;
   previewMode?: boolean;
 }) {
+  const canvasMarker = useEditorialCanvasMarker();
   const spacing = getSpacingClasses(nativeLayout?.spacing ?? about.spacingPreset);
   const sectionAlignment = nativeLayout?.alignment ?? about.sectionAlignment;
   const alignment = getHeaderAlignmentClasses(sectionAlignment);
@@ -44,7 +46,7 @@ export function AboutPageSections({
     if (key === "header") {
       if (about.showHeader === false) return null;
       return (
-        <section key="header" className="relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background">
+        <section key="header" {...canvasMarker("header", "Select page layout")} className="relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background">
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="absolute -top-28 left-1/2 h-[380px] w-full max-w-[680px] -translate-x-1/2 rounded-full bg-gradient-to-tr from-emerald-500/10 via-zinc-700/15 to-transparent blur-[140px] opacity-70" />
           </div>
@@ -113,7 +115,7 @@ export function AboutPageSections({
     if (key === "mission") {
       if (about.showMission === false) return null;
       return (
-        <section key="mission" className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
+        <section key="mission" {...canvasMarker("mission", "Select page layout")} className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
           <Card className={cn("p-6 sm:p-8", surfaceCls)}>
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-zinc-950">
@@ -136,7 +138,7 @@ export function AboutPageSections({
     if (key === "workflow") {
       if (about.showWorkflow === false || visibleSteps.length === 0) return null;
       return (
-        <section key="workflow" className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
+        <section key="workflow" {...canvasMarker("workflow", "Select page layout")} className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}>
           <h2 className={cn("text-2xl font-bold tracking-tight text-white", alignment.container === "text-center" && "sm:text-left")}>
             {about.workflowHeading}
           </h2>
@@ -174,7 +176,7 @@ export function AboutPageSections({
       if (!showArch && !showDisc) return null;
       return (
         <section
-          key="architecture_disclaimer"
+          key="architecture_disclaimer" {...canvasMarker("architecture_disclaimer", "Select page layout")}
           className={cn("mx-auto px-4 sm:px-6 lg:px-8", width ?? "max-w-5xl", spacing.sectionPadding)}
         >
           <div className={cn("grid gap-6", showArch && showDisc ? "md:grid-cols-2" : "grid-cols-1")}>

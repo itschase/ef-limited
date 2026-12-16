@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { useContext, type ComponentProps } from "react";
+import { NativeCanvasSelectionContext, nativeCanvasHit } from "@/components/common/nativeCanvasHit";
 import { useViewPreferences } from "@/components/layout/InterfaceTools";
 import { useSiteContent } from "@/lib/useSiteContent";
 import { useQuery } from "@tanstack/react-query";
@@ -25,9 +26,24 @@ export function ChangelogStudioReference({ audience, site }: { audience: Audienc
 /** Mirror member workspace density and width without importing live account actions or navigation. */
 function ChangelogPreviewFrame(props: ComponentProps<typeof WorkspacePageBody>) {
   const view = useViewPreferences();
+  const select = useContext(NativeCanvasSelectionContext);
   return (
     <div data-density={view.density} className="workspace-shell flex min-h-screen bg-background text-foreground">
-      <WorkspacePageBody {...props} width={view.width} />
+      <WorkspacePageBody {...props} width={view.width} previewHeadingAttributes={select ? {
+        "data-ef-native-selection": "changelog:heading",
+        tabIndex: 0,
+        role: "group",
+        "aria-label": "Changelog heading and introduction",
+        "aria-keyshortcuts": "Enter Space",
+        onClick: event => {
+          if (!event.defaultPrevented && event.button === 0)
+            select(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", false));
+        },
+        onKeyDown: event => {
+          if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
+              select(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", true))) event.preventDefault();
+        },
+      } : undefined} />
     </div>
   );
 }

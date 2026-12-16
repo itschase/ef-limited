@@ -1,3 +1,4 @@
+import { VehicleTimelineFields } from "./VehicleTimelineFields";
 import { ListingPrice } from "./ListingPrice";
 import { useNewDropBadge } from "./useNewDropBadge";
 import { VehicleTechnicalDetails } from "./VehicleTechnicalDetails";
@@ -8,17 +9,15 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   ExternalLink,
   Images,
-  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { ListingItem } from "@/lib/api";
 import { resolveListingPresentation, sortAndFilterFeatures } from "../../../shared/features";
-import { cn, formatLocalDateTime, safeExternalUrl } from "@/lib/utils";
+import { cn, safeExternalUrl } from "@/lib/utils";
 import {
   FeatureChipList,
   NewDropPill,
@@ -33,6 +32,7 @@ interface VehicleDetailCardProps {
   onClose: () => void;
   closeLabel?: string;
   historyPresentation?: ReturnType<typeof import("../../../shared/historyNativePresentation").resolveHistoryNativePresentation>;
+  studioSelectionAttrs?: (id: string) => import("react").HTMLAttributes<HTMLElement>;
   isAdmin?: boolean;
   readOnly?: boolean;
   showMemberPrice?: boolean;
@@ -44,6 +44,7 @@ export function VehicleDetailCard({
   onClose,
   closeLabel = "Back to Limited Drop History",
   historyPresentation,
+  studioSelectionAttrs,
   isAdmin = false,
   readOnly = false,
   showMemberPrice = true,
@@ -162,7 +163,7 @@ export function VehicleDetailCard({
         </div>
 
         {/* Expanded Gallery Viewport */}
-        {!historyPresentation?.hideGallery && <div className="relative aspect-[16/10] max-h-[460px] w-full overflow-hidden border-b border-border bg-zinc-950">
+        {!historyPresentation?.hideGallery && <div {...studioSelectionAttrs?.("history-detail-gallery")} className="relative aspect-[16/10] max-h-[460px] w-full overflow-hidden border-b border-border bg-zinc-950">
           {!imgBroken ? (
             <img
               src={currentImg}
@@ -252,34 +253,11 @@ export function VehicleDetailCard({
 
           {/* Timestamps & Metadata Grid */}
           <div className="grid gap-3 rounded-lg border border-border bg-zinc-950 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3 sm:p-5 tabular-nums">
-            {!historyPresentation?.hideTimeline && <>
-            <div>
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <Clock className="h-3.5 w-3.5 text-zinc-500" />
-                {copy?.("history-detail-timeline","detectedLabel") ?? "First Recorded"}
-              </span>
-              <p className="mt-1 font-medium text-white">
-                {formatLocalDateTime(listing.detectedAt)}
-              </p>
-            </div>
-            <div>
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <ShieldCheck className="h-3.5 w-3.5 text-zinc-500" />
-                {copy?.("history-detail-timeline","verifiedLabel") ?? "Last Checked"}
-              </span>
-              <p className="mt-1 font-medium text-white">
-                {formatLocalDateTime(listing.lastVerifiedAt)}
-              </p>
-            </div>
-            {listing.soldOutAt && (
-              <div>
-                <span className="text-muted-foreground">{copy?.("history-detail-timeline","soldOutLabel") ?? "Confirmed Unavailable"}</span>
-                <p className="mt-1 font-medium text-red-300">
-                  {formatLocalDateTime(listing.soldOutAt)}
-                </p>
-              </div>
-            )}
-            </>}
+            {!historyPresentation?.hideTimeline && <VehicleTimelineFields
+              detectedAt={listing.detectedAt} lastVerifiedAt={listing.lastVerifiedAt} soldOutAt={listing.soldOutAt}
+              detectedLabel={copy?.("history-detail-timeline","detectedLabel")}
+              verifiedLabel={copy?.("history-detail-timeline","verifiedLabel")}
+              soldOutLabel={copy?.("history-detail-timeline","soldOutLabel")} />}
             <div>
               <span className="text-muted-foreground">Current Stock</span>
               <p
@@ -320,10 +298,11 @@ export function VehicleDetailCard({
 
           {/* Full Description */}
           {!historyPresentation?.hideDescription && <div className="space-y-2">
-            {!historyPresentation?.hideDescriptionHeading && <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {!historyPresentation?.hideDescriptionHeading && <h3 {...studioSelectionAttrs?.("history-detail-description-heading")} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {copy?.("history-detail-description-heading","text") ?? "Vehicle Description"}
             </h3>}
-            <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-300">
+            {/* The authored message is selectable only when it actually supplies this text. */}
+            <p {...(!presentation.effective.fullDescription ? studioSelectionAttrs?.("history-detail-description") : undefined)} className="whitespace-pre-line text-sm leading-relaxed text-zinc-300">
               {presentation.effective.fullDescription ||
                 (copy?.("history-detail-description","text") ?? "No store description is available for this vehicle.")}
             </p>

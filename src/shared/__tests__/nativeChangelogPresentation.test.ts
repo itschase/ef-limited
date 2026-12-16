@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { migratePresentationToGraph } from "../graphMigration";
+import { createDefaultPresentationConfig } from "../presentation";
+import { getNativeChangelogHeading, resolveNativeChangelogCopy } from "../nativeChangelogPresentation";
+import { projectPublicSite, publicSiteView } from "../../publicSitePublication";
+
+test("native Changelog inherits current site copy until canonical fields are independently authored", () => {
+  const bundle = createDefaultPresentationConfig();
+  assert.ok(bundle.pages);
+  const graph = migratePresentationToGraph(bundle);
+  const bundleWithGraph = { ...bundle, graph };
+  const header = getNativeChangelogHeading(graph)!;
+  const legacy = { ...bundle.pages.site, changelogHeading: "Current site heading", changelogDescription: "Current site intro" };
+  bundleWithGraph.pages = { ...bundle.pages, site: legacy };
+  const published = () => publicSiteView(projectPublicSite(bundleWithGraph));
+  const read = () => { const { changelogHeading, changelogDescription } = published().pages.site; return [changelogHeading, changelogDescription]; };
+  assert.deepEqual(read(), ["Current site heading", "Current site intro"]);
+  header.props.text = "Experimental graph text must not replace native copy";
+  header.props.description = "Neither should the migrated introduction";
+  assert.deepEqual(read(), ["Current site heading", "Current site intro"]);
+  header.props.nativeChangelogTitle = "Explicit title";
+  assert.deepEqual(read(), ["Explicit title", "Current site intro"]);
+  header.props.nativeChangelogIntro = "";
+  assert.deepEqual(read(), ["Explicit title", ""]);
+  assert.equal(published().graph?.documents["doc-changelog"], undefined, "member document stays out of visitor graph");
+  header.props.nativeChangelogTitle = " ".repeat(3);
+  header.props.nativeChangelogIntro = "x".repeat(401);
+  assert.deepEqual(read(), ["Current site heading", "Current site intro"]);
+  header.props.nativeChangelogTitle = "Explicit title";
+  header.visibleAudiences = ["admin"];
+  assert.deepEqual(read(), ["Current site heading", "Current site intro"]);
+  delete header.visibleAudiences;
+  header.originTag = "synthetic_fixture";
+  assert.deepEqual(read(), ["Current site heading", "Current site intro"]);
+  assert.deepEqual(resolveNativeChangelogCopy(undefined, legacy), { changelogHeading: "Current site heading", changelogDescription: "Current site intro" });
+});

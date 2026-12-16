@@ -9,8 +9,10 @@ function localPreview(allowDiscordPublicImages: boolean, discordPublicImagePaths
     /^\/(?:avatars|embed\/avatars|banners|avatar-decoration-presets|guild-tag-badges)\/(?:[A-Za-z0-9_]+\/)?[A-Za-z0-9_]+\.(?:png|webp|gif)$/.test(path));
   const discord = allowDiscordPublicImages ? " https://cdn.discordapp.com"
     : scoped.map(path => " https://cdn.discordapp.com" + path).join("");
+  // Match the site root before inherited/preflight CSS arrives.
+  // Default margins/borders must not narrow the isolated Compare viewport.
   const referrer = discord ? '<meta name="referrer" content="no-referrer">' : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${discord}; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'">${referrer}</head><body id="${ISOLATED_MARKER}"></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${discord}; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"><style>html,body{margin:0;border:0;padding:0}</style>${referrer}</head><body id="${ISOLATED_MARKER}"></body></html>`;
 }
 
 function viewportDimension(value: number, fallback: number): number {

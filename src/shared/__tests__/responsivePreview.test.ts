@@ -10,6 +10,7 @@ test("isolated preview declares viewport dimensions independently from its viewp
     children: "unmounted until the local frame is ready",
   }));
   assert.match(html, /sandbox="allow-same-origin"/);
+  assert.match(html, /html,body\{margin:0;border:0;padding:0\}/);
   assert.match(html, /connect-src &#x27;none&#x27;/);
   assert.match(html, /form-action &#x27;none&#x27;/);
   assert.match(html, /title="Public page preview at 375 by 812px"/);

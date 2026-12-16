@@ -1,3 +1,6 @@
+import { defaultMonitoringInstances } from "./nativeMonitoring";
+import { homeMonitoringNodeId, readHomeMonitoringNodes } from "./homeMonitoringNodes";
+import { getNativeHomePresentationAnchor, resolveNativeHomeMonitoring } from "./nativeHomePresentation";
 import { getNativeEditorialContact } from "./nativeEditorialLayout";
 import type { GraphNode, PageGraphDocument, SiteGraphDocument } from "./pageGraph";
 import { isFeaturesWidgetSection, isFeaturesWidgetSlot, isFeaturesPreviewsSection, matchFeaturesTab } from "./featuresWidgetPresentation";
@@ -39,4 +42,29 @@ export function classifyStudioInspector(graph: SiteGraphDocument, document?: Pag
     manageChangelog: Boolean(active && builtIn === "changelog"),
     homeReleaseHeading, homeReleaseCount, featuresExample, history, editorialContact,
   } as const;
+}
+
+/** A rendered monitoring instance can target a retained legacy card or its exact adopted node. */
+export function resolveNativeHomeMonitoringSelection(graph: SiteGraphDocument, document: PageGraphDocument | undefined, marker: string | null) {
+  const anchor = getNativeHomePresentationAnchor(graph, "monitoring");
+  if (!anchor || document?.id !== "doc-home" || document.nodes[anchor.id] !== anchor ||
+      !marker?.startsWith("home-monitoring:")) return;
+  const cardId = marker.slice("home-monitoring:".length);
+  const cards = resolveNativeHomeMonitoring(graph)?.instances ?? defaultMonitoringInstances();
+  if (!cards.some(card => card.id === cardId && !card.hidden)) return;
+  const nodeId = readHomeMonitoringNodes(graph, anchor)?.some(card => card.id === cardId)
+    ? homeMonitoringNodeId(cardId) : anchor.id;
+  return { nodeId, cardId };
+}
+
+/** Map only native Working-canvas markers with a published field adapter. */
+export function resolveNativeHomeSelection(graph: SiteGraphDocument, document: PageGraphDocument | undefined, marker: string | null): string | undefined {
+  if (marker === "home-hero-badge") {
+    const anchor = getNativeHomePresentationAnchor(graph, "hero");
+    return anchor && anchor.originTag !== "synthetic_fixture" &&
+      document?.id === "doc-home" && document.nodes[anchor.id] === anchor ? anchor.id : undefined;
+  }
+  if (marker !== "home-release-heading") return;
+  const node = document?.nodes["home-listings-section"];
+  return node && node.originTag !== "synthetic_fixture" && classifyStudioInspector(graph, document, node).homeReleaseHeading ? node.id : undefined;
 }

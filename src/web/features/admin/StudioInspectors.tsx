@@ -1,3 +1,4 @@
+import { CHANGELOG_NATIVE_DOCUMENT, CHANGELOG_NATIVE_HEADING, CHANGELOG_NATIVE_LIMIT, changelogNativeFields, getNativeChangelogHeading } from "../../../shared/nativeChangelogPresentation";
 import { graphMediaFits, graphMediaFocalPositions, projectGraphMediaPlacement } from "../../../shared/graphMediaPlacement";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -155,6 +156,8 @@ export function StudioInspectors({
 }) {
   const uid = useId();
   const applicability = classifyStudioInspector(graph, document, node);
+  const isChangelogHeader = document?.id === CHANGELOG_NATIVE_DOCUMENT && node?.id === CHANGELOG_NATIVE_HEADING;
+  const canEditChangelogHeader = isChangelogHeader && getNativeChangelogHeading(graph) === node;
   const historyFields = document && node ? historyNativeFields(document.id, node.id) : [];
   const historyFieldNames = new Set(historyFields.map(field => field.prop));
   const isHomeReleaseSection = document?.routeId === "route-home" && node?.id === "home-listings-section";
@@ -425,8 +428,31 @@ export function StudioInspectors({
               </fieldset>
             )}
 
+            {canEditChangelogHeader && (
+              <fieldset className="space-y-2 rounded-md border border-border p-2">
+                <legend className="px-1 text-xs font-medium">Changelog heading and introduction <NativePublicationLabel /></legend>
+                <p className="text-xs text-muted-foreground">This title and introduction are included in public website settings, even though release notes require sign-in. Leave inherited to keep the current Website Settings copy.</p>
+                {changelogNativeFields.map(([prop, field, label]) => {
+                  const inputId = uid + "-" + prop;
+                  const value = node.props[prop];
+                  const inherited = typeof value !== "string";
+                  return <div className="space-y-1" key={prop}>
+                    <Label htmlFor={inputId} className="text-[11px]">{label}</Label>
+                    <ComposedTextarea id={inputId} rows={field === "changelogHeading" ? 2 : 3}
+                      value={inherited ? "" : value} maxLength={CHANGELOG_NATIVE_LIMIT} disabled={node.locked}
+                      placeholder="Use current Website Settings copy"
+                      onCommit={next => onUpdateNode({ nodeId: node.id,
+                        patchProps: { [prop]: field === "changelogHeading" && !next.trim() ? null : next } })}
+                      className="flex w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground select-text" />
+                    {!inherited && <Button type="button" variant="outline" size="sm" disabled={node.locked}
+                      onClick={() => onUpdateNode({ nodeId: node.id, patchProps: { [prop]: null } })}>Use Website Settings {field === "changelogHeading" ? "title" : "introduction"}</Button>}
+                  </div>;
+                })}
+              </fieldset>
+            )}
+
             {/* Common text / heading props */}
-            {!historyFieldNames.has("text") && typeof node.props.text === "string" && (
+            {!isChangelogHeader && !historyFieldNames.has("text") && typeof node.props.text === "string" && (
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-primary-text`} className="text-[11px]">Primary Text</Label>
                 <ComposedTextarea

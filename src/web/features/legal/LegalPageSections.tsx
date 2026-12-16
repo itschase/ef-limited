@@ -1,4 +1,5 @@
 import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import { useEditorialCanvasMarker } from "@/components/common/EditorialCanvasSelection";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type SyntheticEvent } from "react";
 import { CreatorContactCard } from "@/features/about/CreatorContactCard";
@@ -59,6 +60,7 @@ export function LegalPageSections({
   anonymousCreatorMedia?: boolean;
   previewMode?: boolean;
 }) {
+  const canvasMarker = useEditorialCanvasMarker();
   const spacingPreset = nativeLayout?.spacing ?? config.spacingPreset;
   const spacing = getSpacingClasses(spacingPreset);
   const leftAligned = (nativeLayout?.alignment ?? config.sectionAlignment) !== "center";
@@ -82,7 +84,7 @@ export function LegalPageSections({
         {config.showHeader !== false && (
           <div className={cn("border-b border-border pb-6", !leftAligned && "text-center")}>
 
-            <h1 className=" text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            <h1 {...canvasMarker("header", "Select page layout")} className=" text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
               {config.heading}
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">

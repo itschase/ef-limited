@@ -31,6 +31,10 @@ function regionNode(shell: ShellTemplate, { id, kind, slot }: NativeRegion) {
 
 const isPublicShell = (shell: ShellTemplate | undefined): shell is ShellTemplate =>
   shell?.id === PUBLIC_SHELL_ID && shell.kind === "public";
+export function hasNativePublicFooter(shell: ShellTemplate | undefined): boolean {
+  return isPublicShell(shell) && Boolean(regionNode(shell, footer));
+}
+
 const safeId = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 160 && !/[\x00-\x1f\x7f]/.test(value);
 const safeLabel = (value: unknown): value is string =>

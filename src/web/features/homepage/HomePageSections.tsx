@@ -1,3 +1,4 @@
+import { HomeCommunitySection } from "./HomeCommunitySection";
 import { inheritedHomeReleaseCardCount } from "../../../shared/homeReleasePresentation";
 import { applyNativeHomeHero, applyNativeHomeMonitoring, type NativeHomePresentation } from "../../../shared/nativeHomePresentation";
 import { homeCommunityInviteOverride, normalizeCommunityInvite } from "../../../shared/platformServer";
@@ -9,7 +10,8 @@ import { DEFAULT_SITE_CONTENT, type SiteContentConfig } from "../../../shared/si
 import { MonitoringCardLayout, websiteTime, type MonitoringSnapshot } from "@/components/common/MonitoringDisplay";
 import { isNativeHomeSectionHidden, resolveHomeSectionOrder } from "../../../shared/nativeHomeSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
-import { Fragment, useRef } from "react";
+import { Fragment, useContext, useRef } from "react";
+import { NativeCanvasSelectionContext } from "@/components/common/nativeCanvasHit";
 import { hasMonitoringAt, monitoringPlacements, type MonitoringPlacement } from "../../../shared/nativeMonitoring";
 import { Link } from "@tanstack/react-router";
 import {
@@ -137,6 +139,9 @@ export function HomePageSections({
   previewReplayNonce?: number;
 }) {
   const site = siteContent;
+  const canvasSelection = useContext(NativeCanvasSelectionContext);
+  const selectReleaseHeading = previewMode && canvasSelection;
+  const selectHeroBadge = previewMode && canvasSelection;
   const joinUrl = homeCommunityInviteOverride(homePageCopy) || normalizeCommunityInvite(communityJoinUrl);
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
@@ -204,6 +209,20 @@ export function HomePageSections({
     <div className={cn("mx-auto w-full max-w-xl", withTopBorder && "mt-10 border-t border-border pt-6")}>
       <MonitoringCardLayout settings={telemetrySettings} snapshot={monitoringSnapshot}
         instances={instances} placement={placement} showScheduled={showScheduled}
+        canvasPropsFor={previewMode && canvasSelection ? card => {
+          const marker = "home-monitoring:" + card.id;
+          return {
+            "data-ef-native-selection": marker,
+            tabIndex: 0,
+            onClick: event => {
+              if (!event.defaultPrevented && event.button === 0) canvasSelection(marker);
+            },
+            onKeyDown: event => {
+              if (event.target === event.currentTarget && !event.defaultPrevented &&
+                  (event.key === "Enter" || event.key === " ") && canvasSelection(marker)) event.preventDefault();
+            },
+          };
+        } : undefined}
         scheduledLabel={nativePresentation?.monitoring?.scheduledLabel ?? homePageCopy.scheduledCheckLabel ?? "Scheduled Store Check"} />
       {placement === statusRetryPlacement && statusFailed && onRetryStatus && (
         <div className="mt-3 flex justify-center">
@@ -258,7 +277,18 @@ export function HomePageSections({
                     heroAlignmentValue === "left" ? "justify-start" : "justify-center"
                   )}
                 >
-                  <span className={cn("inline-flex max-w-full items-center gap-2 rounded-full border border-border px-3.5 py-1 text-xs font-medium", heroBadgeStyle === "solid" ? "bg-zinc-200 text-zinc-950" : heroBadgeStyle === "outline" ? "bg-transparent text-zinc-300" : "bg-card/80 text-zinc-300")}><SiteIcon name={homePageCopy.heroBadgeIcon || "none"} className="h-3.5 w-3.5 shrink-0" />
+                  <span data-ef-native-selection={selectHeroBadge ? "home-hero-badge" : undefined}
+                    tabIndex={selectHeroBadge ? 0 : undefined}
+                    aria-label={selectHeroBadge ? "Select Home hero badge appearance" : undefined}
+                    role={selectHeroBadge ? "button" : undefined}
+                    onClick={selectHeroBadge ? event => {
+                      if (!event.defaultPrevented && event.button === 0) selectHeroBadge("home-hero-badge");
+                    } : undefined}
+                    onKeyDown={selectHeroBadge ? event => {
+                      if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
+                          selectHeroBadge("home-hero-badge")) event.preventDefault();
+                    } : undefined}
+                    className={cn("inline-flex max-w-full items-center gap-2 rounded-full border border-border px-3.5 py-1 text-xs font-medium", heroBadgeStyle === "solid" ? "bg-zinc-200 text-zinc-950" : heroBadgeStyle === "outline" ? "bg-transparent text-zinc-300" : "bg-card/80 text-zinc-300")}><SiteIcon name={homePageCopy.heroBadgeIcon || "none"} className="h-3.5 w-3.5 shrink-0" />
                     {heroBadgeText}
                   </span>
                 </div>}
@@ -333,25 +363,8 @@ export function HomePageSections({
         if (sectionKey === "community") {
           if (homePageCopy.showCommunity === false || !joinUrl) return null;
           const copy = { ...DEFAULT_SITE_PAGES_CONFIG.home.sectionText, ...homePageCopy.sectionText };
-          return (
-            <section key="community" aria-labelledby="home-community-heading" className="border-b border-border">
-              <div className="mx-auto flex max-w-5xl flex-col items-start gap-5 px-4 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-                <div className="max-w-2xl">
-                  <h2 id="home-community-heading" className="text-2xl font-semibold tracking-tight">{copy["community-title"]}</h2>
-                  <p className="mt-2 text-sm text-muted-foreground">{copy["community-description"]}</p>
-                </div>
-                {previewMode ? (
-                  <Button disabled>{copy["community-button"]}</Button>
-                ) : (
-                  <Button asChild>
-                    <a href={joinUrl} target="_blank" rel="noopener noreferrer">
-                      {copy["community-button"]}<ArrowRight aria-hidden="true" className="h-4 w-4" />
-                    </a>
-                  </Button>
-                )}
-              </div>
-            </section>
-          );
+          return <HomeCommunitySection key="community" invite={joinUrl} title={copy["community-title"]}
+            description={copy["community-description"]} buttonLabel={copy["community-button"]} previewMode={previewMode} />;
         }
 
         if (sectionKey === "listings") {
@@ -372,7 +385,16 @@ export function HomePageSections({
                   {releasePresentation?.copy?.sectionBadge !== "" && <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     {releaseBadge}
                   </p>}
-                  {releasePresentation?.copy?.sectionTitle !== "" && <h2 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                  {releasePresentation?.copy?.sectionTitle !== "" && <h2 data-ef-native-selection={selectReleaseHeading ? "home-release-heading" : undefined}
+                    tabIndex={selectReleaseHeading ? 0 : undefined}
+                    onClick={selectReleaseHeading ? event => {
+                      if (!event.defaultPrevented && event.button === 0) selectReleaseHeading("home-release-heading");
+                    } : undefined}
+                    onKeyDown={selectReleaseHeading ? event => {
+                      if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
+                          selectReleaseHeading("home-release-heading")) event.preventDefault();
+                    } : undefined}
+                    className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
                     {releaseTitle}
                   </h2>}
                   {releasePresentation?.copy?.sectionSubtitle !== "" && <p className="mt-1.5 text-sm text-muted-foreground">

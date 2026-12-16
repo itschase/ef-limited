@@ -1,3 +1,4 @@
+import { VehicleTimelineFields } from "../../web/components/listings/VehicleTimelineFields";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
@@ -79,4 +80,26 @@ test("History alternate copy and retry contracts stay outside normal slot traver
   assert.equal(detail.nodes["history-detail-unavailable"].props.sectionTitle, HISTORY_DETAIL_COPY.unavailableTitle);
   assert.deepEqual(detail.nodes[missing.id + "-home"].visibleAudiences, ["anonymous"]);
   assert.equal(detail.nodes["history-detail-timeline"].props.soldOutLabel, "Confirmed Unavailable");
+});
+
+test("Experimental History details render the native timestamp fields without exposing price", () => {
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const doc = graph.documents["doc-history-detail"];
+  const row = {
+    id: "synthetic-timeline", name: "Timestamp fixture", price: 871.28,
+    detectedAt: 1796000000000, lastVerifiedAt: 1796100000000, soldOutAt: 1796200000000,
+    isAvailable: false, images: [],
+  };
+  const expected = renderToStaticMarkup(createElement(VehicleTimelineFields, row));
+  const preview = renderToStaticMarkup(createElement(GraphRenderer, {
+    graph, document: doc, audience: "anonymous", records: [], activeRecord: row, previewMode: true,
+  }));
+  assert.match(preview, /data-ef-node="history-detail-timeline"/);
+  assert.ok(preview.includes(expected), "native timestamp labels, date formatting, icons, and tones");
+  assert.doesNotMatch(preview, /871\.28/);
+  doc.nodes["history-detail-timeline"].props.detectedLabel = "Custom recorded label";
+  const updated = renderToStaticMarkup(createElement(GraphRenderer, {
+    graph, document: doc, audience: "anonymous", records: [], activeRecord: row, previewMode: true,
+  }));
+  assert.match(updated, /Custom recorded label/);
 });

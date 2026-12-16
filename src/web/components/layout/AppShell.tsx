@@ -291,7 +291,7 @@ export function HistorySignInGate({ onLogin, isLoggingIn = false }: { onLogin?: 
 
 /** Native dashboard content frame without operational navigation or account controls. */
 export function WorkspacePageBody({
-  title, titleAvatar, description, actions, fullWidth = false, width, contentId = "workspace-content", children,
+  title, titleAvatar, description, actions, fullWidth = false, width, contentId = "workspace-content", children, previewHeadingAttributes,
 }: {
   title: string;
   titleAvatar?: ReactNode;
@@ -300,6 +300,7 @@ export function WorkspacePageBody({
   fullWidth?: boolean;
   width?: string;
   contentId?: string;
+  previewHeadingAttributes?: import("react").HTMLAttributes<HTMLDivElement> & { "data-ef-native-selection"?: string };
   children: ReactNode;
 }) {
   return (
@@ -314,7 +315,7 @@ export function WorkspacePageBody({
       <div className="page-heading mb-4 flex flex-col gap-3 border-b border-border/60 pb-4 @3xl/main:flex-row @3xl/main:items-start @3xl/main:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           {titleAvatar}
-          <div className="min-w-0">
+          <div className="min-w-0" {...previewHeadingAttributes}>
             <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
               {title}
             </h1>

@@ -670,7 +670,7 @@ export function migratePresentationToGraph(
           slotName: "root",
           originTag: "migrated_legacy",
           legacySourceKey: "home.telemetry",
-          props: { monitoring: pages.site.monitoring },
+          props: { monitoring: pages.site.monitoring, storeCheckIntervalMinutes: pages.site.storeCheckIntervalMinutes, showScheduledCheck: pages.home.showScheduledCheck, scheduledCheckLabel: pages.home.scheduledCheckLabel },
           binding: {
             providerId: "monitoring_status",
             requiredAudience: "anonymous",
@@ -689,6 +689,7 @@ export function migratePresentationToGraph(
             communityCtaUrl: pages.home.communityCtaUrl ?? "",
             title: community["community-title"],
             description: community["community-description"],
+            buttonLabel: community["community-button"],
             modalNotice: pages.home.sectionText?.["home.communityNotice"] ?? "",
           },
         });

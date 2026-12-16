@@ -1,11 +1,12 @@
-import type { NativeFeaturesPresentation, NativeFeaturesPresentationKind } from "../../../shared/nativeFeaturesPresentation";
+import { NativeCanvasSelectionContext, nativeCanvasHit } from "@/components/common/nativeCanvasHit";
+import { nativeFeaturesSectionLabels, type NativeFeaturesPresentation, type NativeFeaturesPresentationKind } from "../../../shared/nativeFeaturesPresentation";
 import type { FeaturesTabsPresentation, FeaturesWidgetPresentation } from "../../../shared/featuresWidgetPresentation";
 import { resolveAnnouncementPreviewArtwork, resolveWidgetPreviewArtwork, type GalleryPreviewArtwork } from "../../../shared/galleryPreview";
 import { SERVER_MANAGER_INVITE_PATH } from "../../../shared/discordInstall";
 
 import { orderedPageSections } from "../../../shared/pageSections";
 import { PublicExtraSections } from "@/components/common/PublicExtraSections";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState, type HTMLAttributes } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Archive,
@@ -161,6 +162,23 @@ export function FeaturesPageSections({
     </div>
   );
 
+  const canvasSelection = useContext(NativeCanvasSelectionContext);
+  const canvasSection = (key: NativeFeaturesPresentationKind): HTMLAttributes<HTMLElement> & { "data-ef-native-selection"?: string } => canvasSelection && previewMode
+    ? {
+      "data-ef-native-selection": "features:" + key,
+      tabIndex: 0,
+      "aria-label": nativeFeaturesSectionLabels[key],
+      "aria-keyshortcuts": "Enter Space",
+      onClick: event => {
+        if (event.defaultPrevented || event.button !== 0) return;
+        canvasSelection(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", false));
+      },
+      onKeyDown: event => {
+        if (event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
+        if (canvasSelection(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", true))) event.preventDefault();
+      },
+    }
+    : {};
   const sectionLayout = (key: NativeFeaturesPresentationKind, base: string, padding: "heroPadding" | "sectionPadding" = "sectionPadding") => {
     const appearance = nativePresentation?.[key];
     const width = appearance?.width === "narrow" ? "max-w-5xl" :
@@ -247,7 +265,7 @@ export function FeaturesPageSections({
           if (featuresCopy.showHeader === false) return null;
           return (
             <section
-              key="header"
+              key="header" {...canvasSection("header")}
               className={sectionSurface("header", "relative w-full overflow-hidden overflow-x-clip border-b border-border bg-background")}
             >
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -321,7 +339,7 @@ export function FeaturesPageSections({
           if (featuresCopy.showPreviews === false) return null;
           return (
             <section
-              key="previews"
+              key="previews" {...canvasSection("previews")}
               id={previewMode ? undefined : "discord-showcase"}
               className={sectionSurface("previews", "scroll-mt-20 border-b border-border bg-zinc-950/75")}
             >
@@ -558,7 +576,7 @@ export function FeaturesPageSections({
         if (sectionKey === "workflow") {
           if (featuresCopy.showWorkflow === false || visibleWorkflowSteps.length === 0) return null;
           return (
-            <section key="workflow" className={sectionSurface("workflow", "border-b border-border bg-background")}>
+            <section key="workflow" {...canvasSection("workflow")} className={sectionSurface("workflow", "border-b border-border bg-background")}>
               <div className={sectionLayout("workflow", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className={cn("max-w-2xl", featuresCopy.sectionAlignment === "center" && "mx-auto text-center")}>
                   {(featuresCopy.sectionText?.["features-text-6"] ?? "In-Place Lifecycle Tracking") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-6"] ?? "In-Place Lifecycle Tracking"}</p>)}
@@ -640,7 +658,7 @@ export function FeaturesPageSections({
         if (sectionKey === "metadata_demo") {
           if (featuresCopy.showMetadataDemo === false) return null;
           return (
-            <section key="metadata_demo" className={sectionSurface("metadata_demo", "border-b border-border bg-zinc-950/75")}>
+            <section key="metadata_demo" {...canvasSection("metadata_demo")} className={sectionSurface("metadata_demo", "border-b border-border bg-zinc-950/75")}>
               <div className={sectionLayout("metadata_demo", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="max-w-2xl">
                   {(featuresCopy.sectionText?.["features-text-7"] ?? "Metadata Normalization") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-7"] ?? "Metadata Normalization"}</p>)}
@@ -767,7 +785,7 @@ export function FeaturesPageSections({
         if (sectionKey === "galleries") {
           if (featuresCopy.showGalleries === false) return null;
           return (
-            <section key="galleries" className={sectionSurface("galleries", "border-b border-border bg-background")}>
+            <section key="galleries" {...canvasSection("galleries")} className={sectionSurface("galleries", "border-b border-border bg-background")}>
               <div className={sectionLayout("galleries", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid items-center gap-10 lg:grid-cols-12">
                   <div className="space-y-4 lg:col-span-5">
@@ -891,7 +909,7 @@ export function FeaturesPageSections({
         if (sectionKey === "widget_showcase") {
           if (featuresCopy.showWidgetShowcase === false) return null;
           return (
-            <section key="widget_showcase" className={sectionSurface("widget_showcase", "border-b border-border bg-zinc-950/75")}>
+            <section key="widget_showcase" {...canvasSection("widget_showcase")} className={sectionSurface("widget_showcase", "border-b border-border bg-zinc-950/75")}>
               <div className={sectionLayout("widget_showcase", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid items-start gap-10 lg:grid-cols-12">
                   <div className="space-y-5 lg:col-span-5">
@@ -920,7 +938,7 @@ export function FeaturesPageSections({
         if (sectionKey === "archive_showcase") {
           if (featuresCopy.showArchiveShowcase === false) return null;
           return (
-            <section key="archive_showcase" className={sectionSurface("archive_showcase", "border-b border-border bg-background")}>
+            <section key="archive_showcase" {...canvasSection("archive_showcase")} className={sectionSurface("archive_showcase", "border-b border-border bg-background")}>
               <div className={sectionLayout("archive_showcase", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div className="max-w-2xl">
@@ -968,7 +986,7 @@ export function FeaturesPageSections({
         if (sectionKey === "server_controls") {
           if (featuresCopy.showServerControls === false) return null;
           return (
-            <section key="server_controls" className={sectionSurface("server_controls", "border-b border-border bg-zinc-950/75")}>
+            <section key="server_controls" {...canvasSection("server_controls")} className={sectionSurface("server_controls", "border-b border-border bg-zinc-950/75")}>
               <div className={sectionLayout("server_controls", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="max-w-2xl">
                   {(featuresCopy.sectionText?.["features-text-24"] ?? "Server Administration & Isolation") && (<p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{featuresCopy.sectionText?.["features-text-24"] ?? "Server Administration & Isolation"}</p>)}
@@ -1005,7 +1023,7 @@ export function FeaturesPageSections({
             return null;
           }
           return (
-            <section key="capabilities" className={sectionSurface("capabilities", "border-b border-border bg-background")}>
+            <section key="capabilities" {...canvasSection("capabilities")} className={sectionSurface("capabilities", "border-b border-border bg-background")}>
               <div className={sectionLayout("capabilities", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8")}>
                 <div className="grid gap-10 lg:grid-cols-12">
                   <div className="space-y-4 lg:col-span-4">
@@ -1074,7 +1092,7 @@ export function FeaturesPageSections({
           if (featuresCopy.showSlashCommands === false) return null;
           return (
             <section
-              key="slash_commands"
+              key="slash_commands" {...canvasSection("slash_commands")}
               className={sectionSurface("slash_commands", sectionLayout("slash_commands", "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8"))}
             >
               <SlashCommandsSection
@@ -1089,7 +1107,7 @@ export function FeaturesPageSections({
         if (sectionKey === "cta") {
           if (featuresCopy.showCta === false) return null;
           return (
-            <section key="cta" className={sectionSurface("cta", "border-t border-border bg-zinc-950")}>
+            <section key="cta" {...canvasSection("cta")} className={sectionSurface("cta", "border-t border-border bg-zinc-950")}>
               <div
                 className={cn(
                   sectionLayout("cta", "mx-auto max-w-4xl px-4 sm:px-6 lg:px-8"),

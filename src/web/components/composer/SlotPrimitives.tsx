@@ -1,3 +1,14 @@
+import { HomeCommunityInviteContext, HomeCommunitySection } from "@/features/homepage/HomeCommunitySection";
+import { normalizeCommunityInvite } from "../../../shared/platformServer";
+import { DEFAULT_SITE_PAGES_CONFIG } from "../../../shared/presentation";
+import { MonitoringCardLayout } from "@/components/common/MonitoringDisplay";
+import { getStoreCheckIntervalMs } from "../../../shared/appConfig";
+import { HOME_MONITORING_DOC, HOME_MONITORING_NODE } from "../../../shared/homeMonitoringNodes";
+import { applyNativeHomeMonitoring, getNativeHomePresentationAnchor, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
+import { normalizeMonitoring, type MonitoringAppearance } from "../../../shared/website";
+import { VehicleTimelineFields } from "@/components/listings/VehicleTimelineFields";
+import { RouteState } from "@/components/common/RouteState";
+import { getNativeErrorLayoutAnchor, nativeErrorLayoutVariants, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
 import { graphMediaImageStyle } from "../../../shared/graphMediaPlacement";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -46,6 +57,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StudioFeatureExample, StudioFeatureExamples } from "./StudioFeatureExample";
 
 export interface SlotRenderContext {
+  sourceDocumentId?: string;
   graph: SiteGraphDocument;
   slotNames?: string[];
   audience: AudienceRole;
@@ -245,6 +257,7 @@ export function PrimitiveSlotView({
   const containerWidths = useAuthoredContainerWidths(containerElement, containerNamesKey);
   const uniqueId = useId();
   const studioFeatureExamples = useContext(StudioFeatureExamples);
+  const visitorCommunityInvite = useContext(HomeCommunityInviteContext);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const dialogTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -589,6 +602,28 @@ export function PrimitiveSlotView({
     }
 
     case "quote": {
+      if (ctx.sourceDocumentId === HOME_MONITORING_DOC && node.id === "home-community" &&
+          node.legacySourceKey === "home.community" && node.parentId === null && node.slotName === "root" &&
+          ctx.graph.documents[HOME_MONITORING_DOC]?.nodes[node.id] === node) {
+        const invite = normalizeCommunityInvite(node.props.communityCtaUrl) || normalizeCommunityInvite(visitorCommunityInvite);
+        if (!invite) return null;
+        const nodes = ctx.graph.documents[HOME_MONITORING_DOC]?.nodes;
+        const children = Object.values(nodes ?? {}).filter(child => child.parentId === node.id);
+        const originalJoin = children.find(child => child.id === "home-community-join");
+        const hasExtraChildren = children.some(child => child !== originalJoin);
+        if (!hasExtraChildren) {
+          const defaults = DEFAULT_SITE_PAGES_CONFIG.home.sectionText ?? {};
+          const showButton = !originalJoin || (originalJoin.disposition !== "explicit_blank" &&
+            originalJoin.disposition !== "intentionally_deleted" &&
+            (!originalJoin.visibleAudiences?.length || originalJoin.visibleAudiences.includes(ctx.audience)) &&
+            hasAudienceAccess(ctx.audience, originalJoin.action?.minimumAudience ?? "anonymous"));
+          return <HomeCommunitySection
+            sectionProps={frameAttrs} invite={invite}
+            title={asString(node.props.title)} description={asString(node.props.description)}
+            buttonLabel={asString(originalJoin?.props.label, asString(node.props.buttonLabel, defaults["community-button"] ?? ""))}
+            showButton={showButton} previewMode />;
+        }
+      }
       const title = asString(node.props.title);
       const desc = asString(node.props.description);
       const notice = asString(node.props.modalNotice);
@@ -1316,6 +1351,18 @@ export function PrimitiveSlotView({
           : []),
       ];
       const annotation: CuratedReleaseAnnotation | undefined = listingId ? ctx.graph.curatedAnnotations[listingId] : undefined;
+      if (node.id === "history-detail-timeline" && !annotation) {
+        const timestamp = (value: unknown) => typeof value === "number" ? value : undefined;
+        return (
+          <div {...frameAttrs} className="grid gap-3 rounded-lg border border-border bg-zinc-950 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3 sm:p-5 tabular-nums">
+            <VehicleTimelineFields detectedAt={timestamp(record.detectedAt)}
+              lastVerifiedAt={timestamp(record.lastVerifiedAt)} soldOutAt={timestamp(record.soldOutAt)}
+              detectedLabel={asString(node.props.detectedLabel, "First Recorded")}
+              verifiedLabel={asString(node.props.verifiedLabel, "Last Checked")}
+              soldOutLabel={asString(node.props.soldOutLabel, "Confirmed Unavailable")} />
+          </div>
+        );
+      }
       const merged = mergeReleaseTimeline(verified, annotation);
       return (
         <ol {...frameAttrs} className="space-y-2 rounded-xl border border-border bg-card p-4 text-xs">
@@ -1337,6 +1384,31 @@ export function PrimitiveSlotView({
     }
 
     case "counters": {
+      if (ctx.sourceDocumentId === HOME_MONITORING_DOC && node.id === HOME_MONITORING_NODE &&
+          getNativeHomePresentationAnchor(ctx.graph, "monitoring") === node) {
+        const authored = resolveNativeHomeMonitoring(ctx.graph);
+        const settings = applyNativeHomeMonitoring(
+          normalizeMonitoring(node.props.monitoring as Partial<MonitoringAppearance> | undefined), authored,
+        );
+        const cadence = typeof node.props.storeCheckIntervalMinutes === "number" ? node.props.storeCheckIntervalMinutes : undefined;
+        // Composition does not fetch heartbeat data. Show the native pending or
+        // unavailable state rather than presenting derived counts as real monitoring.
+        return (
+          <section {...frameAttrs} className="w-full overflow-x-clip border-b border-border bg-zinc-950/70">
+            <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+              <div className="mx-auto w-full max-w-xl">
+                <MonitoringCardLayout settings={settings} instances={authored?.instances}
+                  showScheduled={node.props.showScheduledCheck !== false}
+                  scheduledLabel={authored?.scheduledLabel ?? asString(node.props.scheduledCheckLabel, "Scheduled Store Check")}
+                  snapshot={{
+                    state: ctx.runtimeState === "loading" ? "loading" : ctx.runtimeState === "unavailable" ? "verification_blocked" : ctx.runtimeState === "stale" ? "data_stale" : "monitoring_pending",
+                    intervalMs: getStoreCheckIntervalMs({ storeCheckIntervalMinutes: cadence }),
+                  }} />
+              </div>
+            </div>
+          </section>
+        );
+      }
       const now = ctx.simulatedNowMs ?? Date.now();
       return (
         <div {...frameAttrs} className="mx-auto grid w-full max-w-4xl gap-3 px-4 py-4 sm:grid-cols-3">
@@ -1467,36 +1539,55 @@ export function PrimitiveSlotView({
 
     // Site Shells & Recipes S01-S09
     case "error_shell": {
-      const kind = (asString(node.props.kind, "not_found") as "not_found" | "unavailable" | "denied");
-      const heading = asString(node.props.heading, "This page could not be found");
-      const body = asString(node.props.body);
-      const primaryLabel = asString(node.props.primaryActionLabel, "Go to homepage");
-      const primaryHref = asString(node.props.primaryActionHref, "/");
-      const IconComp = kind === "denied" ? Lock : kind === "unavailable" ? ServerCrash : SearchX;
-      return (
-        <div {...frameAttrs} className="mx-auto my-8 w-full max-w-md rounded-xl border border-border bg-card p-6">
-          <IconComp className="mb-4 h-6 w-6 text-muted-foreground" aria-hidden="true" />
-          <p className="text-xs text-muted-foreground">Everfall Limited Watcher</p>
-          <h1 className="mt-2 text-xl font-semibold text-white">{heading}</h1>
-          {body && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{body}</p>}
-          <div className="mt-5 flex flex-wrap gap-2">
-            {ctx.previewMode ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => triggerActionOrNotice(`Simulated error action: ${primaryLabel}`)}
-              >
-                {primaryLabel}
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" asChild>
-                <a href={isSafeHref(primaryHref) || "/"}>{primaryLabel}</a>
-              </Button>
-            )}
+      const kind = node.props.kind === "denied" || node.props.kind === "unavailable" ? node.props.kind : "not_found";
+      // Keep the original visitor card for arbitrary or linked custom-page nodes.
+      // Only the proven migrated HTTP fallback anchor uses the native fallback.
+      if (ctx.sourceDocumentId !== nativeErrorLayoutVariants[kind].documentId || getNativeErrorLayoutAnchor(ctx.graph, kind) !== node) {
+        const kind = (asString(node.props.kind, "not_found") as "not_found" | "unavailable" | "denied");
+        const heading = asString(node.props.heading, "This page could not be found");
+        const body = asString(node.props.body);
+        const primaryLabel = asString(node.props.primaryActionLabel, "Go to homepage");
+        const primaryHref = asString(node.props.primaryActionHref, "/");
+        const IconComp = kind === "denied" ? Lock : kind === "unavailable" ? ServerCrash : SearchX;
+        return (
+          <div {...frameAttrs} className="mx-auto my-8 w-full max-w-md rounded-xl border border-border bg-card p-6">
+            <IconComp className="mb-4 h-6 w-6 text-muted-foreground" aria-hidden="true" />
+            <p className="text-xs text-muted-foreground">Everfall Limited Watcher</p>
+            <h1 className="mt-2 text-xl font-semibold text-white">{heading}</h1>
+            {body && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{body}</p>}
+            <div className="mt-5 flex flex-wrap gap-2">
+              {ctx.previewMode ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => triggerActionOrNotice(`Simulated error action: ${primaryLabel}`)}
+                >
+                  {primaryLabel}
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={isSafeHref(primaryHref) || "/"}>{primaryLabel}</a>
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
-      );
+        );
+      }
+      const authored = ctx.graph.errorVariants?.[kind];
+      const readCopy = (value: unknown, inherited?: string) => typeof value === "string" ? value : inherited;
+      const copy = {
+        heading: readCopy(node.props.heading, authored?.heading),
+        body: readCopy(node.props.body, authored?.body),
+        primaryActionLabel: readCopy(node.props.primaryActionLabel, authored?.primaryActionLabel),
+        primaryActionHref: isSafeHref(readCopy(node.props.primaryActionHref, authored?.primaryActionHref) ?? "") || "/",
+        secondaryActionLabel: readCopy(node.props.secondaryActionLabel, authored?.secondaryActionLabel),
+      };
+      return <div {...frameAttrs}>
+        <RouteState kind={kind} embedded copy={copy}
+          nativeLayout={sanitizeNativeErrorLayout(node.props.nativeErrorLayout)}
+          simulateAction={ctx.previewMode ? (label) => triggerActionOrNotice(`Simulated error action: ${label}`) : undefined} />
+      </div>;
     }
 
     case "hero_recipe": {

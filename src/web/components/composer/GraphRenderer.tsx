@@ -191,6 +191,7 @@ export function GraphRenderer({
       (scopeNodesById === document.nodes ? compiledMap.get(node.id) : undefined) ?? compileNodeStyles(node, compileContext);
 
     const ctx: SlotRenderContext = {
+      sourceDocumentId: scopeNodesById === document.nodes ? document.id : undefined,
       graph,
       slotNames: node.kind === "component_instance"
         ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node, childrenInScope })

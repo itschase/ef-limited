@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { PublishImpactReview } from "./PublishImpactReview";
+import { confirmWebsiteReview, type WebsiteReviewBinding } from "../../../shared/publicationReviewGuard";
 import { formatLocalDateTime } from "@/lib/utils";
 import { legalContentErrors } from "../../../shared/legalContent";
 import { websitePublicationErrors } from "../../../shared/websiteValidation";
@@ -40,6 +41,8 @@ export function PublicationControls({
   const homeTrigger = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const [review, setReview] = useState<"publish" | string | null>(null);
+  const [reviewedPublish, setReviewedPublish] = useState<WebsiteReviewBinding | null>(null);
+  const [nativeReviewAcknowledged, setNativeReviewAcknowledged] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [importReview, setImportReview] = useState<{ accountId: string; revision: number; result: ReturnType<typeof reviewWebsiteDraftTransfer> } | null>(null);
   const { data: publicContent, isError: deliveryError } = useQuery<PublicPresentationResponse>({
@@ -95,6 +98,14 @@ export function PublicationControls({
     },
   });
   if (!status) return null;
+  const publishConfirmation = confirmWebsiteReview({
+    reviewed: reviewedPublish,
+    current: { accountId, revision: status.revision },
+    unsaved,
+    impact: status.graphImpact,
+    nativeReviewAcknowledged,
+  });
+  const hasUnverifiedImpact = Boolean(status.graphImpact?.truncated || status.graphImpact?.routes.some(route => route.unverifiedChanges > 0));
   const errors = response?.bundle.pages ? [...legalContentErrors(response.bundle.pages), ...websitePublicationErrors(response.bundle.pages)] : [];
   const exportDraft = () => {
     const blob = new Blob(
@@ -183,7 +194,11 @@ export function PublicationControls({
           <Button
             size="sm"
             disabled={unsaved || !status.hasDraft || mutation.isPending}
-            onClick={() => setReview("publish")}
+            onClick={() => {
+              setReviewedPublish({ accountId, revision: status.revision });
+              setNativeReviewAcknowledged(false);
+              setReview("publish");
+            }}
           >
             Review & publish
           </Button>
@@ -371,6 +386,18 @@ export function PublicationControls({
               </DialogDescription>
             </DialogHeader>
             {review === "publish" && <PublishImpactReview impact={status.graphImpact} />}
+            {review === "publish" && publishConfirmation === "stale" && (
+              <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
+                The saved draft changed after this review opened, or you have unsaved edits. Close this review and open it again from the saved draft.
+              </p>
+            )}
+            {review === "publish" && publishConfirmation !== "stale" && hasUnverifiedImpact && (
+              <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
+                <input type="checkbox" className="mt-0.5" checked={nativeReviewAcknowledged}
+                  onChange={event => setNativeReviewAcknowledged(event.target.checked)} />
+                <span>I reviewed the native previews and understand that some live effects could not be verified.</span>
+              </label>
+            )}
             {review === "publish" && Boolean(status.changes?.length) && <details className="max-h-80 overflow-auto rounded-md border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Review changed fields ({status.changes!.length}{status.changes!.length === 200 ? "+" : ""})</summary><div className="mt-3 space-y-4">{status.changes!.map((change,index) => <div key={index} className="space-y-2 border-t border-border pt-3 text-sm"><p className="font-medium capitalize">{change.field}</p><p className="break-words text-muted-foreground"><span className="font-medium">Before: </span>{change.before || "Empty"}</p><p className="break-words"><span className="font-medium">After: </span>{change.after || "Empty"}</p></div>)}</div></details>}
             {review === "publish" && errors.length > 0 && (
               <div role="alert" className="text-sm text-destructive">
@@ -388,15 +415,16 @@ export function PublicationControls({
               <Button
                 disabled={
                   mutation.isPending ||
-                  (review === "publish" && errors.length > 0)
+                  (review === "publish" && (errors.length > 0 || publishConfirmation !== "ready"))
                 }
-                onClick={() =>
-                  mutation.mutate(
-                    review === "publish"
-                      ? { action: "publish" }
-                      : { action: "rollback", restoreId: review! },
-                  )
-                }
+                onClick={() => {
+                  if (review === "publish") {
+                    if (!reviewedPublish || errors.length > 0 || publishConfirmation !== "ready") return;
+                    mutation.mutate({ action: "publish", reviewedRevision: reviewedPublish.revision });
+                  } else if (review) {
+                    mutation.mutate({ action: "rollback", restoreId: review });
+                  }
+                }}
               >
                 {mutation.isPending ? "Publishing…" : "Publish website"}
               </Button>

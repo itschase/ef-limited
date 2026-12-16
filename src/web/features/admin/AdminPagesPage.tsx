@@ -1,3 +1,5 @@
+import { HomeCommunityInviteContext } from "@/features/homepage/HomeCommunitySection";
+import { resolveNativeChangelogCopy } from "../../../shared/nativeChangelogPresentation";
 import { homeCommunityInviteOverride } from "../../../shared/platformServer";
 import { PublicationControls } from "./PublicationControls";
 import { WebsiteSettingsEditor } from "./WebsiteSettingsEditor";
@@ -83,6 +85,7 @@ import { findStudioCustomPageReference, StudioNativeCustomPage } from "./StudioC
 import { StudioFeaturesReference } from "./StudioFeaturesReference";
 import { StudioHistoryFrame, StudioReadOnlyActions } from "./StudioHistoryFrame";
 import { HistoryStudioReference } from "@/features/history/HistoryPage";
+import { HISTORY_BROWSE_DOC, HISTORY_DETAIL_DOC, isHistoryNativeInspectorTarget } from "../../../shared/historyNativePresentation";
 import { resolveHistoryNativePresentation } from "../../../shared/historyNativePresentation";
 import { ChangelogStudioReference } from "@/features/changelog/ChangelogPage";
 import { StudioEditorialReference } from "./StudioEditorialReference";
@@ -1675,7 +1678,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
   if (presentationError && !presentationRes) return <AppShell requireAdmin title="Pages & Content Editor"><QueryState error={presentationError} onRetry={() => void refetch()}>Saved content could not be loaded. Editing is paused to protect existing pages.</QueryState></AppShell>;
 
   const studioWorkspace = graphDraft ? (
-    <StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
+    <HomeCommunityInviteContext.Provider value={livePresentation?.joinUrl ?? null}><StudioFeatureExamples.Provider value={featureExampleData("saved")}><StudioWorkspace
               featureExampleData={featureExampleData}
               standalonePreviewId={standalonePreviewId}
               onPreviewReadTarget={setReadTarget}
@@ -1692,13 +1695,18 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 setActiveTab(page === "changelog" ? "site" : page);
                 setEditorMode("sections");
               }}
-              nativeHistoryPreview={({ route, source, audience, packageId, graph, frame }) => {
+              nativeHistoryPreview={({ route, source, audience, packageId, graph, frame, selectedNodeId, onSelectNode }) => {
                 const bundle = source === "active" ? presentationRes?.activeBundle : presentationRes?.bundle;
                 if (!bundle?.pages) return null;
                 const detail = route === "history_detail";
+                const document = graph.documents[detail ? HISTORY_DETAIL_DOC : HISTORY_BROWSE_DOC];
+                const selection = onSelectNode && document ? {
+                  selectedNodeId, onSelectNode,
+                  canSelect: (id: string) => isHistoryNativeInspectorTarget(graph, document, id),
+                } : undefined;
                 const visitorGraph = !graph.isSyntheticSandbox ? projectVisitorGraph(graph, bundle.pages.home) : undefined;
                 return <StudioHistoryFrame site={bundle.pages.site} frame={frame} detail={detail}>
-                  <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId}
+                  <HistoryStudioReference audience={audience} isDetail={detail} packageId={packageId} selection={selection}
                     publicOrigin={livePresentation?.publicOrigin}
                     historyPresentation={resolveHistoryNativePresentation("published", visitorGraph)}
                     readOnlyShell={{ graph: visitorGraph, creator: legalPreviewSession?.creatorProfile,
@@ -1736,7 +1744,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 if (page === "changelog") {
                   return <StudioHistoryFrame site={bundle.pages.site} frame={{ width: viewportWidth ?? "fluid", ...frame }}
                     title="Native Changelog page preview">
-                    <ChangelogStudioReference audience={audience} site={bundle.pages.site} />
+                    <ChangelogStudioReference audience={audience} site={{ ...bundle.pages.site, ...resolveNativeChangelogCopy(liveShapeGraph ?? bundle.graph, bundle.pages.site) }} />
                   </StudioHistoryFrame>;
                 }
                 const home = page === "home"
@@ -1810,7 +1818,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                 }
                 saveMutation.mutate({ tab: activeTab, graph, graphBaseRevision: graphEditBase, graphGeneration: graphEditGeneration.current });
               }}
-            /></StudioFeatureExamples.Provider>
+            /></StudioFeatureExamples.Provider></HomeCommunityInviteContext.Provider>
   ) : null;
   if (standalonePreviewId !== null) {
     if (isLoading || !studioWorkspace) return <main className="p-6" role="status">Loading saved preview.</main>;

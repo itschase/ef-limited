@@ -1,3 +1,4 @@
+import { CHANGELOG_NATIVE_HEADING, changelogNativeFields, resolveNativeChangelogCopy } from "./shared/nativeChangelogPresentation";
 import { DASHBOARD_SUMMARY_ANCHOR, DASHBOARD_SUMMARY_LAYOUT_PROP, getDashboardSummaryAnchor, sanitizeDashboardSummaryLayout } from "./shared/nativeDashboardSummary";
 import { PUBLIC_SHELL_ID, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_FOOTER_HIDDEN, resolveNativePublicShell } from "./shared/nativePublicShell";
 import type { PublicationGraphImpact, PublicationGraphImpactRoute } from "./shared/publicationGraphImpact";
@@ -112,6 +113,7 @@ export function publicSiteView(content: PublicSiteContent): PublicSiteContent {
       ...pages,
       site: {
         ...pages.site,
+        ...resolveNativeChangelogCopy(graph, pages.site),
         customPages: publicLegacyCustomPages(pages, graph),
       },
     },
@@ -192,7 +194,7 @@ function nativeImpactFingerprint(route: RouteManifestEntry, graph: SiteGraphDocu
           })),
       ];
     }
-    case "changelog": return null; // Its native body has no graph-driven editor properties.
+    case "changelog": return [content.pages.site.changelogHeading, content.pages.site.changelogDescription];
     default: return undefined;
   }
 }
@@ -205,7 +207,9 @@ function knownNativeImpact(route: RouteManifestEntry) {
 /** Intersect the specific native publisher projections with the already sanitized graph.
  * Generic GraphRenderer fields may be serialized for tooling and are not proof that a
  * native route actually renders them. */
-function nativeImpactProps(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, id: string): GraphNode["props"] {
+function nativeImpactProps(route: RouteManifestEntry, graph: SiteGraphDocument | undefined, id: string, site: SitePagesConfig["site"]): GraphNode["props"] {
+  if (route.builtInKey === "changelog" && id === CHANGELOG_NATIVE_HEADING)
+    return Object.fromEntries(changelogNativeFields.map(([prop, field]) => [prop, site[field]]));
   const publicRoute = graph?.routes[route.id];
   if (!graph || publicRoute?.documentId !== route.documentId) return {};
   const nodes = graph.documents[route.documentId]?.nodes;
@@ -307,8 +311,8 @@ export function reviewPublicationGraphImpact(state: SiteEditorState): Publicatio
         continue;
       }
       if (monitoringOwner && isPlainHomeMonitoringNode(oldNode, id) && isPlainHomeMonitoringNode(newNode, id)) continue;
-      const oldProps = isNative ? nativeImpactProps(oldRoute ?? route,publicBefore.graph,id) : pubOld?.props;
-      const newProps = isNative ? nativeImpactProps(newRoute ?? route,publicAfter.graph,id) : pubNew?.props;
+      const oldProps = isNative ? nativeImpactProps(oldRoute ?? route,publicBefore.graph,id,publicBefore.pages.site) : pubOld?.props;
+      const newProps = isNative ? nativeImpactProps(newRoute ?? route,publicAfter.graph,id,publicAfter.pages.site) : pubNew?.props;
       const walk = (left: unknown,right: unknown,path: string[]) => {
         if (sameImpactValue(left,right)) return;
         if (measured >= IMPACT_FIELD_LIMIT) { output.truncated = true; return; }

@@ -15,6 +15,20 @@ export const nativeFeaturesPresentationAnchors = {
 } as const;
 
 export type NativeFeaturesPresentationKind = keyof typeof nativeFeaturesPresentationAnchors;
+export const nativeFeaturesSectionLabels = {
+  header: "Features heading",
+  previews: "Discord preview tabs",
+  workflow: "How it works",
+  metadata_demo: "Metadata example",
+  galleries: "Vehicle galleries",
+  widget_showcase: "Standalone widget",
+  archive_showcase: "Drop archive",
+  server_controls: "Server setup controls",
+  capabilities: "Capabilities",
+  slash_commands: "Slash commands",
+  cta: "Closing call to action",
+} satisfies Record<NativeFeaturesPresentationKind, string>;
+
 export interface NativeFeaturesSectionAppearance {
   width?: "narrow" | "standard" | "wide";
   spacing?: "compact" | "standard" | "spacious";
@@ -65,6 +79,16 @@ export function getNativeFeaturesPresentationAnchor(graph: SiteGraphDocument | u
       (node.visibleAudiences !== undefined && (!Array.isArray(node.visibleAudiences) ||
         (node.visibleAudiences.length && !node.visibleAudiences.includes("anonymous"))))) return;
   return node;
+}
+
+/** Native canvas selection follows the same canonical anchor as publication. */
+export function resolveNativeFeaturesSelection(
+  graph: SiteGraphDocument, documentId: string | undefined, marker: string | null,
+): { section: NativeFeaturesPresentationKind; nodeId: string } | undefined {
+  if (documentId !== "doc-features" || !marker?.startsWith("features:")) return;
+  const section = marker.slice("features:".length) as NativeFeaturesPresentationKind;
+  const node = getNativeFeaturesPresentationAnchor(graph, section);
+  if (node) return { section, nodeId: node.id };
 }
 
 export function resolveNativeFeaturesPresentation(

@@ -1324,6 +1324,54 @@ test("Home monitoring nodes survive save and activation without changing copy or
   assert.deepEqual(resolveNativeHomeMonitoring((await readSiteState(env))?.state.draft.graph)?.instances, []);
 });
 
+test("Home empty archive copy publishes only after activation and rolls back without losing the next draft", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeUpdateNode } = await import("../graphCommands");
+  const { resolveHomeReleasePresentation } = await import("../homeReleasePresentation");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const seed = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, seed.revision);
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages };
+  };
+  const before = await read();
+  const explicit = executeUpdateNode(draftGraph, {
+    documentId: "doc-home", nodeId: "home-listings-section",
+    patchProps: {
+      archiveEmptyTitle: "Fixture: a quiet archive", archiveEmptyDescription: "Fixture: no releases to show.",
+      homeReleaseEmptyTitleAuthored: true, homeReleaseEmptyDescriptionAuthored: true,
+    },
+  });
+  assert.ok(explicit.ok);
+  const staged = await saveSiteDraft(env, baseline.revision, { graph: explicit.graph });
+  const impact = reviewPublicationGraphImpact(staged)?.routes.find(route => route.path === "/");
+  assert.equal(impact?.projectedChanges, 4); // Two copy values and their two explicit authoring markers.
+  assert.equal(impact?.nonPublishedChanges, 0);
+  assert.equal(impact?.unverifiedChanges, 0);
+  assert.deepEqual(await read(), before);
+
+  const active = await publishSite(env, staged.revision);
+  const after = await read();
+  assert.deepEqual(resolveHomeReleasePresentation(after.source, after.graph)?.copy, {
+    archiveEmptyTitle: "Fixture: a quiet archive", archiveEmptyDescription: "Fixture: no releases to show.",
+  });
+  assert.deepEqual(after.pages, before.pages);
+  const nextEdit = executeUpdateNode(explicit.graph, {
+    documentId: "doc-home", nodeId: "home-listings-section",
+    patchProps: { archiveEmptyTitle: "Fixture: the next draft" },
+  });
+  assert.ok(nextEdit.ok);
+  const newer = await saveSiteDraft(env, active.revision, { graph: nextEdit.graph });
+  await publishSite(env, newer.revision, baseline.active.id);
+  const rolledBack = await read();
+  assert.deepEqual(rolledBack.graph, before.graph);
+  assert.deepEqual(rolledBack.pages, before.pages);
+  assert.equal((await readSiteState(env))?.state.draft.graph?.documents["doc-home"].nodes["home-listings-section"].props.archiveEmptyTitle,
+    "Fixture: the next draft");
+});
 test("publication review distinguishes equivalent Home monitoring adoption from a visible move", async () => {
   const { state, env, draftGraph } = await graphFixture();
   const { executeAdoptNativeHomeMonitoringDefaults, executeMoveNode, executeSetNativeHomeMonitoringInstances } = await import("../graphCommands");
@@ -1387,6 +1435,43 @@ test("native footer impact counts only independently verified consumers, retaini
   const malformed = review(["fixture-link","fixture-link"]);
   assert.equal(malformed.filter(row => row.projectedChanges).length, 0);
   assert.deepEqual(malformed.find(row => row.routeId === "shared")?.examples, ["shells"]);
+});
+test("native History canvas field uses the same search copy before and after explicit publication", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const { executeUpdateNode } = await import("../graphCommands");
+  const { HISTORY_BROWSE_DOC, historyNativeMarker, resolveHistoryNativePresentation } = await import("../historyNativePresentation");
+  const { projectVisitorGraph } = await import("../publicGraphProjection");
+  const { reviewPublicationGraphImpact } = await import("../../publicSitePublication");
+  const field = "searchPlaceholder";
+  const nodeId = "history-filter-bar";
+  const read = async () => {
+    const url = new URL("https://example.test/api/public/presentation");
+    const response = await handleApiRequest(new Request(url), env, url);
+    assert.equal(response?.status, 200);
+    return await response!.json() as { source: string; graph?: typeof draftGraph; pages: typeof state.published.pages };
+  };
+  const seed = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const baseline = await publishSite(env, seed.revision);
+  const original = await read();
+  const edit = executeUpdateNode(draftGraph, { documentId: HISTORY_BROWSE_DOC, nodeId,
+    patchProps: { [field]: "Fixture: search by title", [historyNativeMarker(field)]: true },
+  });
+  assert.ok(edit.ok);
+  const preview = resolveHistoryNativePresentation("published", projectVisitorGraph(edit.graph, original.pages.home));
+  assert.equal(preview.browse(nodeId, field), "Fixture: search by title");
+  const saved = await saveSiteDraft(env, baseline.revision, { graph: edit.graph });
+  assert.deepEqual(await read(), original);
+  const impact = reviewPublicationGraphImpact(saved)?.routes.find(route => route.path === "/history");
+  assert.ok(impact && impact.projectedChanges > 0);
+  assert.equal(impact.unverifiedChanges, 0);
+  const activated = await publishSite(env, saved.revision);
+  const after = await read();
+  assert.equal(resolveHistoryNativePresentation(after.source, after.graph).browse(nodeId, field), preview.browse(nodeId, field));
+  assert.deepEqual(after.pages, original.pages);
+  await publishSite(env, activated.revision, baseline.active.id);
+  const restored = await read();
+  assert.deepEqual(restored.graph, original.graph);
+  assert.deepEqual(restored.pages, original.pages);
 });
 test("native History gallery art direction stays private until activation and rolls back without changing content", async () => {
   const { state, env, draftGraph } = await graphFixture();

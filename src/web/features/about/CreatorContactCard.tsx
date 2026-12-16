@@ -1,4 +1,5 @@
 import type { ContactBannerHeight, NativeEditorialLayout } from "../../../shared/nativeEditorialLayout";
+import { useEditorialCanvasMarker } from "@/components/common/EditorialCanvasSelection";
 import { useId } from "react";
 import { DiscordMark } from "@/components/common/DiscordMark";
 import type { CreatorProfile } from "@/lib/api";
@@ -19,6 +20,7 @@ function GitHubMark() {
 
 export function CreatorContactCard({ creator, heading = "Contact", embedded = false, previewMode = false, sectionWidth, bannerHeight, anonymousMedia = false }: { creator: CreatorProfile; heading?: string; embedded?: boolean; previewMode?: boolean; sectionWidth?: NativeEditorialLayout["width"]; bannerHeight?: ContactBannerHeight; anonymousMedia?: boolean }) {
   const headingId = useId();
+  const canvasMarker = useEditorialCanvasMarker();
   const displayName = creator.profile?.globalName || creator.username;
   const discordUrl =
     creator.profileUrl || (creator.id ? `https://discord.com/users/${creator.id}` : undefined);
@@ -31,6 +33,7 @@ export function CreatorContactCard({ creator, heading = "Contact", embedded = fa
     >
       <h2
         id={headingId}
+        {...canvasMarker("contact", "Select creator contact card")}
         className="mb-5 text-2xl font-bold tracking-tight text-white"
       >
         {heading}

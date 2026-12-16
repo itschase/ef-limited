@@ -1,10 +1,10 @@
-import { type ReactNode, useContext, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useContext, useRef } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { Menu } from "lucide-react";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import type { SessionResponse } from "@/lib/api";
-import { resolveNativePublicShell } from "../../../shared/nativePublicShell";
+import { hasNativePublicFooter, PUBLIC_SHELL_FOOTER, PUBLIC_SHELL_ID, resolveNativePublicShell } from "../../../shared/nativePublicShell";
 import {
   useAuthActions,
   useSession,
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { UserAccountMenu } from "./UserAccountMenu";
 import { CreatorProfileCard } from "./CreatorProfileCard";
 import { WebsiteNavigation } from "./WebsiteNavigation";
+import { nativeCanvasHit, NativeCanvasSelectionContext } from "@/components/common/nativeCanvasHit";
 import { WebsitePreviewContext } from "./WebsiteBoundary";
 
 export function PublicLayout({ children, readOnlyPreview }: {
@@ -31,6 +32,9 @@ export function PublicLayout({ children, readOnlyPreview }: {
   const navClasses = "flex min-w-0 items-center gap-1 max-sm:max-w-[calc(100vw-7.5rem)] max-sm:overflow-x-auto sm:flex-wrap sm:justify-end";
   const drawerRef = useRef<HTMLDetailsElement>(null);
   const preview = useContext(WebsitePreviewContext);
+  const selectNativeNode = useContext(NativeCanvasSelectionContext);
+  const selectFooter = readOnlyPreview && selectNativeNode && hasNativePublicFooter(readOnlyPreview.graph?.shells[PUBLIC_SHELL_ID])
+    ? selectNativeNode : undefined;
   useSessionSync();
   const navigate = useNavigate();
   const { data: session, isLoading } = useSession();
@@ -130,7 +134,21 @@ export function PublicLayout({ children, readOnlyPreview }: {
       >
         {children}
       </main>
-      <footer className="w-full min-w-0 border-t border-border bg-background">
+      <footer {...(selectFooter ? {
+        "data-ef-native-selection": PUBLIC_SHELL_FOOTER,
+        tabIndex: 0,
+        "aria-label": "Edit shared footer",
+        "aria-keyshortcuts": "Enter Space",
+        onClick: (event: MouseEvent<HTMLElement>) => {
+          if (!event.defaultPrevented && event.button === 0)
+            selectFooter(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", false));
+        },
+        onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+          if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ") &&
+              selectFooter(nativeCanvasHit(event.target, event.currentTarget, "data-ef-native-selection", true)))
+            event.preventDefault();
+        },
+      } : {})} className="w-full min-w-0 border-t border-border bg-background">
         <div className={`mx-auto grid ${shellWidth} items-start gap-4 px-4 py-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-6 lg:px-8`}>
           <div className="min-w-0 space-y-2">
           <div className="text-sm font-semibold">Everfall Limited Watcher</div>

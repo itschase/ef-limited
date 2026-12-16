@@ -175,3 +175,38 @@ test("editorial contact banner appearance is isolated from other routes and the 
   assert.equal(active.graph?.documents["doc-terms"].nodes["terms-contact"].props.nativeContactBannerHeight, "compact");
   assert.deepEqual(active.pages.terms, state.published.pages.terms);
 });
+
+test("Changelog Studio heading override reviews, publishes, and rolls back only the existing copy projection", async () => {
+  const env = { MEDIA_BUCKET: storage() };
+  const bundle = createDefaultPresentationConfig();
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const graph = migratePresentationToGraph(state.published);
+  assert.ok(bundle.pages);
+  const baseline = state.published.pages.site.changelogHeading;
+  graph.documents["doc-changelog"].nodes["changelog-header"].props.nativeChangelogTitle = "Authored heading fixture";
+  graph.documents["doc-changelog"].nodes["changelog-feed"].props.text = "Private fixture diagnostic";
+  graph.documentRevision++;
+  const saved = await saveSiteDraft(env, state.revision, { graph });
+  assert.equal(publicSiteView(saved.published).pages.site.changelogHeading, baseline);
+  const impact = reviewPublicationGraphImpact(saved)?.routes.find(route => route.routeId === "route-changelog");
+  assert.equal(impact?.projectedChanges, 1);
+  assert.equal(impact?.nonPublishedChanges, 1);
+  const activated = await publishSite(env, saved.revision);
+  const publicView = publicSiteView(activated.published);
+  assert.equal(publicView.pages.site.changelogHeading, "Authored heading fixture");
+  assert.equal(publicView.pages.site.changelogDescription, bundle.pages.site.changelogDescription);
+  assert.equal(publicView.graph?.documents["doc-changelog"], undefined);
+  assert.equal(JSON.stringify(publicView).includes("Private fixture diagnostic"), false);
+  const url = new URL("https://changelog-public-copy.invalid/api/public/presentation");
+  const response = await handleApiRequest(new Request(url), env, url);
+  assert.equal(response?.status, 200, "public website settings are readable without a session");
+  const notesUrl = new URL("/api/changelog", url);
+  assert.equal((await handleApiRequest(new Request(notesUrl), env, notesUrl))?.status, 401, "anonymous cannot read the member release notes");
+  const payload = await response!.json() as typeof publicView;
+  assert.equal(payload.pages.site.changelogHeading, "Authored heading fixture");
+  assert.equal(payload.pages.site.changelogDescription, bundle.pages.site.changelogDescription);
+  assert.equal(payload.graph?.documents["doc-changelog"], undefined);
+  assert.equal(JSON.stringify(payload).includes("Private fixture diagnostic"), false);
+  const rolledBack = await publishSite(env, activated.revision, state.active.id);
+  assert.equal(publicSiteView(rolledBack.published).pages.site.changelogHeading, baseline);
+});
