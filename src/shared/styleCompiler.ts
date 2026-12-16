@@ -1,3 +1,4 @@
+import { resolveComponentDefinition } from "./graphResolution";
 import type {
   ComponentDefinition,
   ContainerConditionRule,
@@ -76,6 +77,7 @@ export function sanitizeCssLengthOrKeyword(value: string | undefined): string | 
 export function sanitizeSafeColor(value: string | undefined): string | undefined {
   if (!value || typeof value !== "string") return undefined;
   const trimmed = value.trim();
+  if (/[{};<>\\]/.test(trimmed) || /url\s*\(/i.test(trimmed)) return undefined;
   if (CSS_TOKEN_PATTERN.test(trimmed) || SAFE_COLOR_PATTERN.test(trimmed)) {
     return trimmed;
   }
@@ -234,7 +236,10 @@ function mergeStyleLayer(
   if (incoming.flexDirection) recordScalar("flexDirection", "flexDirection", incoming.flexDirection);
   if (incoming.flexWrap) recordScalar("flexWrap", "flexWrap", incoming.flexWrap);
   if (incoming.alignItems) recordScalar("alignItems", "alignItems", incoming.alignItems);
-  if (incoming.justifyContent) recordScalar("justifyContent", "justifyContent", incoming.justifyContent);
+  if (incoming.justifyContent) {
+    const value = incoming.justifyContent;
+    recordScalar("justifyContent", "justifyContent", value === "between" || value === "around" ? "space-" + value : value);
+  }
   if (incoming.gap) recordScalar("gap", "gap", sanitizeCssLengthOrKeyword(incoming.gap));
   if (incoming.rowGap) recordScalar("rowGap", "rowGap", sanitizeCssLengthOrKeyword(incoming.rowGap));
   if (incoming.columnGap) recordScalar("columnGap", "columnGap", sanitizeCssLengthOrKeyword(incoming.columnGap));
@@ -340,8 +345,8 @@ export function compileNodeStyles(
   const warnings: string[] = [];
 
   // 1. Definition base + variant
-  const def = node.definitionRef
-    ? context.definitions?.[node.definitionRef.definitionId]
+  const def = context.definitions
+    ? resolveComponentDefinition({ definitions: context.definitions }, node.definitionRef).definition
     : undefined;
   const defRoot = def?.rootNodeIds[0] ? def.nodes[def.rootNodeIds[0]] : undefined;
   if (defRoot?.styles) {
@@ -506,10 +511,7 @@ export function compileNodeStyles(
   }
 
   // Resolve active token set variables strictly inside authored scope + portal bridge
-  const activeTokens =
-    (node.tokenContextId && context.tokens?.[node.tokenContextId]?.tokens) ||
-    (context.activeTokenSetId && context.tokens?.[context.activeTokenSetId]?.tokens) ||
-    DEFAULT_TOKENS;
+  const activeTokens = buildPortalBridgeVars(context, node.tokenContextId);
 
   const kebabPairs = Object.entries(cssDeclarations).map(([k, v]) => {
     const kebab = k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
@@ -539,5 +541,11 @@ export function buildPortalBridgeVars(
     (tokenContextId && context.tokens?.[tokenContextId]?.tokens) ||
     (context.activeTokenSetId && context.tokens?.[context.activeTokenSetId]?.tokens) ||
     DEFAULT_TOKENS;
-  return { ...DEFAULT_TOKENS, ...tokenMap };
+  const tokens = { ...DEFAULT_TOKENS };
+  for (const [name, value] of Object.entries(tokenMap)) {
+    if (/^--ef-[a-zA-Z0-9_-]+$/.test(name) && (sanitizeSafeColor(value) || sanitizeCssLengthOrKeyword(value))) {
+      tokens[name] = value;
+    }
+  }
+  return tokens;
 }

@@ -18,7 +18,8 @@ import type {
   ValueDisposition,
   ViewportBreakpoint,
 } from "../../../shared/pageGraph";
-import { collectChildSlotNames } from "../../../shared/graphResolution";
+import { collectChildSlotNames, resolveComponentDefinition } from "../../../shared/graphResolution";
+import { planStudioComponentUpgrade } from "../../../shared/studioComponentUpgrade";
 import { compileNodeStyles } from "../../../shared/styleCompiler";
 import { evaluateCalculation, formatBoundValue, PROVIDER_CAPABILITY_REGISTRY } from "../../../shared/dataBindings";
 import { Badge } from "@/components/ui/badge";
@@ -112,6 +113,11 @@ export function StudioInspectors({
   onChangeSimulatedNow,
   onUpdateNode,
   onSetSlotOverride,
+  onSetInstanceVariant,
+  onCaptureInstanceVariant,
+  onPreviewInstanceUpgrade,
+  onUpgradeInstance,
+  upgradingPreviewNodeId,
   onUpdateCuratedAnnotation,
 }: {
   graph: SiteGraphDocument;
@@ -132,9 +138,49 @@ export function StudioInspectors({
     patchFields?: Partial<GraphNode>;
   }) => void;
   onSetSlotOverride?: (nodeId: string, slotName: string, mode: SlotOverrideMode) => void;
+  onSetInstanceVariant: (nodeId: string, variantId: string | null) => void;
+  onCaptureInstanceVariant?: (nodeId: string, label: string) => void;
+  onPreviewInstanceUpgrade?: (nodeId: string | null) => void;
+  onUpgradeInstance?: (nodeId: string, expectedFromVersion: number, expectedToVersion: number, expectedReceipt: string) => void;
+  upgradingPreviewNodeId?: string | null;
   onUpdateCuratedAnnotation: (listingId: string, patch: { editorialBadge?: string; ownerNote?: string; attribution?: string }) => void;
 }) {
   const uid = useId();
+  const [responsive, setResponsive] = useState(false);
+  const variantDefinition = resolveComponentDefinition(graph, node?.definitionRef).definition;
+  const [reviewedUpgrade, setReviewedUpgrade] = useState<string | null>(null);
+  const reviewUpgradeButton = useRef<HTMLButtonElement>(null);
+  const latestVersion = node?.definitionRef ? graph.definitions[node.definitionRef.definitionId]?.version : undefined;
+  const canReviewUpgrade = Boolean(node?.definitionRef && latestVersion !== undefined &&
+    latestVersion > node.definitionRef.version && document && onPreviewInstanceUpgrade && onUpgradeInstance);
+  const upgradeKey = canReviewUpgrade && node && document
+    ? JSON.stringify([document.id, node.id, node.definitionRef?.version, latestVersion]) : null;
+  const reviewOpen = upgradeKey !== null && reviewedUpgrade === upgradeKey;
+  const upgradePlan = reviewOpen && node && document
+    ? planStudioComponentUpgrade(graph, { documentId: document.id, nodeId: node.id, synthetic: graph.isSyntheticSandbox })
+    : undefined;
+  const variants = variantDefinition?.variantPresets ?? [];
+  const selectedPreset = variants.find((preset) => preset.id === node?.variantId);
+  const [variantDraft, setVariantDraft] = useState<{ documentId?: string; nodeId: string; label: string } | null>(null);
+  const variantDraftLabel = variantDraft && variantDraft.nodeId === node?.id &&
+    variantDraft.documentId === document?.id ? variantDraft.label : "";
+  const hasLocalStyles = Boolean(node?.styles && Object.values(node.styles).some((value) => value !== undefined));
+  const styles = responsive ? node?.responsiveStyles?.[breakpoint] : node?.styles;
+  function changeStyle(patch: NonNullable<GraphNode["styles"]>) {
+    if (!node) return;
+    if (!responsive) {
+      onUpdateNode({ nodeId: node.id, patchStyles: patch });
+      return;
+    }
+    onUpdateNode({
+      nodeId: node.id,
+      label: "Edit " + breakpoint + " styles",
+      patchFields: { responsiveStyles: {
+        ...node.responsiveStyles,
+        [breakpoint]: { ...styles, ...patch },
+      } },
+    });
+  }
   const [noteText, setNoteText] = useState("");
   const [annotationListingId, setAnnotationListingId] = useState("7815813");
 
@@ -374,6 +420,23 @@ export function StudioInspectors({
               </div>
             )}
 
+            {node.kind === "section" && node.id.startsWith("custom-") && Boolean(node.props.legacySection) && (
+              <div className="grid gap-2 rounded-lg border border-border p-2.5">
+                <Label htmlFor={uid + "-editorial-cta-label"}>Section button label</Label>
+                <ComposedInput
+                  id={uid + "-editorial-cta-label"}
+                  value={String(node.props.buttonLabel ?? "")}
+                  onCommit={(buttonLabel) => onUpdateNode({ nodeId: node.id, patchProps: { buttonLabel } })}
+                />
+                <Label htmlFor={uid + "-editorial-cta-url"}>Section button destination</Label>
+                <ComposedInput
+                  id={uid + "-editorial-cta-url"}
+                  value={String(node.props.buttonUrl ?? "")}
+                  onCommit={(buttonUrl) => onUpdateNode({ nodeId: node.id, patchProps: { buttonUrl } })}
+                />
+              </div>
+            )}
+
             {/* Link / CTA fields (C19) */}
             {(node.kind === "link" || node.kind === "button" || typeof node.props.href === "string") && (
               <div className="grid gap-2 rounded-lg border border-border bg-zinc-950/60 p-2.5">
@@ -399,7 +462,7 @@ export function StudioInspectors({
             )}
 
             {/* Image accessibility (B21/B22) */}
-            {node.kind === "image" && (
+            {(node.kind === "image" || node.kind === "gallery") && (
               <div className="space-y-2 rounded-lg border border-border bg-zinc-950/60 p-2.5">
                 <div className="flex items-center justify-between">
                   <Label htmlFor={`${uid}-decorative`} className="text-[11px]">Decorative Image (Empty Alt)</Label>
@@ -417,8 +480,9 @@ export function StudioInspectors({
                     <ComposedInput
                       id={`${uid}-alt-text`}
                       className="h-8 text-xs"
+                      placeholder={node.props.useVehicleNameAsAlt ? "Vehicle name" : undefined}
                       value={node.altText || ""}
-                      onCommit={(altText) => onUpdateNode({ nodeId: node.id, patchFields: { altText } })}
+                      onCommit={(altText) => onUpdateNode({ nodeId: node.id, patchFields: { altText: altText || undefined } })}
                     />
                   </div>
                 )}
@@ -489,12 +553,144 @@ export function StudioInspectors({
 
           {/* TAB 2: STYLES & CASCADE TRACE */}
           <TabsContent value="styles" className="mt-3 space-y-3 text-xs">
+            {canReviewUpgrade && node.definitionRef && (
+              <section className="space-y-2 rounded-lg border border-border p-2.5" aria-labelledby={uid + "-component-upgrade-title"}>
+                <h3 id={uid + "-component-upgrade-title"} className="font-semibold">Component library revision</h3>
+                <p className="text-muted-foreground">This instance uses v{node.definitionRef.version}. The library has v{latestVersion}.</p>
+                <Button ref={reviewUpgradeButton} type="button" variant="outline" size="sm"
+                  aria-expanded={reviewOpen} aria-controls={uid + "-component-upgrade-review"}
+                  onClick={() => {
+                    if (reviewOpen) onPreviewInstanceUpgrade?.(null);
+                    setReviewedUpgrade(reviewOpen ? null : upgradeKey);
+                  }}>
+                  Review component upgrade
+                </Button>
+                <div id={uid + "-component-upgrade-review"} hidden={!reviewOpen} className="space-y-2">
+                  {upgradePlan?.ok ? (
+                    <>
+                      <p className="text-muted-foreground">Preview the newer revision before applying it to this instance. Nothing is published or updated automatically.</p>
+                      {upgradePlan.changedStyleLocations.length > 0 && (
+                        <ul className="list-disc space-y-0.5 pl-4">
+                          {upgradePlan.changedStyleLocations.map((location) => <li key={location}>{location}</li>)}
+                        </ul>
+                      )}
+                      {upgradingPreviewNodeId === node.id && (
+                        <p role="status" className="font-medium">Upgrade comparison is open in the canvas. The working draft is unchanged.</p>
+                      )}
+                    </>
+                  ) : (
+                    <p role="status" className="text-muted-foreground">
+                      {upgradePlan?.reason ?? "This instance cannot be upgraded automatically. Existing overrides remain unchanged."}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm"
+                      disabled={!upgradePlan?.ok}
+                      onClick={() => onPreviewInstanceUpgrade?.(node.id)}>Preview upgrade</Button>
+                    <Button type="button" size="sm"
+                      disabled={!upgradePlan?.ok || upgradingPreviewNodeId !== node.id}
+                      onClick={() => {
+                        if (upgradePlan?.ok && upgradingPreviewNodeId === node.id &&
+                          upgradePlan.fromVersion !== undefined && upgradePlan.toVersion !== undefined && upgradePlan.receipt) {
+                          onUpgradeInstance?.(node.id, upgradePlan.fromVersion, upgradePlan.toVersion, upgradePlan.receipt);
+                        }
+                      }}>Apply reviewed upgrade</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => {
+                      onPreviewInstanceUpgrade?.(null);
+                      setReviewedUpgrade(null);
+                      reviewUpgradeButton.current?.focus();
+                    }}>Close upgrade review</Button>
+                  </div>
+                </div>
+              </section>
+            )}
+            {node.definitionRef && (variants.length > 0 || node.variantId || !variantDefinition) && (
+              <div className="space-y-1.5">
+                <Label htmlFor={uid + "-variant"}>Component variant</Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    disabled={Boolean(graph.isSyntheticSandbox || node.locked || !variantDefinition)}
+                    value={node.variantId ? "preset:" + node.variantId : "inherit"}
+                    onValueChange={(value) => {
+                      if (value === "inherit") onSetInstanceVariant(node.id, null);
+                      else {
+                        const preset = variants.find((item) => "preset:" + item.id === value);
+                        if (preset) onSetInstanceVariant(node.id, preset.id);
+                      }
+                    }}
+                  >
+                    <SelectTrigger id={uid + "-variant"} aria-describedby={uid + "-variant-help"}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="inherit">Inherit component default</SelectItem>
+                      {node.variantId && !selectedPreset && (
+                        <SelectItem value={"preset:" + node.variantId} disabled>Unavailable preset: {node.variantId}</SelectItem>
+                      )}
+                      {variants.map((preset) => (
+                        <SelectItem key={preset.id} value={"preset:" + preset.id}>{preset.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" variant="outline" size="sm"
+                    disabled={Boolean(graph.isSyntheticSandbox || !node.variantId || node.locked || !variantDefinition)}
+                    onClick={() => onSetInstanceVariant(node.id, null)}>
+                    Clear variant
+                  </Button>
+                </div>
+                <p id={uid + "-variant-help"} className="text-muted-foreground">
+                  {!variantDefinition
+                    ? "The pinned component revision is unavailable."
+                    : node.locked
+                      ? "Unlock this instance before changing its variant."
+                      : "This instance uses its pinned component revision. Clearing a variant restores the default without removing local overrides."}
+                </p>
+              </div>
+            )}
+            {!graph.isSyntheticSandbox && onCaptureInstanceVariant && node.definitionRef && variantDefinition?.category === "user" &&
+              !variantDefinition.lockedByPolicy && !node.locked && (
+                <form className="space-y-1.5 rounded-lg border border-border p-2.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (hasLocalStyles && variantDraftLabel.trim()) onCaptureInstanceVariant(node.id, variantDraftLabel.trim());
+                  }}
+                >
+                  <Label htmlFor={uid + "-capture-variant"}>Library variant name</Label>
+                  <Input id={uid + "-capture-variant"} value={variantDraftLabel} maxLength={80}
+                    disabled={!hasLocalStyles}
+                    aria-describedby={uid + "-capture-variant-help"}
+                    onChange={(event) => setVariantDraft({ documentId: document?.id, nodeId: node.id, label: event.target.value })}
+                  />
+                  <Button type="submit" variant="outline" size="sm"
+                    disabled={!hasLocalStyles || !variantDraftLabel.trim()}>
+                    Save styles as library variant
+                  </Button>
+                  <p id={uid + "-capture-variant-help"} className="text-muted-foreground">
+                    {hasLocalStyles
+                      ? "Saves this instance’s base local styles in a new library revision for future inserts. Existing linked instances are unchanged."
+                      : "Add base local styles to this instance before saving a library variant."}
+                  </p>
+                </form>
+              )}
+            <div className="space-y-2 border-y border-border py-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor={uid + "-responsive"}>Edit only {breakpoint} styles</Label>
+                <Switch id={uid + "-responsive"} checked={responsive} onCheckedChange={setResponsive} />
+              </div>
+              {responsive && node.responsiveStyles?.[breakpoint] && (
+                <Button type="button" variant="outline" size="sm" onClick={() => {
+                  const remaining = { ...node.responsiveStyles };
+                  delete remaining[breakpoint];
+                  onUpdateNode({ nodeId: node.id, label: "Reset " + breakpoint + " styles", patchFields: { responsiveStyles: remaining } });
+                }}>Reset {breakpoint} overrides</Button>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-display`} className="text-[11px]">Display</Label>
                 <Select
-                  value={node.styles?.display || "block"}
-                  onValueChange={(v) => onUpdateNode({ nodeId: node.id, patchStyles: { display: v as any } })}
+                  value={styles?.display || ""}
+                  onValueChange={(v) => changeStyle({ display: v as NonNullable<GraphNode["styles"]>["display"] })}
                 >
                   <SelectTrigger id={`${uid}-display`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -509,8 +705,8 @@ export function StudioInspectors({
               <div className="space-y-1">
                 <Label htmlFor={`${uid}-text-align`} className="text-[11px]">Text Align</Label>
                 <Select
-                  value={node.styles?.textAlign || "start"}
-                  onValueChange={(v) => onUpdateNode({ nodeId: node.id, patchStyles: { textAlign: v as any } })}
+                  value={styles?.textAlign || ""}
+                  onValueChange={(v) => changeStyle({ textAlign: v as NonNullable<GraphNode["styles"]>["textAlign"] })}
                 >
                   <SelectTrigger id={`${uid}-text-align`} className="h-7 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -529,8 +725,8 @@ export function StudioInspectors({
                   id={`${uid}-radius`}
                   className="h-7 text-[11px] font-mono"
                   placeholder="0.75rem"
-                  value={node.styles?.borderRadius || ""}
-                  onChange={(e) => onUpdateNode({ nodeId: node.id, patchStyles: { borderRadius: e.target.value || undefined } })}
+                  value={styles?.borderRadius || ""}
+                  onChange={(e) => changeStyle({ borderRadius: e.target.value || undefined })}
                 />
               </div>
               <div className="space-y-1">
@@ -539,12 +735,33 @@ export function StudioInspectors({
                   id={`${uid}-gap`}
                   className="h-7 text-[11px] font-mono"
                   placeholder="1rem"
-                  value={node.styles?.gap || ""}
-                  onChange={(e) => onUpdateNode({ nodeId: node.id, patchStyles: { gap: e.target.value || undefined } })}
+                  value={styles?.gap || ""}
+                  onChange={(e) => changeStyle({ gap: e.target.value || undefined })}
                 />
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                ["fontSize", "Font size"], ["lineHeight", "Line height"],
+                ["letterSpacing", "Letter spacing"], ["fontWeight", "Font weight"],
+                ["maxInlineSize", "Max width"], ["minBlockSize", "Min height"],
+                ["rowGap", "Row gap"], ["columnGap", "Column gap"],
+                ["gridTemplateColumns", "Grid columns"], ["aspectRatio", "Aspect ratio"],
+                ["borderWidth", "Border width"], ["borderColor", "Border color"],
+                ["color", "Text color"], ["outline", "Outline"],
+              ] as const).map(([key, label]) => {
+                const value = styles?.[key];
+                if (typeof value === "object") return null;
+                return (
+                  <div className="space-y-1" key={key}>
+                    <Label className="text-[11px]" htmlFor={uid + "-" + key}>{label}</Label>
+                    <ComposedInput id={uid + "-" + key} value={value ?? ""} placeholder="Inherit"
+                      className="h-8 font-mono text-xs" onCommit={(next) => changeStyle({ [key]: next || undefined })} />
+                  </div>
+                );
+              })}
+            </div>
             {/* Independent Logical Padding Controls */}
             <div className="grid grid-cols-2 gap-2">
               {(
@@ -561,17 +778,9 @@ export function StudioInspectors({
                     id={`${uid}-pad-${edge}`}
                     className="h-7 text-[11px] font-mono"
                     placeholder="1rem"
-                    value={node.styles?.padding?.[edge] || ""}
+                    value={styles?.padding?.[edge] || ""}
                     onChange={(e) =>
-                      onUpdateNode({
-                        nodeId: node.id,
-                        patchStyles: {
-                          padding: {
-                            ...(node.styles?.padding || {}),
-                            [edge]: e.target.value || undefined,
-                          },
-                        },
-                      })
+                      changeStyle({ padding: { ...styles?.padding, [edge]: e.target.value || undefined } })
                     }
                   />
                 </div>
@@ -599,13 +808,26 @@ export function StudioInspectors({
               <Label htmlFor={`${uid}-subgrid`} className="text-[11px]">CSS Subgrid Columns</Label>
               <Switch
                 id={`${uid}-subgrid`}
-                checked={Boolean(node.styles?.subgridColumns)}
+                checked={Boolean(styles?.subgridColumns)}
                 onCheckedChange={(subgridColumns) =>
-                  onUpdateNode({ nodeId: node.id, patchStyles: { subgridColumns } })
+                  changeStyle({ subgridColumns })
                 }
               />
             </div>
 
+            <fieldset className="space-y-2">
+              <legend className="font-medium">Shared styles</legend>
+              {Object.values(graph.sharedClasses).map((style) => (
+                <div key={style.id} className="flex items-center justify-between gap-2">
+                  <Label htmlFor={uid + "-class-" + style.id}>{style.name}</Label>
+                  <Switch id={uid + "-class-" + style.id} checked={node.sharedClassIds?.includes(style.id) ?? false}
+                    onCheckedChange={(enabled) => {
+                      const ids = (node.sharedClassIds || []).filter((id) => id !== style.id);
+                      onUpdateNode({ nodeId: node.id, patchFields: { sharedClassIds: enabled ? [...ids, style.id] : ids } });
+                    }} />
+                </div>
+              ))}
+            </fieldset>
             {/* Cascade Winner Trace (B14) */}
             {compiled && (
               <div className="space-y-1.5 border-t border-border pt-2">

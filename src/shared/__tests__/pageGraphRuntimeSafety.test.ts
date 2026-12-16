@@ -330,12 +330,8 @@ test("SSR render verification: unique ARIA/SVG IDs, zero nested interactive elem
   assert.equal(blank404.includes("This page could not be found"), false);
 });
 
-test("explicit blank stateBranches, Home editable release_card slice, History Status Unknown, and guarded settings witness", async () => {
-  const { executeSetSlotOverride } = await import("../graphCommands");
-  const { buildSyntheticSandboxFixtures } = await import("../syntheticFixtures");
+test("empty state branches stay blank", () => {
   const graph = migratePresentationToGraph(createDefaultPresentationConfig());
-
-  // 1. Explicit empty stateBranches: { empty: [] } stays blank instead of rendering rootNodeIds
   const branchDoc = structuredClone(graph.documents["doc-about"]);
   branchDoc.stateBranches = { empty: [] };
   const emptyBranchHtml = renderToStaticMarkup(
@@ -347,8 +343,9 @@ test("explicit blank stateBranches, Home editable release_card slice, History St
     }),
   );
   assert.equal(emptyBranchHtml.includes(branchDoc.nodes["about-mission"].props.heading as string), false);
+});
 
-  // 2. Home vertical slice: editable release_card slots + History Status Unknown (isAvailable: null/undefined) + member price masking
+function releaseWitnesses() {
   const witnessRecords: Array<{ id: string } & Record<string, unknown>> = [
     {
       id: "7815813",
@@ -387,7 +384,13 @@ test("explicit blank stateBranches, Home editable release_card slice, History St
       price: null,
     },
   ];
+  return witnessRecords;
+}
 
+test("Home respects badge slots and audience prices", async () => {
+  const { executeSetSlotOverride } = await import("../graphCommands");
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const witnessRecords = releaseWitnesses();
   const guestHomeHtml = renderToStaticMarkup(
     createElement(GraphRenderer, {
       document: graph.documents["doc-home"],
@@ -439,7 +442,11 @@ test("explicit blank stateBranches, Home editable release_card slice, History St
   );
   assert.equal(noBadgeHtml.includes("Status Unknown"), false);
   assert.equal(noBadgeHtml.includes("Sold Out"), false);
+});
 
+test("History shows unknown availability independently of filter labels", async () => {
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const witnessRecords = releaseWitnesses();
   // 3. History fallback collection witness treats undefined isAvailable as Status Unknown, never Sold Out
   const historyHtml = renderToStaticMarkup(
     createElement(GraphRenderer, {
@@ -450,9 +457,12 @@ test("explicit blank stateBranches, Home editable release_card slice, History St
       previewMode: true,
     }),
   );
-  assert.match(historyHtml, /Status Unknown/);
-  assert.equal(historyHtml.includes("Sold Out"), false);
+  const badges = Array.from(historyHtml.matchAll(/<div[^>]*data-ef-stock-badge="true"[^>]*>([^<]*)<\/div>/g), m => m[1]);
+  assert.deepEqual(badges, ["Status Unknown"]);
+});
 
+test("settings require manager access and guild context", async () => {
+  const { buildSyntheticSandboxFixtures } = await import("../syntheticFixtures");
   // 4. Guarded server-settings fixture witness: guest blocked, missing guildId warned, manager+guildId enabled
   const fx = buildSyntheticSandboxFixtures()["synthetic-guarded-settings"];
   assert.ok(fx);
@@ -493,6 +503,9 @@ test("explicit blank stateBranches, Home editable release_card slice, History St
   assert.match(validMgrHtml, /Guild 990000000000000099/);
   assert.match(validMgrHtml, /Save server settings/);
 
+});
+
+test("keyset cursor stays stable across newer inserts", async () => {
   // 5. Keyset cursor stability when a newer item is inserted above existing cursor
   const initialRows = [
     { id: "a", name: "Item A", detectedAt: 300 },

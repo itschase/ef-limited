@@ -697,6 +697,8 @@ export interface AdminEmojisResponse {
 }
 
 export interface PresentationBundleResponse {
+  activeBundle?: Pick<PresentationConfigBundle, "hero" | "pages" | "graph"> &
+    Partial<Pick<PresentationConfigBundle, "announcements" | "widgetDefault">>;
   packagedVersion?: number;
   publication?: {
     revision: number; hasDraft: boolean; draftUpdatedAt: number; pageCount: number; moduleCount: number;

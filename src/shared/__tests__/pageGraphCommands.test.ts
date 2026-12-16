@@ -1,4 +1,8 @@
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { compileNodeStyles } from "../styleCompiler";
+import { GraphRenderer } from "../../web/components/composer/GraphRenderer";
 import assert from "node:assert/strict";
 import { createDefaultPresentationConfig } from "../presentation";
 import { migratePresentationToGraph } from "../graphMigration";
@@ -185,7 +189,9 @@ test("wrap, unwrap, extract definition, detach instance, and cyclic definition c
       props: {},
     },
   });
-  assert.equal(cyclicInsert.ok, true);
+  assert.equal(cyclicInsert.ok, false);
+  assert.equal(cyclicInsert.errorCode, "DEFINITION_REVISION_MISMATCH");
+  assert.equal(cyclicInsert.graph, extracted.graph);
   const badGraph = structuredClone(extracted.graph);
   badGraph.definitions["def-loop-bad"] = {
     id: "def-loop-bad",
@@ -224,6 +230,7 @@ test("wrap, unwrap, extract definition, detach instance, and cyclic definition c
     },
   });
   assert.equal(blockedLoop.ok, false);
+  assert.equal(blockedLoop.errorCode, "DEFINITION_CYCLE");
 
   const detached = executeDetachInstance(extracted.graph, {
     documentId: "doc-about",
@@ -399,6 +406,7 @@ test("validatePlacement blocks slot kind, capacity, and nested interactive hazar
   });
   assert.equal(linkDocGraph.ok, true);
 
+  const original = structuredClone(linkDocGraph.graph);
   const nestedBtn = executeInsertNode(linkDocGraph.graph, {
     documentId: "doc-about",
     targetParentId: "outer-nav-link",
@@ -415,7 +423,10 @@ test("validatePlacement blocks slot kind, capacity, and nested interactive hazar
     },
   });
   assert.equal(nestedBtn.ok, false);
-  assert.match(nestedBtn.error || "", /nested interactive/i);
+  assert.equal(nestedBtn.errorCode, "NESTED_INTERACTIVE");
+  assert.equal(nestedBtn.historyEntry, undefined);
+  assert.equal(nestedBtn.graph, linkDocGraph.graph);
+  assert.deepEqual(nestedBtn.graph, original);
 
   const nestedPaste = pasteFragmentWithRemap(linkDocGraph.graph, {
     targetDocumentId: "doc-about",
@@ -435,10 +446,13 @@ test("validatePlacement blocks slot kind, capacity, and nested interactive hazar
     ],
   });
   assert.equal(nestedPaste.ok, false);
-  assert.match(nestedPaste.error || "", /nested interactive/i);
+  assert.equal(nestedPaste.errorCode, "NESTED_INTERACTIVE");
+  assert.equal(nestedPaste.historyEntry, undefined);
+  assert.equal(nestedPaste.graph, linkDocGraph.graph);
+  assert.deepEqual(nestedPaste.graph, original);
 });
 
-test("executeDetachInstance preserves nested revision-aware slot overrides identically and rejects stale versions", () => {
+function nestedFixture() {
   const base = freshGraph();
 
   base.definitions["def-inner-badge"] = {
@@ -571,21 +585,186 @@ test("executeDetachInstance preserves nested revision-aware slot overrides ident
   });
   assert.equal(inserted.ok, true);
 
-  // Detach nested instance tree: must materialize v1 Archived Pin and NOT Footer inherited copy
-  const detached = executeDetachInstance(inserted.graph, {
-    documentId: "doc-about",
-    nodeId: "outer-inst-1",
-  });
-  assert.equal(detached.ok, true);
-  const detachedTexts = Object.values(detached.graph.documents["doc-about"].nodes)
-    .map((n) => n.props.text)
-    .filter(Boolean);
-  assert.ok(detachedTexts.includes("v1 Archived Pin"));
-  assert.equal(detachedTexts.includes("v2 Active Copy"), false);
-  assert.equal(detachedTexts.includes("Footer inherited copy"), false);
+  return inserted.graph;
+}
 
-  // Mismatched definition version is rejected cleanly
-  const mismatch = structuredClone(inserted.graph);
+function renderedInstance(graph: ReturnType<typeof freshGraph>) {
+  const document = { ...graph.documents["doc-about"], rootNodeIds: ["outer-inst-1"] };
+  return renderToStaticMarkup(createElement(GraphRenderer, { graph, document }))
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/g, "")
+    .replace(/<[^>]*>/g, "");
+}
+
+const outer = { documentId: "doc-about", nodeId: "outer-inst-1" };
+
+for (const mode of ["inherit", "blank", "replace"] as const) {
+  test("detach preserves rendered pinned nested " + mode + " content after reload", () => {
+    const graph = nestedFixture();
+    const definition = graph.definitions["def-outer-card"];
+    definition.nodes["oc-nested"].slotOverrides = { default: { mode } };
+    definition.nodes.local = {
+      id: "local", kind: "text", parentId: "oc-nested", order: 0, name: "Override",
+      slotName: "default", disposition: "authored", props: { text: "Local copy" },
+    };
+    const original = structuredClone(graph);
+    const before = renderedInstance(graph);
+    assert.equal(before, mode === "inherit" ? "v1 Archived Pin" : mode === "replace" ? "Local copy" : "");
+    const detached = executeDetachInstance(graph, outer);
+    assert.equal(detached.ok, true, detached.error ?? "Expected detach to succeed");
+    assert.deepEqual(graph, original);
+    assert.equal(renderedInstance(detached.graph), before);
+    const reloaded = JSON.parse(JSON.stringify(detached.graph));
+    reloaded.definitions = {};
+    assert.equal(renderedInstance(reloaded), before);
+    assert.deepEqual(detached.historyEntry?.beforeGraph, original);
+  });
+}
+
+test("detach rejects stale nested revisions without partial materialization", () => {
+  const graph = nestedFixture();
+  graph.definitions["def-outer-card"].nodes["oc-nested"].definitionRef!.version = 99;
+  const before = structuredClone(graph);
+  const rejected = executeDetachInstance(graph, outer);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error || "", /mismatch/i);
+  assert.deepEqual(rejected.graph, before);
+  assert.equal(rejected.receipt, undefined);
+});
+
+test("detach salvages a masked local child instead of rendering it beside the pin", () => {
+  const graph = nestedFixture();
+  const doc = graph.documents[outer.documentId];
+  doc.nodes.masked = {
+    id: "masked", kind: "text", name: "Local", order: 0, slotName: "header",
+    parentId: outer.nodeId, disposition: "authored", props: { text: "Hidden override" },
+  };
+  assert.equal(renderedInstance(graph), "v1 Archived Pin");
+  const result = executeDetachInstance(graph, outer);
+  assert.equal(result.ok, true);
+  assert.equal(renderedInstance(result.graph), "v1 Archived Pin");
+  assert.deepEqual(result.graph.documents[outer.documentId].salvagedNodes.masked.node, doc.nodes.masked);
+});
+
+test("archived variant, responsive winner and token context survive a rendered detach", () => {
+  const graph = nestedFixture();
+  const active = graph.definitions["def-inner-badge"];
+  active.nodes["ib-root"].styles = { color: "#ee0000" };
+  active.versions![1].variantPresets = [{ id: "narrow", label: "Narrow", styles: { gap: "8px" } }];
+  const instance = graph.definitions["def-outer-card"].nodes["oc-nested"];
+  instance.variantId = "narrow";
+  instance.tokenContextId = "test";
+  graph.tokenSets.test = { ...graph.tokenSets[graph.activeTokenSetId], id: "test", tokens: { "--ef-radius": "11px" } };
+  instance.responsiveStyles = { mobile: { gap: "3px" } };
+  const compiled = compileNodeStyles(instance, { definitions: graph.definitions, breakpoint: "desktop" });
+  assert.equal(compiled.cssDeclarations.color, undefined);
+  assert.equal(compiled.cssDeclarations.gap, "8px");
+  assert.equal(compiled.trace.find((t) => t.property === "gap")?.layer, "variant");
+  for (const candidate of [graph, executeDetachInstance(graph, outer).graph]) {
+    for (const breakpoint of ["desktop", "mobile"] as const) {
+      const markup = renderToStaticMarkup(createElement(GraphRenderer, {
+        graph: candidate, document: candidate.documents[outer.documentId], breakpoint,
+      }));
+      assert.match(markup, /--ef-radius:11px/);
+      assert.match(markup, breakpoint === "desktop" ? /gap:8px/ : /gap:3px/);
+      assert.doesNotMatch(markup, /#ee0000/);
+    }
+  }
+});
+
+test("pastes keep unique local anchors and reject duplicate IDs or cycles atomically", () => {
+  const graph = freshGraph();
+  const heading = { ...graph.documents["doc-about"].nodes["about-mission"], id: "heading", props: {} };
+  const link = { ...heading, id: "jump", kind: "link" as const, props: { href: "#heading" } };
+  const params = { fragmentNodes: [heading, link], targetDocumentId: "doc-about", targetParentId: null, idPrefix: "p" };
+  const first = pasteFragmentWithRemap(graph, params);
+  const second = pasteFragmentWithRemap(first.graph, params);
+  assert.equal(second.ok, true);
+  const doc = second.graph.documents["doc-about"];
+  assert.equal(doc.nodes["p-jump"].props.href, "#p-heading");
+  assert.equal(doc.nodes["p-jump-2"].props.href, "#p-heading-2");
+  for (const fragmentNodes of [[heading, heading], [{ ...heading, parentId: "heading" }]]) {
+    const result = pasteFragmentWithRemap(first.graph, { ...params, fragmentNodes });
+    assert.equal(result.errorCode, "INVALID_FRAGMENT");
+    assert.equal(result.graph, first.graph);
+    assert.equal(result.historyEntry, undefined);
+  }
+});
+
+test("Home and History use independent slots, effective names and authored alt overrides", () => {
+  const config = createDefaultPresentationConfig();
+  config.pages!.home.listingsLimit = 6;
+  const graph = migratePresentationToGraph(config);
+  const home = graph.documents["doc-home"];
+  assert.equal(home.nodes["home-listings-collection"].binding?.limit, 6);
+  const records = [{
+    id: "test-record", name: "Original", images: ["/icon.webp"], isAvailable: true,
+    presentation: { effective: { name: "Edited display name", shortDescription: "Short text" } },
+  }];
+  const render = (id: string) => renderToStaticMarkup(createElement(GraphRenderer, {
+    graph, document: graph.documents[id], records, previewMode: true,
+  }));
+  assert.match(render("doc-home"), /alt="Edited display name"/);
+  home.nodes["home-listings-card-media"].altText = "Custom home alternative";
+  home.nodes["home-listings-item-template"].slotOverrides = { badge: { mode: "blank" } };
+  assert.match(render("doc-home"), /alt="Custom home alternative"/);
+  assert.doesNotMatch(render("doc-home"), /data-ef-stock-badge/);
+  assert.match(render("doc-history"), /alt="Edited display name"/);
+  assert.match(render("doc-history"), /data-ef-stock-badge/);
+  assert.doesNotMatch(render("doc-history"), /Custom home alternative/);
+});
+
+test("History detail requires its selected row, projects fields and preserves gallery, title and price rules", () => {
+  const graph = freshGraph();
+  const document = graph.documents["doc-history-detail"];
+  const selected = {
+    id: "only", name: "Original", price: 17.99, images: ["/icon.webp"], internal: "private string",
+    presentation: { effective: { name: "Archive vehicle", fullDescription: "Full archived text" } },
+  };
+  document.nodes.private = {
+    id: "private", kind: "text", name: "Unknown field", parentId: "history-detail-root",
+    slotName: "default", order: 10, props: {}, disposition: "authored",
+    binding: { providerId: "release_detail", fieldPath: "internal" },
+  };
+  const records = [{ ...selected, id: "other", images: ["/wrong.webp"] }];
+  const render = (audience: "member" | "anonymous", activeRecord?: typeof selected) =>
+    renderToStaticMarkup(createElement(GraphRenderer, { graph, document, audience, activeRecord, records }));
+  assert.doesNotMatch(render("member"), /Archive vehicle|wrong.webp/);
+  const guest = render("anonymous", selected);
+  assert.match(guest, /alt="Archive vehicle"/);
+  assert.match(guest, /Full archived text/);
+  assert.doesNotMatch(guest, /17.99|Store Price|private string|wrong.webp/);
+  const member = render("member", selected);
+  assert.match(member, /17.99/);
+  assert.doesNotMatch(member, /private string|wrong.webp/);
+});
+
+test("ordered public sections preserve hidden groups, edited workflow copy and hero blank actions", () => {
+  const config = createDefaultPresentationConfig();
+  const pages = config.pages!;
+  pages.features.sectionOrder = ["server_controls", "header", "workflow"];
+  pages.features.showHeader = false;
+  pages.features.sectionText = { "features-text-25": "Server settings copy" };
+  pages.features.workflowSteps = [{ id: "active", title: "Custom workflow title", description: "Custom step" }];
+  pages.about.sectionOrder = ["architecture_disclaimer", "mission"];
+  pages.about.showDisclaimer = false;
+  pages.home.primaryCtaLabel = "";
+  pages.home.featuresCtaLabel = "";
+  pages.home.sectionOrder = ["hero"];
+  const graph = migratePresentationToGraph(config);
+  const render = (id: string) => renderToStaticMarkup(createElement(GraphRenderer, {
+    graph, document: graph.documents[id], previewMode: true,
+  }));
+  assert.deepEqual(graph.documents["doc-features"].rootNodeIds, ["features-server-controls-grid", "features-workflow"]);
+  assert.match(render("doc-features"), /Server settings copy[\s\S]*Notification Channels[\s\S]*Custom workflow title/);
+  assert.doesNotMatch(render("doc-features"), /data-ef-node="features-header"/);
+  assert.match(render("doc-about"), /about-architecture[\s\S]*about-mission/);
+  assert.doesNotMatch(render("doc-about"), /about-disclaimer/);
+  assert.doesNotMatch(render("doc-home"), /Add to Discord|<button/);
+  assert.ok(graph.migrationLedger.every((entry) => !entry.preservedExactCopy));
+});
+
+test("detach rejects an unavailable top-level version", () => {
+  const mismatch = nestedFixture();
   mismatch.documents["doc-about"].nodes["outer-inst-1"].definitionRef = {
     definitionId: "def-outer-card",
     version: 99,

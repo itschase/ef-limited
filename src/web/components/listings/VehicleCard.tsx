@@ -35,6 +35,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 interface VehicleCardProps {
   listing: ListingItem;
+  previewMode?: boolean;
   isRefreshing?: boolean;
   onInspect?: (listing: ListingItem) => void;
   editImagesHref?: string;
@@ -164,6 +165,7 @@ export function FeatureChipList({
 
 export function VehicleCard({
   listing,
+  previewMode = false,
   isRefreshing,
   onInspect,
   editImagesHref,
@@ -208,6 +210,7 @@ export function VehicleCard({
 
   const handleCopyId = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (previewMode) return;
     navigator.clipboard.writeText(listing.id).catch(() => {});
     setCopiedId(true);
     setTimeout(() => setCopiedId(false), 2000);
@@ -373,6 +376,7 @@ export function VehicleCard({
               <TooltipTrigger asChild>
                 <button
                   type="button"
+                  disabled={previewMode}
                   onClick={handleCopyId}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition hover:border-zinc-600 hover:text-white cursor-pointer"
                 >
@@ -523,9 +527,9 @@ export function VehicleCard({
         >
           {listing.isAvailable ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-full text-sm font-semibold text-emerald-400">In Stock<ListingPrice id={listing.id} inStock inline /></span>
+              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{!previewMode && <ListingPrice id={listing.id} inStock inline />}</span>
               <a
-                href={listingUrl}
+                href={previewMode ? undefined : listingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
@@ -534,7 +538,7 @@ export function VehicleCard({
                 View on Everfall
                 <ArrowRight className="h-4 w-4" />
               </a>
-              {editMetadataHref && (
+              {!previewMode && editMetadataHref && (
                 <a
                   href={editMetadataHref}
                   onClick={(e) => e.stopPropagation()}
@@ -544,7 +548,7 @@ export function VehicleCard({
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                 </a>
               )}
-              {editImagesHref && (
+              {!previewMode && editImagesHref && (
                 <a
                   href={editImagesHref}
                   onClick={(e) => e.stopPropagation()}
@@ -557,9 +561,9 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out<ListingPrice id={listing.id} inStock={false} inline /></span>
+              <span className="text-sm font-semibold text-red-400">Sold Out{!previewMode && <ListingPrice id={listing.id} inStock={false} inline />}</span>
               <div className="flex flex-wrap items-center gap-2">
-                {editMetadataHref && (
+                {!previewMode && editMetadataHref && (
                   <a
                     href={editMetadataHref}
                     onClick={(e) => e.stopPropagation()}
@@ -569,7 +573,7 @@ export function VehicleCard({
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                   </a>
                 )}
-                {editImagesHref && (
+                {!previewMode && editImagesHref && (
                   <a
                     href={editImagesHref}
                     onClick={(e) => e.stopPropagation()}
@@ -581,7 +585,7 @@ export function VehicleCard({
                   </a>
                 )}
                 <a
-                  href="https://store.everfallcommunity.com/"
+                  href={previewMode ? undefined : "https://store.everfallcommunity.com/"}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}

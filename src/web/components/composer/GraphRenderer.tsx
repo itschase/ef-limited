@@ -1,5 +1,6 @@
-import { Component, type ReactNode, useMemo, useState } from "react";
+import { Component, type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle } from "lucide-react";
+import { getStateOnlyRootState, hasAudienceAccess } from "../../../shared/pageGraph";
 import type {
   AudienceRole,
   GraphNode,
@@ -11,6 +12,7 @@ import type {
 } from "../../../shared/pageGraph";
 import {
   getEffectiveInstanceNode,
+  collectChildSlotNames,
   resolveSlotChildren,
 } from "../../../shared/graphResolution";
 import {
@@ -72,6 +74,25 @@ export interface GraphRendererProps {
   forcedColors?: boolean;
 }
 
+function subscribeViewport(callback: () => void) {
+  window.addEventListener("resize", callback);
+  const queries = ["(forced-colors: active)", "(prefers-reduced-motion: reduce)", "print"]
+    .map((query) => window.matchMedia(query));
+  for (const query of queries) query.addEventListener("change", callback);
+  return () => {
+    window.removeEventListener("resize", callback);
+    for (const query of queries) query.removeEventListener("change", callback);
+  };
+}
+
+function readViewport() {
+  const width = window.innerWidth;
+  return (width < 640 ? 0 : width < 1024 ? 1 : 2) |
+    (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 4 : 0) |
+    (window.matchMedia("(forced-colors: active)").matches ? 8 : 0) |
+    (window.matchMedia("print").matches ? 16 : 0);
+}
+
 export function GraphRenderer({
   document,
   graph,
@@ -79,7 +100,7 @@ export function GraphRenderer({
   renderShellChrome = false,
   audience = "anonymous",
   runtimeState = "default",
-  breakpoint = "desktop",
+  breakpoint: previewBreakpoint,
   records = [],
   activeRecord = null,
   previewMode = false,
@@ -92,25 +113,27 @@ export function GraphRenderer({
 }: GraphRendererProps) {
   const [simulatedNotice, setSimulatedNotice] = useState<string | null>(null);
 
+  const viewport = useSyncExternalStore(subscribeViewport, readViewport, () => 2);
+  const breakpoint = previewBreakpoint ?? (["mobile", "tablet", "desktop"] as const)[viewport & 3];
   const compileContext = useMemo(
     () => ({
       breakpoint,
       containerWidths,
-      reducedMotion,
-      forcedColors,
+      reducedMotion: reducedMotion || Boolean(viewport & 4),
+      forcedColors: forcedColors || Boolean(viewport & 8),
+      printMode: Boolean(viewport & 16),
       tokens: graph.tokenSets,
       activeTokenSetId: graph.activeTokenSetId,
       sharedClasses: graph.sharedClasses,
       definitions: graph.definitions,
     }),
-    [breakpoint, containerWidths, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
+    [viewport, breakpoint, containerWidths, reducedMotion, forcedColors, graph.tokenSets, graph.activeTokenSetId, graph.sharedClasses, graph.definitions],
   );
 
   const compiledMap = useMemo(() => {
     const out = new Map<string, CompiledNodeStyleResult>();
     for (const node of Object.values(document.nodes)) {
-      const effectiveNode = getEffectiveInstanceNode(graph, node);
-      out.set(node.id, compileNodeStyles(effectiveNode, compileContext));
+      out.set(node.id, compileNodeStyles(node, compileContext));
     }
     return out;
   }, [document.nodes, graph, compileContext]);
@@ -120,19 +143,19 @@ export function GraphRenderer({
     [compileContext],
   );
 
-  const scopedStyleCss = useMemo(() => {
-    const lines: string[] = [];
-    for (const compiled of compiledMap.values()) {
-      if (compiled.scopedCssText) lines.push(compiled.scopedCssText);
-    }
-    return lines.join("\n");
-  }, [compiledMap]);
-
   // Explicit empty stateBranches[] (A01/G28) stays empty without silently falling back to rootNodeIds
   const activeBranchRootIds = useMemo(() => {
     const branch = runtimeState !== "default" ? document.stateBranches?.[runtimeState] : undefined;
-    return Array.isArray(branch) ? branch : document.rootNodeIds;
-  }, [document.rootNodeIds, document.stateBranches, runtimeState]);
+    const ids = Array.isArray(branch) ? branch : document.rootNodeIds;
+    if (!previewMode) return ids;
+    const defaults = new Set(document.rootNodeIds);
+    return ids.filter(id => {
+      const node = document.nodes[id];
+      if (!node || node.parentId !== null) return false;
+      if (node.slotName === "root") return defaults.has(id) || Array.isArray(branch);
+      return Array.isArray(branch) && getStateOnlyRootState(node) === runtimeState;
+    });
+  }, [document.nodes, document.rootNodeIds, document.stateBranches, runtimeState, previewMode]);
 
   const renderNodeInScope = (
     node: GraphNode,
@@ -142,21 +165,23 @@ export function GraphRenderer({
   ): ReactNode => {
     const effectiveNode = getEffectiveInstanceNode(graph, node);
     const compiled =
-      compiledMap.get(node.id) ?? compileNodeStyles(effectiveNode, compileContext);
-
-    const nextVisited = new Set(visitedDefs);
-    if (node.definitionRef) {
-      nextVisited.add(node.definitionRef.definitionId);
-      nextVisited.add(`${node.definitionRef.definitionId}@${node.definitionRef.version}`);
-    }
+      (scopeNodesById === document.nodes ? compiledMap.get(node.id) : undefined) ?? compileNodeStyles(node, compileContext);
 
     const ctx: SlotRenderContext = {
       graph,
+      slotNames: node.kind === "component_instance"
+        ? collectChildSlotNames({ graph, scopeNodesById, parentNode: node })
+        : undefined,
       audience,
       runtimeState,
       records,
       activeRecord: recordOverride ?? activeRecord,
       previewMode,
+      shellPreview: previewMode && renderShellChrome && shell && scopeNodesById === shell.nodes ? {
+        mobile: breakpoint === "mobile",
+        mobileNavMode: shell.mobileNavMode,
+        navigationStyle: shell.navigationStyle,
+      } : undefined,
       simulatedNowMs,
       selectedNodeId,
       onSelectNode,
@@ -167,7 +192,7 @@ export function GraphRenderer({
           scopeNodesById,
           parentId,
           slotName,
-          visitedDefs: nextVisited,
+          visitedDefs,
         });
         if (res.mode === "authored" && res.children.length === 0) {
           return "empty";
@@ -180,7 +205,7 @@ export function GraphRenderer({
           scopeNodesById,
           parentId,
           slotName,
-          visitedDefs: nextVisited,
+          visitedDefs,
         });
 
         if (resolvedSlot.revisionMismatch) {
@@ -205,7 +230,9 @@ export function GraphRenderer({
               entry.node,
               entry.scopeNodesById,
               nextRecord ?? recordOverride,
-              nextVisited,
+              entry.definitionId
+                ? new Set(visitedDefs).add(entry.definitionId + "@" + entry.definitionVersion)
+                : visitedDefs,
             )}
           </SlotErrorBoundary>
         ));
@@ -217,17 +244,32 @@ export function GraphRenderer({
         <PrimitiveSlotView
           node={effectiveNode}
           ctx={ctx}
-          compiledCss={compiled.cssDeclarations as React.CSSProperties | undefined}
+          compiledCss={{
+            ...(node.tokenContextId ? compiled.inlineVars : {}),
+            ...compiled.cssDeclarations,
+          } as React.CSSProperties}
         />
       </SlotErrorBoundary>
     );
   };
 
+  const previewRoute = previewMode ? graph.routes[document.routeId] : undefined;
+  if (previewRoute && !hasAudienceAccess(audience, previewRoute.minAudience)) {
+    return (
+      <div data-ef-authored-scope="" data-ef-document={document.id} className="p-4 text-sm text-muted-foreground">
+        <div role="status"><h2 className="font-medium text-foreground">Access Restricted</h2><p>This preview hides the page body for the selected role.</p></div>
+      </div>
+    );
+  }
+  const chromePreview = previewMode && renderShellChrome ? shell : undefined;
+  const hasPreviewNavbar = chromePreview?.headerNodeIds.some(id => chromePreview.nodes[id]?.kind === "navbar") === true;
+  const chromeWidth = chromePreview?.maxWidth === "standard" ? "mx-auto max-w-5xl" :
+    chromePreview?.maxWidth === "wide" ? "mx-auto max-w-7xl" : "";
   const renderShellNodes = (nodeIds: string[]): ReactNode => {
     if (!shell) return null;
     return nodeIds.map((nodeId) => {
       const shellNode = shell.nodes[nodeId];
-      if (!shellNode) return null;
+      if (!shellNode || (chromePreview && shellNode.kind === "mobile_menu" && (hasPreviewNavbar || chromePreview.mobileNavMode !== "drawer"))) return null;
       return renderNodeInScope(shellNode, shell.nodes);
     });
   };
@@ -240,7 +282,6 @@ export function GraphRenderer({
       style={portalVars}
       className="w-full min-w-0 text-foreground"
     >
-      {scopedStyleCss ? <style>{scopedStyleCss}</style> : null}
       {previewMode && simulatedNotice && (
         <div
           role="status"
@@ -257,14 +298,14 @@ export function GraphRenderer({
         </div>
       )}
       {renderShellChrome && shell && shell.headerNodeIds.length > 0 && (
-        <div data-ef-shell-region="header">{renderShellNodes(shell.headerNodeIds)}</div>
+        <div data-ef-shell-region="header" className={chromePreview?.stickyHeader ? "sticky top-0 z-20 bg-background" : undefined}><div className={chromeWidth || undefined}>{renderShellNodes(shell.headerNodeIds)}</div></div>
       )}
       {activeBranchRootIds.map((rootId) => {
         const rootNode = document.nodes[rootId];
         return rootNode ? renderNodeInScope(rootNode, document.nodes) : null;
       })}
       {renderShellChrome && shell && shell.footerNodeIds.length > 0 && (
-        <div data-ef-shell-region="footer">{renderShellNodes(shell.footerNodeIds)}</div>
+        <div data-ef-shell-region="footer" className={chromeWidth || undefined}>{renderShellNodes(shell.footerNodeIds)}</div>
       )}
     </div>
   );

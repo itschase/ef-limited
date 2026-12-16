@@ -28,7 +28,7 @@ export interface SlotResolutionResult {
 }
 
 export function resolveComponentDefinition(
-  graph: SiteGraphDocument,
+  graph: Pick<SiteGraphDocument, "definitions">,
   ref?: { definitionId: string; version: number } | null,
 ): ResolvedDefinitionResult {
   if (!ref) return { revisionMismatch: false };
@@ -118,10 +118,7 @@ export function resolveSlotChildren(params: {
       };
     }
     const def = resolvedDef.definition;
-    const defRootId = def.rootNodeIds[0];
-    // Scope inherited lookup strictly to the matched definition parent node
-    const matchedDefParentId =
-      parentNode.id in def.nodes ? parentNode.id : defRootId;
+    const matchedDefParentId = def.rootNodeIds[0];
     if (!matchedDefParentId) {
       return { mode: "inherit", children: [] };
     }
@@ -161,11 +158,6 @@ export function collectChildSlotNames(params: {
 }): string[] {
   const { graph, scopeNodesById, parentNode } = params;
   const slots = new Set<string>();
-  for (const child of Object.values(scopeNodesById)) {
-    if (child.parentId === parentNode.id) {
-      slots.add(child.slotName || "default");
-    }
-  }
   if (parentNode.definitionRef) {
     const resolved = resolveComponentDefinition(graph, parentNode.definitionRef);
     if (resolved.definition) {
@@ -173,7 +165,7 @@ export function collectChildSlotNames(params: {
         slots.add(s.name);
       }
       const rootId = resolved.definition.rootNodeIds[0];
-      const matchedParent = parentNode.id in resolved.definition.nodes ? parentNode.id : rootId;
+      const matchedParent = rootId;
       for (const dn of Object.values(resolved.definition.nodes)) {
         if (dn.parentId === matchedParent) {
           slots.add(dn.slotName || "default");
@@ -181,8 +173,9 @@ export function collectChildSlotNames(params: {
       }
     }
   }
-  for (const s of Object.keys(parentNode.slotOverrides || {})) {
-    slots.add(s);
+  for (const s of Object.keys(parentNode.slotOverrides || {})) slots.add(s);
+  for (const child of Object.values(scopeNodesById)) {
+    if (child.parentId === parentNode.id) slots.add(child.slotName || "default");
   }
   if (slots.size === 0) slots.add("default");
   return [...slots];
@@ -200,7 +193,11 @@ export function getEffectiveInstanceNode(
   return {
     ...node,
     props: { ...defRoot.props, ...node.props },
-    styles: { ...(defRoot.styles || {}), ...(node.styles || {}) },
+    styles: {
+      ...defRoot.styles,
+      ...resolved.definition.variantPresets?.find((preset) => preset.id === node.variantId)?.styles,
+      ...node.styles,
+    },
   };
 }
 
@@ -233,15 +230,15 @@ export function materializeDetachedSubtree(params: {
     };
   }
 
-  const def = resolved.definition;
-  const defRoot = def.nodes[def.rootNodeIds[0]];
-  const updatedInstance: GraphNode = structuredClone(instanceNode);
-  updatedInstance.props = { ...(defRoot?.props || {}), ...instanceNode.props };
-  updatedInstance.styles = { ...(defRoot?.styles || {}), ...(instanceNode.styles || {}) };
-  delete updatedInstance.definitionRef;
-  delete updatedInstance.variantId;
-  updatedInstance.originTag = "authored";
-
+  function concreteNode(source: GraphNode) {
+    const copy = structuredClone(getEffectiveInstanceNode(graph, source));
+    delete copy.definitionRef;
+    delete copy.variantId;
+    copy.originTag = "authored";
+    if (copy.disposition === "inherited") copy.disposition = "authored";
+    return copy;
+  }
+  const updatedInstance = concreteNode(instanceNode);
   const createdNodes: GraphNode[] = [];
   const existingIds = new Set(Object.keys(doc.nodes));
 
@@ -255,77 +252,49 @@ export function materializeDetachedSubtree(params: {
     return candidate;
   };
 
-  const materializeFromScope = (
-    sourceParent: GraphNode,
-    sourceScopeNodes: Record<string, GraphNode>,
-    concreteParentId: string,
+  function expand(
+    parent: GraphNode,
+    scopeNodesById: Record<string, GraphNode>,
+    target: GraphNode,
     visitedDefs: Set<string>,
-    detachNestedInstances: boolean,
-  ) => {
-    const slotNames = collectChildSlotNames({
-      graph,
-      scopeNodesById: sourceScopeNodes,
-      parentNode: sourceParent,
-    });
-    for (const slotName of slotNames) {
-      const slotRes = resolveSlotChildren({
-        graph,
-        scopeNodesById: sourceScopeNodes,
-        parentId: sourceParent.id,
-        slotName,
-        visitedDefs,
-      });
-      if (slotRes.revisionMismatch || slotRes.mode === "cycle_blocked") continue;
-
-      slotRes.children.forEach((childEntry, idx) => {
-        if (childEntry.source === "authored") {
-          // Existing document child stays under concreteParentId; ensure nested instances remain consistent
-          return;
-        }
-        const clone = structuredClone(childEntry.node);
-        const newId = allocUniqueId(`${concreteParentId}--detached-${childEntry.node.id}`);
-        clone.id = newId;
-        clone.parentId = concreteParentId;
-        clone.slotName = slotName;
-        clone.order = idx;
-        clone.originTag = "authored";
-        clone.disposition = clone.disposition === "inherited" ? "authored" : clone.disposition;
-
-        const nextVisited = new Set(visitedDefs);
-        if (childEntry.definitionId) {
-          nextVisited.add(childEntry.definitionId);
-          nextVisited.add(`${childEntry.definitionId}@${childEntry.definitionVersion}`);
-        }
-
-        if (clone.definitionRef && detachNestedInstances) {
-          const nestedRes = resolveComponentDefinition(graph, clone.definitionRef);
-          if (nestedRes.definition) {
-            const nestedRoot = nestedRes.definition.nodes[nestedRes.definition.rootNodeIds[0]];
-            clone.props = { ...(nestedRoot?.props || {}), ...clone.props };
-            clone.styles = { ...(nestedRoot?.styles || {}), ...(clone.styles || {}) };
-            const origNestedRef = clone.definitionRef;
-            delete clone.definitionRef;
-            delete clone.variantId;
-            createdNodes.push(clone);
-            // Expand nested definition children cleanly using original childEntry.node & scope
-            const virtualNode: GraphNode = {
-              ...childEntry.node,
-              definitionRef: origNestedRef,
-            };
-            materializeFromScope(virtualNode, childEntry.scopeNodesById, clone.id, nextVisited, true);
-            return;
-          }
-        }
-
-        createdNodes.push(clone);
-        // Descend into any authored children inside this definition node
-        materializeFromScope(childEntry.node, childEntry.scopeNodesById, clone.id, nextVisited, detachNestedInstances);
-      });
+  ): string | undefined {
+    if (parent.definitionRef && !resolveComponentDefinition(graph, parent.definitionRef).definition) {
+      return "Nested component definition revision mismatch.";
     }
-  };
+    const slots = collectChildSlotNames({ graph, scopeNodesById, parentNode: parent });
+    // Retain declaration order when the definition is no longer available.
+    if (parent.definitionRef) target.slotOverrides = {};
+    for (const slotName of slots) {
+      const result = resolveSlotChildren({
+        graph, scopeNodesById, parentId: parent.id, slotName, visitedDefs,
+      });
+      if (result.mode === "cycle_blocked") return "Recursive component reference.";
+      if (result.revisionMismatch) return "Component definition revision mismatch.";
+      if (parent.definitionRef) {
+        target.slotOverrides![slotName] = result.mode === "blank"
+          ? { mode: "blank", disposition: "explicit_blank" }
+          : { mode: "replace", disposition: "authored" };
+      }
+      for (const [order, entry] of result.children.entries()) {
+        // Local overrides already belong to the document. Children authored
+        // inside a definition still need independent document identities.
+        if (entry.scopeNodesById === doc.nodes) continue;
+        const clone = concreteNode(entry.node);
+        clone.id = allocUniqueId(target.id + "--detached-" + entry.node.id);
+        clone.parentId = target.id;
+        clone.slotName = slotName;
+        clone.order = order;
+        createdNodes.push(clone);
+        const next = new Set(visitedDefs);
+        if (entry.definitionId) next.add(entry.definitionId + "@" + entry.definitionVersion);
+        const error = expand(entry.node, entry.scopeNodesById, clone, next);
+        if (error) return error;
+      }
+    }
+  }
 
-  const initialVisited = new Set<string>([def.id, `${def.id}@${def.version}`]);
-  materializeFromScope(instanceNode, doc.nodes, updatedInstance.id, initialVisited, true);
+  const error = expand(instanceNode, doc.nodes, updatedInstance, new Set());
+  if (error) return { ok: false, error, createdNodes: [] };
 
   return {
     ok: true,

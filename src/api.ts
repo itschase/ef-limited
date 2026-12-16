@@ -885,9 +885,9 @@ export async function handleApiRequest(
     }
 
     const inputs = await Promise.all([
-      getCatalogSnapshot(env),
-      getListingOverridesMap(env),
-      getListingPriceOverrides(env).catch(() => new Map()),
+      getCatalogSnapshot(env, { readOnly: true }),
+      getListingOverridesMap(env, { readOnly: true }),
+      audience === "anonymous" ? new Map() : getListingPriceOverrides(env).catch(() => new Map()),
     ]).catch(() => null);
     if (!inputs) {
       return json({ ok: false, error: "Collection records are temporarily unavailable." }, 503);
@@ -1839,7 +1839,16 @@ export async function handleApiRequest(
             }
           }
         } else if (method !== "GET") return json({ error: "Method not allowed." }, 405);
-        return json({ ok: true, ...(url.searchParams.get("summary") === "1" && method === "GET" ? {} : { bundle: editorBundle(state) }), publication: publicationSummary(state, url.searchParams.get("summary") !== "1"), packagedVersion: approvedSiteFallback().version });
+        return json({ ok: true, ...(url.searchParams.get("summary") === "1" && method === "GET" ? {} : {
+          bundle: editorBundle(state),
+          activeBundle: {
+            hero: state.published.hero,
+            pages: state.published.pages,
+            graph: state.published.graph,
+            announcements: state.published.announcements,
+            widgetDefault: state.published.widgetDefault,
+          },
+        }), publication: publicationSummary(state, url.searchParams.get("summary") !== "1"), packagedVersion: approvedSiteFallback().version });
       } catch (error) {
         return json({ error: error instanceof SiteEditorError ? error.message : "Website storage could not confirm this action. Reload to check the saved draft and active publication before retrying." }, error instanceof SiteEditorError ? error.status : 503);
       }

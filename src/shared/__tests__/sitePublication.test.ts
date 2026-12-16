@@ -151,6 +151,9 @@ test("admin draft and publication API enforce authorization, keep writes private
     const draftBody = { expectedRevision: first.publication.revision, pages: { home: { ...first.bundle.pages.home, sectionTitle: "Only after publishing" } } };
     assert.equal((await send("PUT", draftBody, true, "https://unrelated.test"))?.status, 403);
     const saved = await (await send("PUT", draftBody))!.json() as any;
+    assert.equal(saved.bundle.pages.home.sectionTitle, "Only after publishing");
+    assert.deepEqual(saved.activeBundle, first.activeBundle);
+    assert.notEqual(saved.activeBundle.pages.home.sectionTitle, saved.bundle.pages.home.sectionTitle);
     assert.notEqual((await getPresentationConfig(env)).pages!.home.sectionTitle, "Only after publishing");
     assert.notEqual((await readPublishedSite(env))?.pages.home.sectionTitle, "Only after publishing");
     assert.equal((await send("PUT", draftBody))?.status, 409);
@@ -161,6 +164,7 @@ test("admin draft and publication API enforce authorization, keep writes private
     const summaryUrl = new URL("https://example.test/api/admin/pages-editor?summary=1");
     const summary = await (await handleApiRequest(new Request(summaryUrl, { headers: { Cookie: `everfall_session=${token}` } }), env, summaryUrl))!.json() as any;
     assert.equal(summary.bundle, undefined);
+    assert.equal(summary.activeBundle, undefined);
   } finally { globalThis.fetch = oldFetch; db.close(); }
 });
 
@@ -336,20 +340,44 @@ test("long About copy and custom page bodies survive draft save, publish, and re
   assert.equal(published?.pages.site.customPages[0]?.sections[0]?.body, narrative);
 });
 
-test("publicSiteView strips private/disabled graph fields, synthetic graphs are rejected, and /api/public/collection enforces strict read-only boundary", async () => {
+async function graphFixture() {
   const { bucket } = storage();
-  const db = createLocalD1(":memory:");
+  const env = { MEDIA_BUCKET: bucket };
   const { migratePresentationToGraph } = await import("../graphMigration");
-  const { publicSiteView, publicationSummary } = await import("../../publicSitePublication");
-  const env = { DB: db, MEDIA_BUCKET: bucket };
+  const bundle = createDefaultPresentationConfig();
+  const { state } = await ensureSiteState(env, async () => bundle);
+  const draftGraph = migratePresentationToGraph(bundle);
+  draftGraph.documentRevision++;
+  return { state, env, draftGraph };
+}
 
-  try {
-    const bundle = createDefaultPresentationConfig();
-    const { state } = await ensureSiteState(env, async () => bundle);
+test("synthetic graphs cannot become server drafts", async () => {
+    const { state, env, draftGraph } = await graphFixture();
+    // Synthetic graph rejection on server save & publish
+    const synthGraph = structuredClone(draftGraph);
+    synthGraph.isSyntheticSandbox = true;
+    await assert.rejects(
+      () => saveSiteDraft(env, state.revision, { graph: synthGraph }),
+      /Synthetic sandbox/i,
+    );
 
-    // 1. Draft graph modification appears in publicationSummary & saveSiteDraft/publishSite reject isSyntheticSandbox
-    const draftGraph = migratePresentationToGraph(bundle);
-    draftGraph.documentRevision += 1;
+});
+
+test("graph-only drafts change the receipt without modifying the active version", async () => {
+  const { publicationSummary } = await import("../../publicSitePublication");
+  const { state, env, draftGraph } = await graphFixture();
+  assert.equal(publicationSummary(state).hasDraft, false);
+  const saved = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  assert.equal(publicationSummary(saved).hasDraft, true);
+  assert.deepEqual(publicationSummary(saved).changedPages, []);
+  assert.deepEqual(saved.published, state.published);
+  const published = await publishSite(env, saved.revision);
+  assert.equal(publicationSummary(published).hasDraft, false);
+});
+
+test("publicSiteView strips private notes and disabled documents", async () => {
+    const { publicSiteView } = await import("../../publicSitePublication");
+    const { state, env, draftGraph } = await graphFixture();
     draftGraph.routes["route-disabled-secret"] = {
       id: "route-disabled-secret",
       slug: "secret-hidden",
@@ -396,17 +424,7 @@ test("publicSiteView strips private/disabled graph fields, synthetic graphs are 
       },
     ];
 
-    // Synthetic graph rejection on server save & publish
-    const synthGraph = structuredClone(draftGraph);
-    synthGraph.isSyntheticSandbox = true;
-    await assert.rejects(
-      () => saveSiteDraft(env, state.revision, { graph: synthGraph }),
-      /Synthetic sandbox/i,
-    );
-
-    // Clean graph draft saves & shows draft changes cleanly
     const saved = await saveSiteDraft(env, state.revision, { graph: draftGraph });
-    assert.equal(publicationSummary(saved).hasDraftChanges, true);
     const pub = await publishSite(env, saved.revision);
     const pubView = publicSiteView(pub.published);
     const serializedPub = JSON.stringify(pubView);
@@ -415,6 +433,10 @@ test("publicSiteView strips private/disabled graph fields, synthetic graphs are 
     assert.equal(Boolean(pubView.graph?.shells["shell-workspace"]), false);
     assert.equal(Boolean(pubView.graph?.routes["route-admin"]), false);
 
+});
+
+test("collection rejects unsupported parameters and private sorts before storage", async () => {
+    const env = {};
     // 2. GET /api/public/collection: read-only, validates query params, rejects guest price sort BEFORE touching DB, masks price
     const badLimitUrl = new URL("https://example.test/api/public/collection?limit=999");
     assert.equal((await handleApiRequest(new Request(badLimitUrl), env, badLimitUrl))?.status, 400);
@@ -440,30 +462,255 @@ test("publicSiteView strips private/disabled graph fields, synthetic graphs are 
     assert.equal(deniedResp?.status, 403);
     assert.equal(dbPrepared, false);
 
-    // Read-only enforcement & anonymous price redaction
-    const readOnlyDb = {
-      prepare(sql: string) {
-        if (/^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)/i.test(sql)) {
-          throw new Error(`Forbidden write on public read path: ${sql}`);
-        }
-        return db.prepare(sql);
-      },
-    };
-    db.prepare(
-      `INSERT INTO listings (id, name, description, url, price_amount, currency, is_available, detected_at, last_verified_at, last_http_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run("7815813", "Brutus EV", "Limited EV drop", "https://store.everfallcommunity.com/package/7815813", 4999, "USD", 1, 1796000001000, 1796000001000, 200);
+});
 
+test("collection returns anonymous records with no member price or writes", async () => {
+  const db = createLocalD1();
+  const env = { DB: db };
+  try {
+    const { upsertListingRecord, getListingOverridesMap } = await import("../../kv");
+    await upsertListingRecord(env, "7815813", {
+      name: "Brutus EV", description: "Limited EV drop", images: [],
+      price: { amount: 49.99, currency: "USD" },
+    }, true, { observedAt: 1796000001000, lastHttpStatus: 200 });
+    await getListingOverridesMap(env);
+    await db.prepare("PRAGMA query_only = ON").run();
     const okUrl = new URL("https://example.test/api/public/collection?limit=3&sortKey=detectedAt&sortDir=desc");
-    const okResp = await handleApiRequest(new Request(okUrl), { ...env, DB: readOnlyDb }, okUrl);
+    const okResp = await handleApiRequest(new Request(okUrl), env, okUrl);
     assert.equal(okResp?.status, 200);
     const okBody = (await okResp!.json()) as { items: Array<Record<string, unknown>>; audience: string };
     assert.equal(okBody.audience, "anonymous");
-    assert.equal(okBody.items.length >= 1, true);
+    assert.deepEqual(okBody.items.map(item => item.id), ["7815813"]);
     assert.equal("price" in okBody.items[0], false);
     assert.equal("priceAmount" in okBody.items[0], false);
+    const secret = "collection-fixture-only";
+    const token = await createSessionToken("555555555555555555", "member", "", secret);
+    const request = new Request(okUrl, { headers: { Cookie: "everfall_session=" + token } });
+    const response = await handleApiRequest(request, { ...env, DISCORD_CLIENT_SECRET: secret }, okUrl);
+    const member = await response!.json() as typeof okBody;
+    assert.equal(member.audience, "member");
+    assert.equal(member.items[0].price, 49.99);
   } finally {
     db.close();
   }
 });
 
+
+test("live restore preserves newer legacy and graph drafts", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const graph = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const published = await publishSite(env, graph.revision);
+  assert.ok(published.published.graph);
+  const nextGraph = structuredClone(draftGraph);
+  nextGraph.documentRevision++;
+  const pending = await saveSiteDraft(env, published.revision, {
+    graph: nextGraph,
+    pages: { about: { ...published.draft.pages.about, heading: "New private About copy" } },
+  });
+  assert.notDeepEqual(pending.draft.pages.about, published.draft.pages.about);
+  const restored = await publishSite(env, pending.revision, state.active.id);
+  assert.equal(restored.published.graph, undefined);
+  assert.deepEqual(restored.published.pages, state.published.pages);
+  assert.equal(JSON.stringify((await readSiteState(env))?.state.draft), JSON.stringify(pending.draft));
+  assert.equal(restored.draftUpdatedAt, pending.draftUpdatedAt);
+  await assert.rejects(() => publishSite(env, pending.revision, published.active.id), SiteEditorError);
+  const graphRestored = await publishSite(env, restored.revision, published.active.id);
+  assert.equal(JSON.stringify(graphRestored.published.graph), JSON.stringify(published.published.graph));
+  assert.equal(JSON.stringify(graphRestored.draft), JSON.stringify(pending.draft));
+});
+
+test("shared shell and linked section roundtrip privately with stale writer rejection", async () => {
+  const { executeExtractDefinition } = await import("../graphCommands");
+  const { state, env, draftGraph } = await graphFixture();
+  const originalActive = JSON.stringify(state.active);
+  const originalPublic = JSON.stringify(await readPublishedSite(env));
+  const originalLegacyDraft = JSON.stringify({ pages: state.draft.pages, hero: state.draft.hero });
+  const untouched = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const extracted = executeExtractDefinition(draftGraph, {
+    documentId: "doc-about",
+    nodeId: "about-mission",
+    definitionId: "def-private-fixture-mission",
+    name: "Fixture mission section",
+  });
+  assert.ok(extracted.ok, "The fixture can extract a reusable section");
+  const candidate = extracted.graph;
+  const footer = candidate.shells["shell-public"].nodes["shell-public-footer"];
+  footer.name = "Fixture footer label";
+  const saved = await saveSiteDraft(env, untouched.revision, { graph: candidate });
+  const persisted = (await readSiteState(env))?.state;
+  assert.ok(persisted?.draft.graph);
+  assert.equal(JSON.stringify(persisted.draft.graph), JSON.stringify(saved.draft.graph));
+  assert.equal(persisted.draft.graph.shells["shell-public"].nodes["shell-public-footer"].name, "Fixture footer label");
+  const instance = persisted.draft.graph.documents["doc-about"].nodes["about-mission"];
+  assert.deepEqual(instance.definitionRef, { definitionId: "def-private-fixture-mission", version: 1 });
+  assert.ok(persisted.draft.graph.definitions[instance.definitionRef!.definitionId]);
+  assert.equal(JSON.stringify({ pages: persisted.draft.pages, hero: persisted.draft.hero }), originalLegacyDraft);
+  await assert.rejects(() => saveSiteDraft(env, untouched.revision, { graph: draftGraph }), SiteEditorError);
+  assert.equal(JSON.stringify((await readSiteState(env))?.state.active), originalActive);
+  assert.equal(JSON.stringify(await readPublishedSite(env)), originalPublic);
+  assert.equal(JSON.stringify((await readSiteState(env))?.state.draft), JSON.stringify(persisted.draft));
+});
+
+test("saved linked variant and explicit document state branches never alter public snapshot", async () => {
+  const { executeExtractDefinition } = await import("../graphCommands");
+  const { state, env, draftGraph } = await graphFixture();
+  const publicDigest = state.active.hash;
+  const before = JSON.stringify(await readPublishedSite(env));
+  const extracted = executeExtractDefinition(draftGraph, {
+    documentId: "doc-about",
+    nodeId: "about-mission",
+    definitionId: "def-variant-fixture",
+    name: "Fixture mission variant",
+  });
+  assert.ok(extracted.ok);
+  const { graph } = extracted;
+  const about = graph.documents["doc-about"];
+  graph.definitions["def-variant-fixture"].variantPresets = [
+    { id: "fixture-compact", label: "Compact", styles: { gap: "0.5rem" } },
+  ];
+  about.nodes["about-mission"].variantId = "fixture-compact";
+  const branch = about.rootNodeIds.slice(0, 2).reverse();
+  assert.equal(branch.length, 2);
+  about.stateBranches = { empty: [], unavailable: branch };
+  const saved = await saveSiteDraft(env, state.revision, { graph });
+  const reloaded = (await readSiteState(env))?.state;
+  assert.ok(reloaded?.draft.graph);
+  const stored = reloaded.draft.graph;
+  assert.equal(stored.documents["doc-about"].nodes["about-mission"].variantId, "fixture-compact");
+  assert.deepEqual(stored.definitions["def-variant-fixture"].variantPresets, graph.definitions["def-variant-fixture"].variantPresets);
+  assert.deepEqual(stored.documents["doc-about"].stateBranches, { empty: [], unavailable: branch });
+  assert.equal(Object.hasOwn(stored.documents["doc-about"].stateBranches!, "loading"), false);
+  assert.equal(reloaded.active.hash, publicDigest);
+  assert.equal(JSON.stringify(await readPublishedSite(env)), before);
+  await assert.rejects(() => saveSiteDraft(env, state.revision, { graph: draftGraph }), SiteEditorError);
+  assert.equal((await readSiteState(env))?.state.revision, saved.revision);
+  assert.equal(JSON.stringify((await readSiteState(env))?.state.draft.pages), JSON.stringify(state.draft.pages));
+});
+
+test("state-only roots and exact updated component pins persist in private drafts", async () => {
+  const { executeExtractDefinition } = await import("../graphCommands");
+  const { publicSiteView } = await import("../../publicSitePublication");
+  const { state, env, draftGraph } = await graphFixture();
+  const extracted = executeExtractDefinition(draftGraph, {
+    documentId: "doc-about", nodeId: "about-mission", definitionId: "def-restore-fixture", name: "Private versioned fixture",
+  });
+  assert.ok(extracted.ok);
+  const { graph } = extracted;
+  const about = graph.documents["doc-about"];
+  const definition = graph.definitions["def-restore-fixture"];
+  const original = structuredClone(definition);
+  graph.definitions[definition.id] = { ...definition, version: 2, versions: { 1: original } };
+  about.nodes["about-mission"].definitionRef = { definitionId: definition.id, version: 2 };
+  about.nodes["fixture-unavailable"] = {
+    id: "fixture-unavailable", name: "Unavailable information", kind: "text", parentId: null,
+    slotName: "state-only:unavailable", order: 0, disposition: "authored", props: { text: "Try again later." },
+  };
+  about.stateBranches = { unavailable: ["fixture-unavailable"], empty: [] };
+  const baselinePublic = JSON.stringify(publicSiteView(state.published));
+  const saved = await saveSiteDraft(env, state.revision, { graph });
+  const reloaded = (await readSiteState(env))?.state;
+  assert.ok(reloaded?.draft.graph);
+  const nextDoc = reloaded.draft.graph.documents["doc-about"];
+  assert.deepEqual(nextDoc.stateBranches, { unavailable: ["fixture-unavailable"], empty: [] });
+  assert.ok(!nextDoc.rootNodeIds.includes("fixture-unavailable"));
+  assert.equal(nextDoc.nodes["about-mission"].definitionRef?.version, 2);
+  assert.equal(reloaded.draft.graph.definitions[definition.id].versions?.[1]?.version, 1);
+  assert.equal(JSON.stringify(reloaded.draft.graph), JSON.stringify(saved.draft.graph));
+  assert.equal(reloaded.active.hash, state.active.hash);
+  assert.equal(JSON.stringify(publicSiteView(reloaded.published)), baselinePublic);
+
+  // In-memory projection probe only. A nested node must not skip traversal of
+  // its restricted parent by appearing in a document-level branch.
+  const candidateOnly = structuredClone(graph);
+  const doc = candidateOnly.documents["doc-about"];
+  doc.nodes["fixture-hidden-parent"] = {
+    id: "fixture-hidden-parent", name: "Manager only", kind: "stack", parentId: null,
+    visibleAudiences: ["manager"], slotName: "root", order: 1, disposition: "authored", props: {},
+  };
+  doc.nodes["fixture-child"] = {
+    ...about.nodes["fixture-unavailable"], id: "fixture-child", parentId: "fixture-hidden-parent",
+    slotName: "default", props: { text: "Synthetic private test marker" },
+  };
+  doc.nodes["fixture-bad-default"] = {
+    ...about.nodes["fixture-unavailable"], id: "fixture-bad-default",
+  };
+  doc.rootNodeIds.push("fixture-hidden-parent", "fixture-bad-default");
+  doc.stateBranches!.unavailable!.push("fixture-bad-default");
+  doc.stateBranches!.loading = ["fixture-unavailable"];
+  doc.stateBranches!.unavailable!.push("fixture-child");
+  const projected = publicSiteView({ ...state.published, graph: candidateOnly }).graph?.documents["doc-about"];
+  assert.ok(projected);
+  assert.deepEqual(projected.stateBranches?.unavailable, ["fixture-unavailable"]);
+  assert.deepEqual(projected.stateBranches?.empty, []);
+  assert.equal(projected.nodes["fixture-child"], undefined);
+  assert.equal(projected.nodes["fixture-hidden-parent"], undefined);
+  assert.equal(projected.nodes["fixture-bad-default"], undefined);
+  assert.deepEqual(projected.stateBranches?.loading, []);
+  assert.ok(!projected.rootNodeIds.includes("fixture-bad-default"));
+});
+
+test("recovery after rejected layout keeps migrated legal and operational drafts private", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const legal = Object.values(draftGraph.routes).find((route) => route.builtInKey === "terms");
+  const operational = Object.values(draftGraph.routes).find((route) => route.builtInKey === "server_settings");
+  assert.ok(legal && operational);
+  assert.equal(operational.minAudience, "manager");
+  const first = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const originalLegacy = JSON.stringify(first.draft.pages);
+  const firstStored = JSON.stringify((await readSiteState(env))?.state.draft);
+  const bad = structuredClone(draftGraph);
+  const home = bad.routes["route-home"];
+  home.canonicalMode = "custom";
+  home.canonicalCustom = "not a valid URL";
+  await assert.rejects(() => saveSiteDraft(env, first.revision, { graph: bad }), SiteEditorError);
+  assert.equal(JSON.stringify((await readSiteState(env))?.state.draft), firstStored);
+  assert.equal((await readSiteState(env))?.state.revision, first.revision);
+
+  const next = structuredClone(draftGraph);
+  const about = next.documents["doc-about"];
+  const node = about.nodes[about.rootNodeIds[0]];
+  node.name = "Private recovery fixture";
+  const edited = await saveSiteDraft(env, first.revision, { graph: next });
+  // Undo after saving is a new private correction based on the current revision,
+  // not a rollback of the shared pointer or a second write on the stale base.
+  const undone = await saveSiteDraft(env, edited.revision, { graph: draftGraph });
+  assert.ok(undone.revision > edited.revision);
+  assert.equal(JSON.stringify(undone.draft.graph), JSON.stringify(first.draft.graph));
+  assert.equal(JSON.stringify(undone.draft.pages), originalLegacy);
+  assert.equal(undone.active.hash, state.active.hash);
+  assert.equal(JSON.stringify(await readPublishedSite(env)), JSON.stringify(state.published));
+});
+
+test("custom alias and distinct route error overrides roundtrip without changing active routing", async () => {
+  const { state, env, draftGraph } = await graphFixture();
+  const route = Object.values(draftGraph.routes).find((item) => item.builtInKey === "about");
+  assert.ok(route);
+  const missing = draftGraph.errorVariants.not_found;
+  const outage = draftGraph.errorVariants.unavailable;
+  const denied = draftGraph.errorVariants.denied;
+  assert.ok(missing.documentId && outage.documentId && denied.documentId);
+  assert.equal(new Set([missing.documentId, outage.documentId, denied.documentId]).size, 3);
+  route.aliases = [...route.aliases, "/about-fixture-alias"];
+  route.errorDocs = { notFoundId: missing.documentId, unavailableId: outage.documentId, deniedId: denied.documentId };
+
+  const saved = await saveSiteDraft(env, state.revision, { graph: draftGraph });
+  const stored = (await readSiteState(env))?.state;
+  assert.ok(stored?.draft.graph);
+  const draft = stored.draft.graph;
+  const reloaded = draft.routes[route.id];
+  assert.ok(reloaded.aliases.includes("/about-fixture-alias"));
+  assert.equal(reloaded.path, route.path);
+  assert.deepEqual(reloaded.errorDocs, route.errorDocs);
+  assert.deepEqual([
+    draft.errorVariants.not_found.httpStatus,
+    draft.errorVariants.unavailable.httpStatus,
+    draft.errorVariants.denied.httpStatus,
+  ], [404, 503, 403]);
+  for (const id of [missing.documentId, outage.documentId, denied.documentId]) {
+    assert.ok(draft.documents[id]?.rootNodeIds.length);
+  }
+  assert.equal(stored.revision, saved.revision);
+  assert.deepEqual(stored.active, state.active);
+  assert.equal(JSON.stringify(await readPublishedSite(env)), JSON.stringify(state.published));
+  assert.equal(JSON.stringify(stored.draft.pages), JSON.stringify(state.draft.pages));
+});
