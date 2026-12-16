@@ -38,13 +38,16 @@ if (process.env.EF_HOME_ADOPT === '1' && graph) {
   graph = adopted.graph;
 }
 const projection = () => publicSiteView(projectPublicSite({...active,graph}));
-async function open(browser, width, role='guest', route='/', currentHeartbeat=heartbeat) {
+async function open(browser, width, role='guest', route='/', currentHeartbeat=heartbeat, currentArchive=()=>({})) {
   const page = await browser.newPage({viewport:{width,height:950},deviceScaleFactor:1,hasTouch:true,
     locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce',serviceWorkers:'block'});
   page.setDefaultTimeout(15000);
   await page.clock.setFixedTime(new Date('2026-12-16T03:00:00Z'));
   page.on('pageerror',e=>errors.push(e.message));
-  const reads=[];
+  const reads=[], heartbeatResponses=[];
+  page.on("response", response=>{
+    if(new URL(response.url()).pathname==="/api/public/heartbeat") heartbeatResponses.push(response.status());
+  });
   let viewer=role;
   await page.context().route('**/*',async r=>{
     const q=r.request(),u=new URL(q.url()),p=u.pathname;
@@ -59,11 +62,12 @@ async function open(browser, width, role='guest', route='/', currentHeartbeat=he
       p==='/api/public/presentation'?{...projection(),source:'published',publicOrigin:origin}:
       p==='/api/public/heartbeat'?(typeof currentHeartbeat==='function'?await currentHeartbeat():currentHeartbeat):
       p==='/api/listing-prices'&&viewer==='member'?{prices:{8100001:{currency:'USD',amount:45.5}}}:
-      p==='/api/public/home-listings'||p==='/api/public/listings'?{...(typeof currentHeartbeat==='function'?heartbeat:currentHeartbeat),listings}:{};
+      p==='/api/public/home-listings'||p==='/api/public/listings'?{...(typeof currentHeartbeat==='function'?heartbeat:currentHeartbeat),listings,...currentArchive()}:{};
+    if(p==='/api/public/heartbeat' && json.monitorHealth?.state==='data_stale') return r.fulfill({status:503,json});
     return r.fulfill({json});
   });
   await page.goto(origin+route,{waitUntil:'domcontentloaded',timeout:60000});
-  return {page,reads,setViewer(value){viewer=value;}};
+  return {page,reads,heartbeatResponses,setViewer(value){viewer=value;}};
 }
 async function snapshot(page) {
   await page.waitForFunction(() => document.querySelectorAll('[data-preview-region="vehicle-images"]').length === 3);
@@ -186,13 +190,17 @@ async function run(browser) {
       assert.ok(!run.reads.includes('/api/listing-prices'));
       await run.page.context().close();
     }
+    command(executeSetNativeHomeMonitoringInstances(graph,{instances:[
+      {...status,id:'relocated-status-left',placement:'beforeListings'},
+      {...status,id:'relocated-status-right',placement:'afterListings'},
+    ]}));
     let unblockHeartbeat;
     const heldHeartbeat=new Promise(resolve=>{unblockHeartbeat=resolve;});
     const running = await open(browser,375,'guest','/',async()=>{
       await heldHeartbeat;
       return {...heartbeat,monitorHealth:{state:'verification_blocked',label:'Fixture blocked'}};
     });
-    const movedStatuses=running.page.locator('[data-home-monitoring="beforeListings"]');
+    const movedStatuses=running.page.locator('[data-home-monitoring="beforeListings"], [data-home-monitoring="afterListings"]');
     try {
       await movedStatuses.getByText(MONITOR_COPY.loading,{exact:true}).first().waitFor();
       assert.equal(await movedStatuses.getByText(MONITOR_COPY.loading,{exact:true}).count(),2);
@@ -200,7 +208,28 @@ async function run(browser) {
     await movedStatuses.getByText(MONITOR_COPY.blocked,{exact:true}).first().waitFor();
     assert.equal(await movedStatuses.getByText(MONITOR_COPY.blocked,{exact:true}).count(),2);
     assert.equal(await movedStatuses.getByText(MONITOR_COPY.healthy,{exact:true}).count(),0);
+    assert.deepEqual(running.heartbeatResponses,[200]);
     await running.page.context().close();
+    let stale=true;
+    const archived=await open(browser,1280,'guest','/',()=>stale
+      ? {scheduledIntervalMs:heartbeat.scheduledIntervalMs,monitorHealth:{state:'data_stale'}} : heartbeat,
+      ()=>stale?{archiveFallback:true,archiveSavedAt:1796000000000}:{});
+    const relocated=archived.page.locator('[data-home-monitoring="beforeListings"], [data-home-monitoring="afterListings"]');
+    await archived.page.getByText('Showing the saved archive',{exact:true}).waitFor();
+    await relocated.getByText(MONITOR_COPY.stale,{exact:true}).first().waitFor();
+    assert.equal(await relocated.getByText(MONITOR_COPY.stale,{exact:true}).count(),2);
+    assert.equal(await relocated.locator('time').count(),0);
+    assert.equal(await relocated.getByText(MONITOR_COPY.healthy,{exact:true}).count(),0);
+    assert.equal(await archived.page.locator('[data-preview-region="vehicle-images"]').count(),6);
+    assert.deepEqual(archived.heartbeatResponses,[503]);
+    stale=false;
+    await archived.page.reload({waitUntil:'domcontentloaded'});
+    await relocated.getByText(MONITOR_COPY.healthy,{exact:true}).first().waitFor();
+    assert.equal(await relocated.getByText(MONITOR_COPY.healthy,{exact:true}).count(),2);
+    assert.equal(await archived.page.getByText('Showing the saved archive',{exact:true}).count(),0);
+    assert.deepEqual(archived.heartbeatResponses,[503,200]);
+    await archived.page.context().close();
+    console.log('PASS separated monitoring cards share one completed heartbeat per page load across held/blocked, HTTP 503 archive, and recovery after reload.');
     command(executeSetNativeHomeMonitoringInstances(graph,{instances:[]}));
     const omitted=await open(browser,375);
     await omitted.page.waitForFunction(()=>document.querySelectorAll('[data-preview-region="vehicle-images"]').length===6);
@@ -223,4 +252,4 @@ async function run(browser) {
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
     await run(browser);
   }finally{await browser?.close();server.httpServer?.closeAllConnections();await server.close();}
-})().catch(e=>{console.error(String(e).slice(0,1500),errors);process.exitCode=1});
+})().catch(e=>{console.error((e.stack||String(e)).slice(0,2200),errors);process.exitCode=1});

@@ -77,7 +77,7 @@ import { StudioNativeHomeSections } from "./StudioNativeHomeSections";
 import { nativeHomePresentationAnchors, sanitizeNativeHomeHero, resolveNativeHomeMonitoring } from "../../../shared/nativeHomePresentation";
 import { getHomeReleaseCardCountOverride, sanitizeHomeReleaseCardStyleProps } from "../../../shared/homeReleasePresentation";
 import { HOME_MONITORING_CODEC } from "../../../shared/homeMonitoringNodes";
-import { resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
+import { isNativeHomeSectionHidden, resolveHomeSectionOrder, resolveNativeHomeSections } from "../../../shared/nativeHomeSections";
 import type { HomePageContentConfig } from "../../../shared/presentation";
 import { StudioNativeErrorPreview } from "./StudioErrorLayouts";
 import { getNativeErrorLayoutAnchor, sanitizeNativeErrorLayout } from "../../../shared/nativeErrorLayout";
@@ -1874,6 +1874,10 @@ export function StudioWorkspace({
             const monitoring = group === "monitoring"
               ? resolveNativeHomeMonitoring(workingGraph)
               : undefined;
+            const homeLayout = group === "monitoring" ? resolveNativeHomeSections(workingGraph) : undefined;
+            const homeOrder = group === "monitoring" && nativeHomePage
+              ? resolveHomeSectionOrder(nativeHomePage, homeLayout)
+              : [];
             const values = group === "hero" ? sanitizeNativeHomeHero(anchor.props[nativeHomePresentationAnchors.hero.prop])
               : group === "monitoring" ? monitoring
                 : { ...sanitizeHomeReleaseCardStyleProps(anchor.props), homeReleaseCount: getHomeReleaseCardCountOverride(workingGraph) };
@@ -1885,6 +1889,10 @@ export function StudioWorkspace({
                   }))} />
                 {group === "monitoring" && (
                   <StudioMonitoringInstances instances={monitoring?.instances}
+                    monitoringVisible={nativeHomePage?.showTelemetry !== false && homeOrder.includes("telemetry")
+                      && !isNativeHomeSectionHidden(homeLayout, "telemetry")}
+                    releasesVisible={nativeHomePage?.showListingsSection !== false && homeOrder.includes("listings")
+                      && !isNativeHomeSectionHidden(homeLayout, "listings")}
                     adoptedDefaults={anchor.props[HOME_MONITORING_CODEC] === 1 && monitoring?.instances === undefined}
                     onAdopt={monitoring?.instances === undefined && !Object.hasOwn(anchor.props, HOME_MONITORING_CODEC)
                       ? () => applyCommand(executeAdoptNativeHomeMonitoringDefaults(workingGraph, { selectedNodeId }))

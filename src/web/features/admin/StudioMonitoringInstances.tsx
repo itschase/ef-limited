@@ -1,5 +1,5 @@
 import { StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,15 +69,24 @@ function InstanceFields({ card, update }: { card: Instance; update: (patch: Part
   </fieldset>;
 }
 
-export function StudioMonitoringInstances({ instances, onChange, onAdopt, adoptedDefaults = false }: {
+export function StudioMonitoringInstances({
+  instances, onChange, onAdopt, adoptedDefaults = false, monitoringVisible, releasesVisible,
+}: {
   instances?: Instance[];
   onChange: (instances: Instance[] | null) => void;
   onAdopt?: () => void;
   adoptedDefaults?: boolean;
+  monitoringVisible: boolean;
+  releasesVisible: boolean;
 }) {
   const cards = instances ?? defaultMonitoringInstances();
+  const placementId = useId();
   const [selected, setSelected] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [newCardPlacement, setNewCardPlacement] = useState<MonitoringPlacement>("telemetry");
+  const destination = !releasesVisible && (newCardPlacement === "beforeListings" || newCardPlacement === "afterListings")
+    ? "end"
+    : newCardPlacement;
   const [target, setTarget] = useState<MonitoringPlacement>();
   const dragging = useRef<{ id: string; original: string } | null>(null);
   const root = useRef<HTMLDetailsElement>(null);
@@ -152,9 +161,25 @@ export function StudioMonitoringInstances({ instances, onChange, onAdopt, adopte
         <Button type="button" size="sm" variant="outline" aria-describedby="studio-monitoring-adopt-help"
           onClick={() => { onAdopt(); select(cards[0]?.id); }}>Edit existing cards in Outline</Button>
       </div>}
+      <div className="grid gap-1">
+        <label htmlFor={placementId}>New monitoring card placement</label>
+        <select id={placementId} className={selectClass} value={destination} disabled={full || !monitoringVisible}
+          onChange={event => setNewCardPlacement(event.target.value as MonitoringPlacement)}>
+          {monitoringPlacements.map(place => <option key={place} value={place}
+            disabled={!releasesVisible && (place === "beforeListings" || place === "afterListings")}>
+            {placementLabels[place]}
+          </option>)}
+        </select>
+      </div>
+      {!monitoringVisible && <p className="text-muted-foreground">
+        Home monitoring is hidden in this layout. Show the monitoring area before adding a card.
+      </p>}
+      {monitoringVisible && !releasesVisible && <p className="text-muted-foreground">
+        Recent releases are hidden. New cards can go in the monitoring area or at the end of Home.
+      </p>}
       {(["schedule", "status"] as const).map(kind =>
-        <Button key={kind} type="button" size="sm" variant="outline" disabled={full}
-          onClick={() => add({ kind, placement: "telemetry" })}>Add {names[kind]}</Button>
+        <Button key={kind} type="button" size="sm" variant="outline" disabled={full || !monitoringVisible}
+          onClick={() => add({ kind, placement: destination })}>Add {names[kind]}</Button>
       )}
       {full && <p>Each page supports up to {MAX_MONITORING_INSTANCES} monitoring cards.</p>}
       {monitoringPlacements.map(placement => {
