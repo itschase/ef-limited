@@ -1147,7 +1147,7 @@ export function getStudioNativeHomeAnchor(graph: SiteGraphDocument, group: "hero
 const nativeHomeFields = {
   hero: ["badgeText", "badgeStyle", "fontSizePreset", "gradientStart", "gradientEnd", "gradientAngle", "textWeight", "highlightColor", "alignment", "spacing"],
   monitoring: ["layout", "title", "scheduledLabel", "healthy", "blocked", "stale", "waiting", "loading", "refreshing", "noCheck"],
-  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseCardSurface",
+  cards: ["homeReleaseMediaFit", "homeReleaseCardDensity", "homeReleaseMobileCardDensity", "homeReleaseCardSurface",
     "homeReleaseBadgePlacement", "homeReleaseMetadataPlacement", "homeReleaseCount"],
 } as const;
 

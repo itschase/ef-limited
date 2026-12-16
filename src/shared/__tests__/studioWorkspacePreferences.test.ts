@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { migratePresentationToGraph } from "../graphMigration";
 import { createDefaultPresentationConfig } from "../presentation";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
-  updateWorkspaceDisclosure, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference } from "../studioWorkspacePreferences";
+  updateWorkspaceRail, updateWorkspaceDisclosure, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference } from "../studioWorkspacePreferences";
 
 test("Workspace preferences hold only bounded viewport and editor IDs, without document or simulation data", () => {
   const prefs = parseWorkspacePreferences(JSON.stringify({
@@ -71,4 +71,20 @@ test("Inspector disclosures round-trip alongside existing route, selection and w
   assert.equal(restored.routes["route-home"].desktopWidth, 1280);
   assert.equal(v1.disclosures?.["home-hero"], true);
   assert.equal(emptyWorkspacePreferences().disclosures, undefined);
+});
+test("Rails keep only bounded controls and survive route and disclosure updates", () => {
+  const prefs = parseWorkspacePreferences(JSON.stringify({ version: 1, routes: {}, rails: {
+    outline: { width: 1000, collapsed: true, title: "ignore" },
+    inspector: { width: 100, collapsed: "yes" }, extra: { width: 250 },
+  } }));
+  assert.deepEqual(prefs.rails, { outline: { width: 352, collapsed: true }, inspector: { width: 240 } });
+  const wider = updateWorkspaceRail(prefs, "inspector", { width: 311.7 });
+  const expanded = updateWorkspaceRail(wider, "outline", { collapsed: false });
+  const next = updateWorkspacePreferences(updateWorkspaceDisclosure(expanded, "home-hero", true), "route-home", {
+    ...defaultWorkspaceView, documentId: "doc-home", selection: ["home-hero"],
+  });
+  assert.deepEqual(parseWorkspacePreferences(serializeWorkspacePreferences(next)), next);
+  assert.deepEqual(next.rails, { outline: { width: 352, collapsed: false }, inspector: { width: 312 } });
+  assert.equal(emptyWorkspacePreferences().rails, undefined);
+  assert.equal(prefs.rails?.outline?.collapsed, true);
 });

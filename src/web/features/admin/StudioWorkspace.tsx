@@ -1,7 +1,8 @@
+import { StudioWorkspaceRail } from "./StudioWorkspaceRail";
 import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInspectorDisclosure";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
-  updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
+  studioRailLimits, updateWorkspaceRail, type StudioRailId, type StudioRailPreference, updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
 import { resolveStudioPreviewMode } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
@@ -395,6 +396,29 @@ export function StudioWorkspace({
     try { window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(updated)); }
     catch { /* Browser storage is optional. */ }
   }
+  const [rails, setRails] = useState(preferences.rails);
+  const [sandboxRails, setSandboxRails] = useState(preferences.rails);
+  useEffect(() => {
+    if (workingGraph.isSyntheticSandbox) setSandboxRails(preferencesRef.current.rails);
+  }, [workingGraph.isSyntheticSandbox]);
+  const activeRails = workingGraph.isSyntheticSandbox ? sandboxRails : rails;
+  function changeRail(id: StudioRailId, patch: StudioRailPreference) {
+    if (workingGraph.isSyntheticSandbox) {
+      setSandboxRails(previous => updateWorkspaceRail({ ...emptyWorkspacePreferences(), rails: previous }, id, patch).rails);
+      return;
+    }
+    const updated = updateWorkspaceRail(preferencesRef.current, id, patch);
+    preferencesRef.current = updated;
+    setRails(updated.rails);
+    if (!preferencesKey) return;
+    try { window.localStorage.setItem(preferencesKey, serializeWorkspacePreferences(updated)); }
+    catch { /* Browser storage is optional. */ }
+  }
+  const railWidth = (id: StudioRailId) => activeRails?.[id]?.collapsed ? "8rem"
+    : (activeRails?.[id]?.width ?? studioRailLimits[id].initial) + "px";
+  const railStyle = {
+    "--studio-outline-width": railWidth("outline"), "--studio-inspector-width": railWidth("inspector"),
+  } as CSSProperties;
   const [activeRouteId, setActiveRouteId] = useState<string>(() => {
     if (standalonePreviewId !== null) return Object.hasOwn(workingGraph.routes, standalonePreviewId) ? standalonePreviewId : "";
     if (!initialFocusHero && typeof window !== "undefined" && /^\/admin\/pages\/?$/.test(window.location.pathname)) {
@@ -1188,9 +1212,10 @@ export function StudioWorkspace({
 
       {/* 3-Column Studio Workspace Grid */}
       <div className="@container/studio min-w-0">
-      <div ref={workspaceGrid} data-studio-workspace-grid className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)_minmax(16rem,19rem)] @[90rem]/studio:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)_minmax(19rem,23rem)]">
+      <div ref={workspaceGrid} data-studio-workspace-grid style={railStyle} data-studio-rail-outline={activeRails?.outline?.collapsed ? "collapsed" : "expanded"} data-studio-rail-inspector={activeRails?.inspector?.collapsed ? "collapsed" : "expanded"} className="grid min-w-0 items-start gap-3 @[62rem]/studio:grid-cols-[minmax(0,var(--studio-outline-width))_minmax(0,1fr)_minmax(0,var(--studio-inspector-width))]">
         {/* Left Pane: Route & Outline Tree */}
         <WorkspaceSidePanel label="Page outline">
+          <StudioWorkspaceRail rail="outline" preference={activeRails?.outline} onChange={patch => changeRail("outline", patch)}>
           <StudioOutlineTree
             graph={workingGraph}
             activeRouteId={activeRouteId}
@@ -1385,6 +1410,7 @@ export function StudioWorkspace({
               );
             }}
           />
+        </StudioWorkspaceRail>
         </WorkspaceSidePanel>
         {/* Center Pane: Responsive Isolated Preview Stage */}
         <div className="min-w-0">
@@ -1805,6 +1831,7 @@ export function StudioWorkspace({
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}
         <WorkspaceSidePanel label="Editor inspector">
+          <StudioWorkspaceRail rail="inspector" preference={activeRails?.inspector} onChange={patch => changeRail("inspector", patch)}>
           <StudioDisclosureContext.Provider value={{ values: workingGraph.isSyntheticSandbox ? sandboxDisclosures : disclosures, onDisclosure }}>
           {activeRoute && (
             <nav aria-label="Selected element path" className="rounded-lg border border-border bg-card px-2.5 py-2">
@@ -2051,6 +2078,7 @@ export function StudioWorkspace({
             </StudioInspectorDisclosure>
           )}
         </StudioDisclosureContext.Provider>
+        </StudioWorkspaceRail>
         </WorkspaceSidePanel>
       </div>
       </div>

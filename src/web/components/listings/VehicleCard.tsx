@@ -477,7 +477,9 @@ export function VehicleCard({
       <div className={cn(
         "flex flex-1 flex-col justify-between p-5",
         releaseStyle?.density === "compact" && "p-3",
-        releaseStyle?.density === "comfortable" && "p-6"
+        releaseStyle?.density === "comfortable" && "p-6",
+        releaseStyle?.mobileDensity === "compact" && "max-sm:p-3",
+        releaseStyle?.mobileDensity === "comfortable" && "max-sm:p-6"
       )}>
         <div>
           {badgeSlot === "before-title" && badge}

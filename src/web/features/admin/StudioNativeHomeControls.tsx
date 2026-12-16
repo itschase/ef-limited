@@ -34,6 +34,7 @@ const monitoring: readonly Field[] = [
 const cards: readonly Field[] = [
   { key: "homeReleaseMediaFit", label: "Vehicle image fit", options: ["cover", "contain"] },
   { key: "homeReleaseCardDensity", label: "Release card spacing", options: ["compact", "comfortable"] },
+  { key: "homeReleaseMobileCardDensity", label: "Release card spacing on mobile", options: ["compact", "comfortable"] },
   { key: "homeReleaseCardSurface", label: "Release card surface", options: ["outline", "muted"] },
 ];
 const panels = {

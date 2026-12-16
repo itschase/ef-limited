@@ -174,3 +174,23 @@ test("Home badge cannot escape its native card, replace another node, or revive 
   assert.equal(placement(projected), undefined); // hidden editor-only child is not a public authored deletion
   assert.equal(resolveHomeReleasePresentation("published", projected)?.cardFields?.badge, undefined);
 });
+
+test("Home release mobile density projects independently and clearing restores inherited spacing", () => {
+  const graph = makeGraph();
+  const edit = (input: ReturnType<typeof makeGraph>, field: string, value: string | null) =>
+    executeSetNativeHomePresentation(input, { group: "cards", field, value });
+  const base = edit(graph, "homeReleaseCardDensity", "comfortable");
+  assert.equal(base.ok, true);
+  const tone = edit(base.graph, "homeReleaseCardSurface", "muted");
+  assert.equal(tone.ok, true);
+  const mobile = edit(tone.graph, "homeReleaseMobileCardDensity", "compact");
+  assert.equal(mobile.ok, true);
+  assert.deepEqual(resolveHomeReleasePresentation("published", projectVisitorGraph(mobile.graph, createDefaultPresentationConfig().pages!.home))?.cardStyle,
+    { density: "comfortable", mobileDensity: "compact", surface: "muted" });
+  assert.equal(edit(mobile.graph, "homeReleaseMobileCardDensity", "p-0").ok, false);
+  const cleared = edit(mobile.graph, "homeReleaseMobileCardDensity", null);
+  assert.equal(cleared.ok, true);
+  assert.deepEqual(resolveHomeReleasePresentation("published", projectVisitorGraph(cleared.graph, createDefaultPresentationConfig().pages!.home))?.cardStyle,
+    { density: "comfortable", surface: "muted" });
+  assert.equal(resolveHomeReleasePresentation("published", graph)?.cardStyle, undefined);
+});

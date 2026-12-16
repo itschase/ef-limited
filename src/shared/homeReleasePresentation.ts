@@ -57,6 +57,7 @@ const cardFields = [
 export type HomeReleaseCardStyle = {
   mediaFit?: "cover" | "contain";
   density?: "compact" | "comfortable";
+  mobileDensity?: "compact" | "comfortable";
   surface?: "outline" | "muted";
 };
 
@@ -68,6 +69,7 @@ export function sanitizeHomeReleaseCardStyleProps(input: GraphNode["props"]): Gr
   if (slots?.metadata !== undefined) clean.homeReleaseMetadataPlacement = slots.metadata;
   if (style.mediaFit !== undefined) clean.homeReleaseMediaFit = style.mediaFit;
   if (style.density !== undefined) clean.homeReleaseCardDensity = style.density;
+  if (style.mobileDensity !== undefined) clean.homeReleaseMobileCardDensity = style.mobileDensity;
   if (style.surface !== undefined) clean.homeReleaseCardSurface = style.surface;
   return clean;
 }
@@ -80,10 +82,11 @@ function readCardSlots(input: GraphNode["props"]) {
 }
 
 function readCardStyle(input: GraphNode["props"]): HomeReleaseCardStyle {
-  const { homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseCardSurface } = input ?? {};
+  const { homeReleaseMediaFit, homeReleaseCardDensity, homeReleaseMobileCardDensity, homeReleaseCardSurface } = input ?? {};
   const style: HomeReleaseCardStyle = {};
   if (homeReleaseMediaFit === "cover" || homeReleaseMediaFit === "contain") style.mediaFit = homeReleaseMediaFit;
   if (homeReleaseCardDensity === "compact" || homeReleaseCardDensity === "comfortable") style.density = homeReleaseCardDensity;
+  if (homeReleaseMobileCardDensity === "compact" || homeReleaseMobileCardDensity === "comfortable") style.mobileDensity = homeReleaseMobileCardDensity;
   if (homeReleaseCardSurface === "outline" || homeReleaseCardSurface === "muted") style.surface = homeReleaseCardSurface;
   return style;
 }
