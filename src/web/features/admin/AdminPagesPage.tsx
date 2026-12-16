@@ -97,6 +97,7 @@ import {
 import { useSitePresentation } from "@/lib/useSiteContent";
 import { HomePageSections } from "@/features/homepage/HomePageSections";
 import { resolveHomeReleasePresentation } from "../../../shared/homeReleasePresentation";
+import { projectVisitorGraph } from "../../../shared/publicGraphProjection";
 import { useGalleryPreviewArtwork } from "@/lib/useGalleryPreviewArtwork";
 import { resolveNativeFeaturesPresentation } from "../../../shared/nativeFeaturesPresentation";
 import { resolveNativeHomePresentation } from "../../../shared/nativeHomePresentation";
@@ -1646,6 +1647,14 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                     publicOrigin={publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin}
                     frame={{ width: viewportWidth ?? "fluid", ...frame }} />;
                 }
+                // Native Home represents public output, not the raw editor graph.
+                // Keep the selected revision's own copy and never lend it another revision's graph.
+                const home = page === "home"
+                  ? normalizeSitePagesConfig(bundle.pages, DEFAULT_SITE_PAGES_CONFIG).home
+                  : bundle.pages.home;
+                const rawHomeGraph = page === "home" ? liveShapeGraph ?? bundle.graph : undefined;
+                const homeVisitorGraph = rawHomeGraph && !rawHomeGraph.isSyntheticSandbox
+                  ? projectVisitorGraph(rawHomeGraph, home) : undefined;
                 const widget = bundle.widgetDefault || DEFAULT_WIDGET_TEMPLATE;
                 const inStock = bundle.announcements?.inStock || DEFAULT_IN_STOCK_TEMPLATE;
                 const soldOut = bundle.announcements?.soldOut || DEFAULT_SOLD_OUT_TEMPLATE;
@@ -1672,10 +1681,10 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
                         viewportMotion={frame?.motion}
                         galleryArtwork={featuresArtwork}
                       />
-                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: liveShapeGraph ?? bundle.graph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
-                      <HomePageSections homePageCopy={bundle.pages.home} siteContent={bundle.pages.site}
-                        releasePresentation={resolveHomeReleasePresentation("published", liveShapeGraph ?? bundle.graph)}
-                        nativePresentation={resolveNativeHomePresentation("published", liveShapeGraph ?? bundle.graph)}
+                    : <StudioReadOnlyActions><PublicLayout readOnlyPreview={{ graph: homeVisitorGraph, currentPath: "/", creator: publicPreviewVisitor?.creatorProfile }}>
+                      <HomePageSections homePageCopy={home} siteContent={bundle.pages.site}
+                        releasePresentation={resolveHomeReleasePresentation("published", homeVisitorGraph)}
+                        nativePresentation={resolveNativeHomePresentation("published", homeVisitorGraph)}
                         communityJoinUrl={livePresentation?.joinUrl}
                         heroConfig={bundle.hero}
                         {...nativeHomeReadState}
