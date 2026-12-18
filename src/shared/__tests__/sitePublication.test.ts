@@ -823,14 +823,23 @@ test("Home release-card publication stays scoped and rollback restores the nativ
     documentId: "doc-home", nodeId: "home-listings-card-desc",
   });
   assert.ok(deletedSummary.ok);
-  const saved = await saveSiteDraft(env, state.revision, { graph: deletedSummary.graph });
+  const deletedMetadata = executeDeleteNode(deletedSummary.graph, {
+    documentId: "doc-home", nodeId: "home-listings-card-metadata",
+  });
+  assert.ok(deletedMetadata.ok);
+  const deletedPrice = executeDeleteNode(deletedMetadata.graph, {
+    documentId: "doc-home", nodeId: "home-listings-card-price",
+  });
+  assert.ok(deletedPrice.ok);
+  const saved = await saveSiteDraft(env, state.revision, { graph: deletedPrice.graph });
   assert.deepEqual(await readPublic(), baseline);
 
   const published = await publishSite(env, saved.revision);
   const current = await readPublic();
   assert.equal(resolve(current)?.copy?.sectionTitle, "Fixture release heading only");
   assert.equal(resolve(current)?.limit, 2);
-  assert.equal(resolve(current)?.cardFields?.summary, false);
+  assert.deepEqual(resolve(current)?.cardFields, { summary: false, metadata: false, price: false });
+  assert.equal(current.graph.documents["doc-home"].nodes["home-listings-card-metadata"], undefined);
   assert.equal(current.graph.documents["doc-home"].nodes["home-listings-card-price"], undefined);
   assert.equal(resolve(current)?.hideCards, undefined);
   assert.deepEqual(current.pages, baseline.pages);

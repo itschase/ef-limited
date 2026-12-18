@@ -9,6 +9,7 @@ import {
   type SitePagesConfig,
 } from "./presentation";
 import { orderedPageSections } from "./pageSections";
+import { getHomeReleaseCardTemplate, HOME_RELEASE_DOCUMENT, HOME_RELEASE_METADATA_NODE, HOME_RELEASE_TEMPLATE } from "./homeReleasePresentation";
 import { HISTORY_DETAIL_COPY } from "./historyDetailPresentation";
 import { SERVER_MANAGER_INVITE_PATH } from "./discordInstall";
 import { buildAdminPageRecipes } from "./adminPageRecipes";
@@ -360,6 +361,37 @@ export function upgradeStudioFeatureExamples(graph: SiteGraphDocument): SiteGrap
   return { ...graph, documents: { ...graph.documents, [doc.id]: doc } };
 }
 
+function importStudioHomeCardMetadata(doc: PageGraphDocument) {
+  const card = doc.nodes[HOME_RELEASE_TEMPLATE];
+  if (!card || card.props.homeReleaseMetadataImported === true) return;
+  const policy = card.slotOverrides?.metadata;
+  if (Object.hasOwn(doc.nodes, HOME_RELEASE_METADATA_NODE) ||
+      card.props.homeReleaseHideMetadata === true || policy?.mode === "blank" || policy?.mode === "replace" ||
+      Object.values(doc.nodes).filter(node => node.parentId === card.id && node.slotName === "metadata").length >= 4) return;
+  card.props = { ...card.props, homeReleaseMetadataImported: true };
+  addNode(doc, {
+    id: HOME_RELEASE_METADATA_NODE,
+    parentId: card.id,
+    slotName: "metadata",
+    kind: "metadata_pair",
+    name: "Metadata & Specs disclosure",
+    originTag: "migrated_legacy",
+    props: {},
+  });
+}
+
+export function upgradeStudioAuthoringGraph(input: SiteGraphDocument): SiteGraphDocument {
+  const graph = upgradeStudioFeatureExamples(input);
+  const card = getHomeReleaseCardTemplate(graph);
+  if (!card || card.props.homeReleaseMetadataImported === true) return graph;
+  const source = graph.documents[HOME_RELEASE_DOCUMENT];
+  const doc = { ...source, nodes: { ...source.nodes, [card.id]: { ...card } } };
+  importStudioHomeCardMetadata(doc);
+  return Object.hasOwn(doc.nodes, HOME_RELEASE_METADATA_NODE) && !Object.hasOwn(source.nodes, HOME_RELEASE_METADATA_NODE)
+    ? { ...graph, documents: { ...graph.documents, [doc.id]: doc } }
+    : graph;
+}
+
 function addReleaseCard(doc: PageGraphDocument, feedId: string, prefix: string) {
   const cardTemplateId = addNode(doc, {
     id: prefix + "-item-template",
@@ -463,6 +495,7 @@ function addReleaseCard(doc: PageGraphDocument, feedId: string, prefix: string) 
       hrefTemplate: "/history/{id}",
     },
   });
+  if (prefix === "home-listings") importStudioHomeCardMetadata(doc);
 }
 
 function buildEmptyDoc(id: string, routeId: string): PageGraphDocument {

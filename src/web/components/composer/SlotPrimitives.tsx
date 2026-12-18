@@ -647,6 +647,8 @@ export function PrimitiveSlotView({
       );
 
     case "metadata_pair":
+      // The Home disclosure is rendered by its real vehicle card, not as a text fixture.
+      if (node.id === "home-listings-card-metadata" && node.parentId === "home-listings-item-template") return null;
       return (
         <dl {...frameAttrs} className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted-foreground">{asString(node.props.label, "Label")}</dt>
