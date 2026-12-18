@@ -62,15 +62,15 @@ fi
 if [[ "$last_studio" != "$source_start" ]]; then
   if ! git -C "$source_repo" diff --quiet "$last_studio" "$source_start" -- package.json; then
     [[ "$(git -C "$source_repo" rev-parse "$source_start:package.json")" == "$(git rev-parse "$master_sha:package.json")" ]] ||
-      die 'Studio changed package.json. Review dependency intent before importing it.'
+      die 'The source changed package.json. Review dependency intent before importing it.'
   fi
   apply_paths "$source_repo" . "$last_studio" "$source_start" inbound src/web src/shared src/server.ts
-  commit_marker . 'Relay AI Studio editor changes' "Studio-Source: $source_start"
+  commit_marker . 'Import editor changes' "Studio-Source: $source_start"
 fi
 
 # Only promote authored application/build files back to the private Studio app.
 # GitHub workflows, plan docs, environment files and repository metadata never travel.
-export_paths=(src public package.json .bun-version index.html tsconfig.json vite.config.ts wrangler.toml)
+export_paths=(AGENTS.md src public package.json .bun-version index.html tsconfig.json vite.config.ts wrangler.toml)
 if ! git diff --quiet "$last_master" "$master_sha" -- "${export_paths[@]}"; then
   apply_paths . "$source_repo" "$last_master" "$master_sha" outbound "${export_paths[@]}"
 fi
@@ -87,7 +87,7 @@ for lock in package-lock.json bun.lock; do
 done
 git -C "$source_repo" diff --cached --check
 if ! git -C "$source_repo" diff --cached --quiet || ! git diff --quiet "$last_master" "$master_sha" -- "${export_paths[@]}"; then
-  commit_marker "$source_repo" 'Sync approved EF Limited changes' "EF-Master: $master_sha"
+  commit_marker "$source_repo" 'Sync approved editor base' "EF-Master: $master_sha"
 fi
 
 # Push the already-reviewed editor intake first, then export master. No force-push.

@@ -7,9 +7,9 @@
 - Always display the full product title **"Everfall Limited Watcher"** consistently across headers, sidebars, breadcrumbs, footer, and legal pages, and keep Terms/Privacy links strictly in the footer (not the main nav/sidebar bars).
 - Avoid decorative emojis in headers, buttons, and status badges; use Lucide SVG icons consistently and keep status indicator dots strictly for live operational/stock state (`Active`, `In Stock`, `Sold Out`, `Online`, `Refreshing`).
 
-## 2. Dual-Runtime Compatibility (Cloudflare Workers + AI Studio Node Server)
+## 2. Dual-Runtime Compatibility (Cloudflare Workers + Node Preview Server)
 - Core Worker modules (`src/index.ts`, `src/api.ts`, `src/admin.ts`, `src/commands.ts`, `src/scraper.ts`, `src/kv.ts`, `src/discord.ts`, `src/register.ts`) must **never** import `node:*`, `vite`, or access `process`.
-- `src/server.ts` provides the Node.js HTTP + in-memory KV + Vite/static `ASSETS` wrapper so the exact same codebase runs in AI Studio on `0.0.0.0:3000` and deploys to Cloudflare Workers via `wrangler.toml`.
+- `src/server.ts` provides the Node.js HTTP + in-memory KV + Vite/static `ASSETS` wrapper so the exact same codebase runs in the editor preview on `0.0.0.0:3000` and deploys to Cloudflare Workers via `wrangler.toml`.
 
 ## 3. Data Integrity, Security & Isolation
 - Never overwrite or remove preserved historical listings (such as `7815813` and `7815819`); non-authoritative store responses must preserve verified history.
@@ -30,7 +30,7 @@ Whenever modifying Discord OAuth scopes, collected user/server data, cookies, lo
 - Before pushing dependency changes, run `npm run check:lockfiles`, `npm ci`, `npm run lint`, `npm test`, `bun run build`, and `npm run check:worker`. A passing npm install alone does not validate Cloudflare's Bun frozen install.
 - Preserve both CI verification jobs. GitHub Actions deployments require the npm and frozen-Bun checks; connected Cloudflare Builds runs independently and must receive synchronized lockfiles in the pushed commit.
 
-- For AI Studio or any external code handoff, use a review branch and a pull request. Both GitHub verification jobs must pass against the current production base before merging; never route unverified imports to the production branch.
+- For any external code handoff, use a review branch and a pull request. Both GitHub verification jobs must pass against the current production base before merging; never route unverified imports to the production branch.
 - If the dependency manifest is unchanged, keep the last verified lockfiles unless the change intentionally refreshes resolved dependencies. Regenerate both lockfiles from a clean workspace when necessary; generating an npm lockfile atop an existing node_modules directory can drop native packages for other platforms.
 
 ## Commit attribution

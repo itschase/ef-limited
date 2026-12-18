@@ -1,4 +1,4 @@
-name: Prepare AI Studio package repair
+name: Prepare editor dependency repair
 
 on:
   push:

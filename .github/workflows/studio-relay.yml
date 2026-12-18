@@ -1,4 +1,4 @@
-name: Relay AI Studio edits to ready-studio
+name: Sync editor changes
 
 on:
   workflow_dispatch:
@@ -46,17 +46,17 @@ jobs:
           fetch-depth: 0
           path: intake
 
-      - name: Read the AI Studio default branch
+      - name: Read the editor source branch
         uses: actions/checkout@v6
         with:
-          repository: itschase/ef-limited-ai-studio
+          repository: ${{ vars.STUDIO_SOURCE_REPOSITORY }}
           ref: main
           path: studio-source
           fetch-depth: 0
           persist-credentials: true
           ssh-key: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
 
-      - name: Relay eligible source deltas without executing AI Studio code
+      - name: Relay eligible source deltas without executing imported code
         working-directory: intake
         shell: bash
         env:
