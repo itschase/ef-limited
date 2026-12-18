@@ -1627,19 +1627,51 @@ export function isStudioCustomPagePath(path: string): boolean {
     !/^\/(?:history|dashboard|_errors|assets)(?:\/|$)/.test(path) && path !== "/pages";
 }
 
+const DUPLICATABLE_BUILTIN_KEYS = new Set<NonNullable<RouteManifestEntry["builtInKey"]>>([
+  "home",
+  "features",
+  "about",
+  "terms",
+  "privacy",
+  "history",
+  "history_detail",
+  "changelog",
+  "error_not_found",
+  "error_unavailable",
+  "error_denied",
+]);
+
+export function getDuplicateRouteRestriction(
+  graph: SiteGraphDocument,
+  route: RouteManifestEntry | undefined,
+): string | null {
+  if (graph.isSyntheticSandbox) return "Exit synthetic sandbox before duplicating a page.";
+  if (!route) return "Select a page to duplicate.";
+  if (route.isSyntheticFixture) return "Synthetic fixture pages cannot be duplicated into the site.";
+  if (!route.enabled) return "Disabled routes cannot be duplicated until enabled.";
+  if (route.builtInKey && !DUPLICATABLE_BUILTIN_KEYS.has(route.builtInKey)) {
+    return "Operational workspaces (Server Manager, server settings, and Admin tools) cannot be copied to custom URLs.";
+  }
+  if (!route.builtInKey && route.dynamicKey) {
+    return "This dynamic route cannot be duplicated here.";
+  }
+  const document = graph.documents[route.documentId];
+  if (!document || document.routeId !== route.id) return "The selected page document is missing or invalid.";
+  if (!Object.hasOwn(graph.shells, route.shellId)) return "The selected page shell is missing.";
+  return null;
+}
+
 export function canDuplicateStudioRoute(graph: SiteGraphDocument, route: RouteManifestEntry | undefined): boolean {
-  const document = route && graph.documents[route.documentId];
-  return Boolean(!graph.isSyntheticSandbox && route && !route.builtInKey && !route.dynamicKey &&
-    !route.isSyntheticFixture && route.enabled && document?.routeId === route.id &&
-    Object.hasOwn(graph.shells, route.shellId));
+  return getDuplicateRouteRestriction(graph, route) === null;
 }
 
 export function executeDuplicateStudioRoute(graph: SiteGraphDocument, params: {
-  routeId: string; newPath: string; title: string; selectedNodeId?: string | null;
+  routeId: string; newPath: string; title: string; selectedNodeId?: string | null; startPrivateDraft?: boolean;
 }): CommandResult & { newRouteId?: string } {
   const fail = (error: string) => ({ ok: false, graph, selectedNodeId: params.selectedNodeId ?? null, error });
   const source = Object.hasOwn(graph.routes, params.routeId) ? graph.routes[params.routeId] : undefined;
-  if (!source || !canDuplicateStudioRoute(graph, source)) return fail("Only a rendered custom page can be duplicated here.");
+  const restriction = getDuplicateRouteRestriction(graph, source);
+  if (!source || restriction) return fail(restriction || "This page cannot be duplicated here.");
   const raw = params.newPath.trim();
   const path = raw.startsWith("/") ? raw : "/" + raw;
   if (!isStudioCustomPagePath(path)) return fail("Enter an unused path such as /showcase/spring/drop-one, using lowercase letters, digits, and hyphens.");
@@ -1653,14 +1685,27 @@ export function executeDuplicateStudioRoute(graph: SiteGraphDocument, params: {
   const newDocId = "doc-custom-" + seed;
   if (Object.hasOwn(next.routes, newRouteId) || Object.hasOwn(next.documents, newDocId)) return fail("Could not allocate a unique page. Try again.");
   const {
-    canonicalCustom: _canonical, ...routeTemplate
+    canonicalCustom: _canonical,
+    builtInKey: _builtIn,
+    dynamicKey: _dynamic,
+    ...routeTemplate
   } = next.routes[source.id];
   // Node IDs are local to their document. Keeping them preserves all within-page
   // references, state branch order, and pinned definitions without mutating the source.
   next.documents[newDocId] = { ...structuredClone(graph.documents[source.documentId]), id: newDocId, routeId: newRouteId, salvagedNodes: {} };
-  next.routes[newRouteId] = { ...routeTemplate, id: newRouteId, documentId: newDocId, path,
-    slug: path.split("/").at(-1)!, aliases: [], title, canonicalMode: "self", robots: "noindex,nofollow",
-    order: Math.max(...Object.values(next.routes).map(route => route.order), 0) + 1 };
+  next.routes[newRouteId] = {
+    ...routeTemplate,
+    id: newRouteId,
+    documentId: newDocId,
+    path,
+    slug: path.split("/").at(-1)!,
+    aliases: [],
+    title,
+    enabled: params.startPrivateDraft ? false : true,
+    canonicalMode: "self",
+    robots: "noindex,nofollow",
+    order: Math.max(...Object.values(next.routes).map(route => route.order), 0) + 1,
+  };
   if (validateSiteGraph(next).some(issue => issue.severity === "error" &&
       (issue.routeId === newRouteId || issue.documentId === newDocId)))
     return fail("The copy would contain invalid page structure.");

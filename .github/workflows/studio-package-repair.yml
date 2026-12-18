@@ -1,0 +1,88 @@
+name: Prepare editor dependency repair
+
+on:
+  push:
+    branches: [ready-studio]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ready-studio-package-repair
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Restore or regenerate both lockfiles
+        id: repair
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(git merge-base HEAD refs/remotes/origin/master)"
+          git restore --source="$base" --worktree -- package-lock.json bun.lock
+          if ! git diff --quiet "$base" HEAD -- package.json; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            bun install --lockfile-only --ignore-scripts
+          fi
+          if git diff --quiet -- package-lock.json bun.lock; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            echo 'No lockfile repair needed. The normal npm and Bun checks verify this commit.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            mkdir -p "$RUNNER_TEMP/studio-repair"
+            git diff --binary -- package-lock.json bun.lock > "$RUNNER_TEMP/studio-repair/lockfiles.patch"
+            echo "$GITHUB_SHA" > "$RUNNER_TEMP/studio-repair/source-sha.txt"
+            export REPAIR_DIR="$RUNNER_TEMP/studio-repair"
+            echo "REPAIR_DIR=$REPAIR_DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify the repair with npm
+        if: steps.repair.outputs.changed == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm test
+          npm run build
+          npm run check:worker
+
+      - name: Verify the repair with frozen Bun in a clean worktree
+        if: steps.repair.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          clean="$RUNNER_TEMP/studio-bun"
+          git worktree add --detach "$clean" "$GITHUB_SHA"
+          cd "$clean"
+          git apply "$REPAIR_DIR/lockfiles.patch"
+          git add -- package-lock.json bun.lock
+          bun install --frozen-lockfile
+          git diff --exit-code -- package.json package-lock.json bun.lock
+          bun run build
+          npm run check:worker
+
+      - name: Save verified lockfile patch
+        if: steps.repair.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-studio-lockfiles
+          path: |
+            ${{ runner.temp }}/studio-repair/lockfiles.patch
+            ${{ runner.temp }}/studio-repair/source-sha.txt
+          if-no-files-found: error
+          retention-days: 7

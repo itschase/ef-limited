@@ -526,6 +526,7 @@ export function StudioWorkspace({
     }
   }, []);
   const [routesModalOpen, setRoutesModalOpen] = useState(false);
+  const [routesModalFocus, setRoutesModalFocus] = useState<"create" | "duplicate" | null>(null);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [sandboxModalOpen, setSandboxModalOpen] = useState(false);
   const [interactionState, setInteractionState] = useState<"default" | "hover" | "focusVisible">("default");
@@ -1357,14 +1358,20 @@ export function StudioWorkspace({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs"
-            onClick={() => setRoutesModalOpen(true)}
+            onClick={() => {
+              setRoutesModalFocus(null);
+              setRoutesModalOpen(true);
+            }}
           >
             <Globe className="h-3.5 w-3.5" />
             <span>Routes &amp; Errors</span>
           </Button>
           {canDuplicateStudioRoute(workingGraph, activeRoute) && <Button
             type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
-            onClick={() => setRoutesModalOpen(true)} aria-label="Duplicate current page">
+            onClick={() => {
+              setRoutesModalFocus("duplicate");
+              setRoutesModalOpen(true);
+            }} aria-label="Duplicate current page">
             Duplicate
           </Button>}
           <Button
@@ -1453,7 +1460,7 @@ export function StudioWorkspace({
             onClick={() => onSaveDraft(workingGraph)}
           >
             <Save className="h-3.5 w-3.5" />
-            <span>{saving ? "Saving…" : dirty ? "Save Graph Draft" : "Saved"}</span>
+            <span>{saveBlocked ? "Save paused (conflict)" : saving ? "Saving…" : dirty ? "Save Graph Draft" : "Saved"}</span>
           </Button>
         </div>
       </div>
@@ -1626,6 +1633,36 @@ export function StudioWorkspace({
                   afterSiblingId: selected.id,
                   idPrefix: `paste-${Date.now()}`,
                 }),
+              );
+            }}
+            onDuplicateNode={(nodeId) => {
+              if (!activeDocument) return;
+              const root = activeDocument.nodes[nodeId];
+              if (!root) return;
+              const collected: GraphNode[] = [];
+              const queue = [nodeId];
+              const seen = new Set<string>();
+              while (queue.length > 0) {
+                const currentId = queue.shift()!;
+                if (seen.has(currentId)) continue;
+                seen.add(currentId);
+                const item = activeDocument.nodes[currentId];
+                if (!item) continue;
+                collected.push(structuredClone(item));
+                for (const child of Object.values(activeDocument.nodes)) {
+                  if (child.parentId === currentId) queue.push(child.id);
+                }
+              }
+              applyCommand(
+                pasteFragmentWithRemap(workingGraph, {
+                  targetDocumentId: activeDocument.id,
+                  fragmentNodes: collected,
+                  targetParentId: root.parentId,
+                  targetSlotName: root.slotName,
+                  afterSiblingId: root.id,
+                  idPrefix: `dup-${Date.now()}`,
+                }),
+                `Duplicated "${root.name}".`,
               );
             }}
             onRestoreSalvaged={(salvagedId) => {
@@ -2393,7 +2430,11 @@ export function StudioWorkspace({
 
       <StudioRoutesAndErrorsModal
         open={routesModalOpen}
-        onOpenChange={setRoutesModalOpen}
+        onOpenChange={(open) => {
+          setRoutesModalOpen(open);
+          if (!open) setRoutesModalFocus(null);
+        }}
+        initialFocusSection={routesModalFocus}
         graph={workingGraph}
         onCreateCustomRoute={(params) => {
           const result = executeCreateCustomStudioRoute(workingGraph, params);
@@ -2404,12 +2445,24 @@ export function StudioWorkspace({
           setRoutesModalOpen(false);
         }}
         activeRouteId={activeRouteId}
-        onDuplicateRoute={(routeId, newPath, title) => {
-          const result = executeDuplicateStudioRoute(workingGraph, { routeId, newPath, title, selectedNodeId });
+        onDuplicateRoute={(routeId, newPath, title, startPrivateDraft) => {
+          const result = executeDuplicateStudioRoute(workingGraph, {
+            routeId,
+            newPath,
+            title,
+            selectedNodeId,
+            startPrivateDraft,
+          });
           if (!result.ok || !result.newRouteId) return result.error || "Could not duplicate the page.";
-          applyCommand(result, "Page copied to Working Draft. Save to open its private preview.");
+          applyCommand(
+            result,
+            startPrivateDraft
+              ? "Page copied as a private disabled draft in Working Draft."
+              : "Page copied to Working Draft. Save to open its private preview.",
+          );
           setActiveRouteId(result.newRouteId);
           setRoutesModalOpen(false);
+          setRoutesModalFocus(null);
         }}
         onRenameRoute={(routeId, newPath, keepOldPathAsAlias) => {
           const normalized = newPath.startsWith("/") ? newPath : `/pages/${newPath}`;

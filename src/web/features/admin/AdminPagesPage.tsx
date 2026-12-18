@@ -723,10 +723,15 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     }
   }, [queryClient, shouldReadFeatures, homeHeartbeat, listingsData]);
 
+  const previewTrustedOrigin = publicPreviewVisitor?.publicOrigin ?? livePresentation?.publicOrigin ?? (typeof window === "undefined" ? undefined : window.location.origin);
   // Home must not fall back to the Features catalog: a failed read is not an empty or healthy archive.
-  const nativeHomeReadState = resolvePublicHomeReadState({
+  const baseNativeHomeReadState = resolvePublicHomeReadState({
     listingsQuery: homeRead, heartbeatQuery: heartbeatRead, session: publicPreviewVisitor,
   });
+  const nativeHomeReadState = {
+    ...baseNativeHomeReadState,
+    listings: projectStudioFeatureListings(baseNativeHomeReadState.listings, previewTrustedOrigin),
+  };
   const nativeFeaturesReadState = resolvePublicFeaturesReadState({
     listingsQuery: featuresListingsQuery, presentationLoading: isPublicPresentationLoading, heartbeat: homeHeartbeat,
   });
@@ -1822,7 +1827,10 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
               }}
               hasPublishedBaseline={Boolean(publishedGraph)}
               workingGraph={standalonePreviewId === null ? graphDraft : savedGraph}
-              listings={shouldReadNativeHome && !shouldReadReleaseCatalog ? homeListings?.listings ?? [] : listingsData?.listings ?? []}
+              listings={projectStudioFeatureListings(
+                shouldReadNativeHome && !shouldReadReleaseCatalog ? homeListings?.listings ?? [] : listingsData?.listings ?? [],
+                previewTrustedOrigin,
+              )}
               dirty={graphDirty}
               saving={saveMutation.isPending}
               initialFocusHero={initialFocusHero}
@@ -1879,6 +1887,31 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
       {graphHasRevisionConflict && <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
         <strong>Studio draft conflict.</strong> Your edits are still in this workspace, but were based on a different or unverified saved revision. Saving is blocked to protect both copies. Compare with the saved draft before reapplying your edits.
       </div>}
+      {saveMutation.isError && !graphHasRevisionConflict && failedSnapshot && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-950/20 px-4 py-3 text-sm text-red-200">
+          <span>
+            <strong>Save failed.</strong> Your edits are still in this workspace. {saveMutation.error?.message || "Please try saving again."}
+          </span>
+          {graphDirty && !saving.current && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (!graphDraft || graphDraft.isSyntheticSandbox || !Number.isSafeInteger(graphEditBase)) return;
+                saveMutation.mutate({
+                  tab: activeTab,
+                  graph: graphDraft,
+                  graphBaseRevision: graphEditBase,
+                  graphGeneration: graphEditGeneration.current,
+                });
+              }}
+            >
+              Retry save
+            </Button>
+          )}
+        </div>
+      )}
       <Dialog open={navigationBlocker.status === "blocked"} onOpenChange={open => { if (!open) navigationBlocker.reset?.(); }}><DialogContent><DialogHeader><DialogTitle>Leave the page editor?</DialogTitle><DialogDescription>Some changes are unsaved or still saving. Stay to finish saving, or leave and discard unsaved edits.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => navigationBlocker.reset?.()}>Stay and edit</Button><Button variant="destructive" onClick={() => navigationBlocker.proceed?.()}>Leave page</Button></DialogFooter></DialogContent></Dialog>
       {isLoading ? (
         <div className="space-y-6">

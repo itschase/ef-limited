@@ -55,9 +55,58 @@ test("duplication rejects collisions, system or unsafe paths, built-ins and sand
     assert.equal(result.ok, false, newPath);
     assert.equal(result.graph, graph);
   }
-  assert.equal(executeDuplicateStudioRoute(graph, { routeId: "route-home", newPath: "/home-copy", title: "Copy" }).ok, false);
+  // Guarded operational workspaces and sandbox routes remain blocked.
+  for (const guarded of ["route-dashboard", "route-server-settings", "route-admin"]) {
+    assert.equal(executeDuplicateStudioRoute(graph, { routeId: guarded, newPath: "/ops-copy", title: "Copy" }).ok, false, guarded);
+  }
   assert.equal(executeDuplicateStudioRoute({ ...graph, isSyntheticSandbox: true },
     { routeId: source.id, newPath: "/sandbox-copy", title: "Copy" }).ok, false);
+
+  // Built-in public pages and the reusable history_detail template duplicate cleanly as independent custom pages.
+  for (const [routeId, copyPath, copyTitle] of [
+    ["route-home", "/showcase/home-copy", "Home Copy"],
+    ["route-about", "/showcase/about-copy", "About Copy"],
+    ["route-history-detail", "/showcase/vehicle-template", "Vehicle Template"],
+  ] as const) {
+    const builtIn = graph.routes[routeId];
+    const dup = executeDuplicateStudioRoute(graph, { routeId, newPath: copyPath, title: copyTitle });
+    assert.equal(dup.ok, true, routeId);
+    assert.ok(dup.newRouteId);
+    const copy = dup.graph.routes[dup.newRouteId];
+    assert.equal(copy.builtInKey, undefined);
+    assert.equal(copy.dynamicKey, undefined);
+    assert.deepEqual(copy.aliases, []);
+    assert.equal(copy.path, copyPath);
+    assert.equal(copy.robots, "noindex,nofollow");
+    assert.equal(copy.minAudience, builtIn.minAudience);
+    assert.notEqual(copy.documentId, builtIn.documentId);
+    assert.equal(dup.graph.routes[routeId].path, builtIn.path);
+    const rendered = renderToStaticMarkup(createElement(GraphRenderer, {
+      graph: dup.graph,
+      document: dup.graph.documents[copy.documentId],
+      audience: "anonymous",
+      previewMode: true,
+    }));
+    assert.ok(rendered.length > 0, `Rendered ${routeId} copy should not be empty`);
+  }
+
+  // Member-gated built-in routes preserve minAudience and stay hidden from anonymous visitors.
+  const changelogCopy = executeDuplicateStudioRoute(graph, {
+    routeId: "route-changelog", newPath: "/members/changelog-copy", title: "Changelog Copy",
+  });
+  assert.equal(changelogCopy.ok, true);
+  assert.equal(changelogCopy.graph.routes[changelogCopy.newRouteId!].minAudience, "member");
+  assert.equal(resolveDocumentHttpPolicy("/members/changelog-copy", { graph: changelogCopy.graph, pages: site.pages }, "anonymous").status, 404);
+  assert.equal(resolveDocumentHttpPolicy("/members/changelog-copy", { graph: changelogCopy.graph, pages: site.pages }, "member").status, 200);
+
+  // Starting as a private draft disables the copy until enabled.
+  const privateCopy = executeDuplicateStudioRoute(graph, {
+    routeId: source.id, newPath: "/showcase/private-draft", title: "Private Draft", startPrivateDraft: true,
+  });
+  assert.equal(privateCopy.ok, true);
+  assert.equal(privateCopy.graph.routes[privateCopy.newRouteId!].enabled, false);
+  assert.equal(resolveDocumentHttpPolicy("/showcase/private-draft", { graph: privateCopy.graph, pages: site.pages }, "anonymous").status, 404);
+
   source.minAudience = "member";
   const result = executeDuplicateStudioRoute(graph, { routeId: source.id, newPath: "/member/test", title: "Copy" });
   assert.equal(result.ok, true);

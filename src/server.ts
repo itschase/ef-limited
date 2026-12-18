@@ -179,6 +179,7 @@ const MIME_TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+const PUBLIC_DIR = path.resolve(import.meta.dirname, "..", "public");
 const DIST_CLIENT_DIR = path.resolve(import.meta.dirname, "..", "dist", "client");
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
@@ -243,6 +244,22 @@ function createAssetsFetcher(vite: ViteDevServer | null): Fetcher {
 
       if (!vite) {
         return serveFromDist(parsed.pathname);
+      }
+
+      // Serve static files from public/ (fonts, images, icons) directly so Vite
+      // does not wrap binary assets like .woff2 into JS module stubs.
+      const cleanPublicPath = parsed.pathname.split("?")[0].replace(/^\/+/, "");
+      const publicCandidate =
+        cleanPublicPath && !cleanPublicPath.startsWith("assets/aistudio/")
+          ? resolveStaticFilePath(PUBLIC_DIR, parsed.pathname)
+          : null;
+      if (publicCandidate && fs.existsSync(publicCandidate) && fs.statSync(publicCandidate).isFile()) {
+        const ext = path.extname(publicCandidate).toLowerCase();
+        const contentType = MIME_TYPES[ext] || "application/octet-stream";
+        return new Response(fs.readFileSync(publicCandidate), {
+          status: 200,
+          headers: { "Content-Type": contentType, "Cache-Control": "no-store" },
+        });
       }
 
       // Let Vite handle module/CSS/asset transforms or SPA index.html
