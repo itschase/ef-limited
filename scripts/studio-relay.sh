@@ -70,9 +70,23 @@ fi
 
 # Only promote authored application/build files back to the private Studio app.
 # GitHub workflows, plan docs, environment files and repository metadata never travel.
-export_paths=(src public package.json package-lock.json bun.lock .bun-version index.html tsconfig.json vite.config.ts wrangler.toml)
+export_paths=(src public package.json .bun-version index.html tsconfig.json vite.config.ts wrangler.toml)
 if ! git diff --quiet "$last_master" "$master_sha" -- "${export_paths[@]}"; then
   apply_paths . "$source_repo" "$last_master" "$master_sha" outbound "${export_paths[@]}"
+fi
+# Both locks come from protected master, but only for an identical staged manifest.
+# This also repairs the common case where Studio churned both locks without a package change.
+[[ "$(git -C "$source_repo" rev-parse :package.json)" == "$(git rev-parse "$master_sha:package.json")" ]] ||
+  die 'The Studio package manifest is not aligned with master; both locks were left untouched.'
+for lock in package-lock.json bun.lock; do
+  [[ ! -L "$source_repo/$lock" ]] || die 'Unexpected Studio lockfile symlink.'
+  if [[ "$(git -C "$source_repo" rev-parse ":$lock")" != "$(git rev-parse "$master_sha:$lock")" ]]; then
+    git show "$master_sha:$lock" > "$source_repo/$lock"
+    git -C "$source_repo" add -- "$lock"
+  fi
+done
+git -C "$source_repo" diff --cached --check
+if ! git -C "$source_repo" diff --cached --quiet || ! git diff --quiet "$last_master" "$master_sha" -- "${export_paths[@]}"; then
   commit_marker "$source_repo" 'Sync approved EF Limited changes' "EF-Master: $master_sha"
 fi
 
