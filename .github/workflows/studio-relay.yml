@@ -23,10 +23,10 @@ jobs:
     steps:
       - name: Check private source read access is configured
         env:
-          SOURCE_READ: ${{ secrets.STUDIO_SOURCE_READ }}
+          SOURCE_READ: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
         run: |
           if [[ -z "$SOURCE_READ" ]]; then
-            echo '::error::Configure the studio-intake environment secret STUDIO_SOURCE_READ as Contents: Read for only itschase/ef-limited-ai-studio.'
+            echo '::error::Install the read-only deploy key on the private Studio repo and set its private half as STUDIO_SOURCE_SSH_KEY in the studio-intake environment.'
             exit 1
           fi
 
@@ -45,7 +45,7 @@ jobs:
           path: studio-source
           fetch-depth: 0
           persist-credentials: false
-          token: ${{ secrets.STUDIO_SOURCE_READ }}
+          ssh-key: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
 
       - name: Relay eligible source deltas without executing AI Studio code
         working-directory: intake
