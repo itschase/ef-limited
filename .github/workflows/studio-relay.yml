@@ -1,0 +1,64 @@
+name: Relay AI Studio edits to ready-studio
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '3-58/5 * * * *'
+
+permissions: {}
+
+concurrency:
+  group: ef-limited-studio-relay
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    if: github.repository == 'itschase/ef-limited' && github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || vars.STUDIO_RELAY_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: studio-intake
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Read the trusted sync script
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          persist-credentials: false
+          path: trusted
+
+      - name: Check private source read access is configured
+        env:
+          SOURCE_READ: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
+        run: |
+          if [[ -z "$SOURCE_READ" ]]; then
+            echo '::error::Install the Studio-only deploy key on the private Studio repo and set its private half as STUDIO_SOURCE_SSH_KEY in the studio-intake environment.'
+            exit 1
+          fi
+
+      - name: Read verified destination branch
+        uses: actions/checkout@v6
+        with:
+          ref: ready-studio
+          fetch-depth: 0
+          path: intake
+
+      - name: Read the AI Studio default branch
+        uses: actions/checkout@v6
+        with:
+          repository: itschase/ef-limited-ai-studio
+          ref: main
+          path: studio-source
+          fetch-depth: 0
+          persist-credentials: true
+          ssh-key: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
+
+      - name: Relay eligible source deltas without executing AI Studio code
+        working-directory: intake
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ../trusted/scripts/studio-relay.sh ../studio-source
