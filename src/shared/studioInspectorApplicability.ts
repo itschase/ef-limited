@@ -74,6 +74,8 @@ export function resolveNativeHomeSelection(graph: SiteGraphDocument, document: P
     marker === "home-listings-card-media" ||
     marker === "home-listings-card-title" ||
     marker === "home-listings-card-desc" ||
+    marker === "home-listings-card-metadata" ||
+    marker === "home-listings-card-price" ||
     marker === "home-listings-card-badge"
   ) {
     const direct = document.nodes[marker];

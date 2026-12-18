@@ -76,7 +76,7 @@ import {
   type HeroAppearance,
   normalizeSitePagesConfig,
 } from "../../../shared/presentation";
-import { migratePresentationToGraph, upgradeStudioFeatureExamples } from "../../../shared/graphMigration";
+import { migratePresentationToGraph, upgradeStudioAuthoringGraph } from "../../../shared/graphMigration";
 import type { SiteGraphDocument } from "../../../shared/pageGraph";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { StudioFeatureExamples } from "@/components/composer/StudioFeatureExample";
@@ -787,7 +787,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
     ])) as unknown as SitePagesConfig);
 
     const incomingGraph =
-      presentationRes.bundle.graph ? upgradeStudioFeatureExamples(presentationRes.bundle.graph) :
+      presentationRes.bundle.graph ? upgradeStudioAuthoringGraph(presentationRes.bundle.graph) :
       migratePresentationToGraph({
         hero: incoming.hero,
         pages: incoming.pages,
@@ -817,7 +817,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   const savedGraph = useMemo(
     () =>
-      presentationRes?.bundle?.graph ? upgradeStudioFeatureExamples(presentationRes.bundle.graph) :
+      presentationRes?.bundle?.graph ? upgradeStudioAuthoringGraph(presentationRes.bundle.graph) :
       migratePresentationToGraph({
         hero: savedNormalizedHero,
         pages: savedNormalizedPages,
@@ -827,7 +827,7 @@ function AccountPagesEditor({accountId}: {accountId: string}) {
 
   const publishedGraph = useMemo(() => {
     const active = presentationRes?.activeBundle;
-    return active?.graph ? upgradeStudioFeatureExamples(active.graph) : (active ? migratePresentationToGraph(active) : undefined);
+    return active?.graph ? upgradeStudioAuthoringGraph(active.graph) : (active ? migratePresentationToGraph(active) : undefined);
   }, [presentationRes?.activeBundle]);
 
   const featuresArtworkRequest = (bundle: NonNullable<typeof presentationRes>["activeBundle"] | undefined) =>
