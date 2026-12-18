@@ -1,8 +1,8 @@
 import { studioRouteCoverage } from "../../../shared/studioPreviewMode";
-import { canDuplicateStudioRoute } from "../../../shared/graphCommands";
+import { canDuplicateStudioRoute, getDuplicateRouteRestriction } from "../../../shared/graphCommands";
 import type { RecoveryEntry } from "../../../shared/studioRecovery";
 import { StudioErrorLayouts } from "./StudioErrorLayouts";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
   Command,
@@ -151,6 +151,7 @@ const studioRouteCoverageLabels = {
 export function StudioRoutesAndErrorsModal({
   open,
   onOpenChange,
+  initialFocusSection = null,
   graph,
   onCreateCustomRoute,
   onRenameRoute,
@@ -162,6 +163,7 @@ export function StudioRoutesAndErrorsModal({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialFocusSection?: "create" | "duplicate" | null;
   graph: SiteGraphDocument;
   onCreateCustomRoute: (params: {
     rawPath: string;
@@ -172,28 +174,83 @@ export function StudioRoutesAndErrorsModal({
   }) => string | void;
   onRenameRoute: (routeId: string, newPath: string, keepOldPathAsAlias: boolean) => void;
   activeRouteId: string;
-  onDuplicateRoute: (routeId: string, newPath: string, title: string) => string | void;
+  onDuplicateRoute: (routeId: string, newPath: string, title: string, startPrivateDraft?: boolean) => string | void;
   onToggleRouteEnabled: (routeId: string, enabled: boolean) => void;
   onUpdateRouteMeta: (routeId: string, patch: Partial<RouteManifestEntry>) => void;
   onOpenErrorDocument?: (routeId: string) => void;
 }) {
+  const duplicateFormRef = useRef<HTMLFormElement | null>(null);
+  const duplicateTitleInputRef = useRef<HTMLInputElement | null>(null);
   const [newSlug, setNewSlug] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newShell, setNewShell] = useState("shell-public");
   const [newTemplateId, setNewTemplateId] = useState<StudioStarterTemplateId>("blank");
   const [startPrivateDraft, setStartPrivateDraft] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [renameTargetId, setRenameTargetId] = useState("route-home");
+  const [renameTargetId, setRenameTargetId] = useState(() =>
+    Object.values(graph.routes).find((r) => !r.builtInKey)?.id ?? ""
+  );
   const [renamePath, setRenamePath] = useState("");
   const [keepAlias, setKeepAlias] = useState(true);
   const [duplicateTarget, setDuplicateTarget] = useState("");
   const [duplicatePath, setDuplicatePath] = useState("");
   const [duplicateTitle, setDuplicateTitle] = useState("");
+  const [duplicatePrivateDraft, setDuplicatePrivateDraft] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
   const activeStarterMeta = STUDIO_STARTER_TEMPLATES.find((t) => t.id === newTemplateId) ?? STUDIO_STARTER_TEMPLATES[0];
-  const copyableRoutes = Object.values(graph.routes).filter(route => canDuplicateStudioRoute(graph, route));
+  const copyableRoutes = Object.values(graph.routes)
+    .filter(route => canDuplicateStudioRoute(graph, route))
+    .sort((a, b) => a.order - b.order);
   const copyTarget = copyableRoutes.find(route => route.id === duplicateTarget)?.id ??
     copyableRoutes.find(route => route.id === activeRouteId)?.id ?? copyableRoutes[0]?.id;
+  const activeCopyRoute = copyTarget ? graph.routes[copyTarget] : undefined;
+  const activeRestriction = getDuplicateRouteRestriction(graph, graph.routes[activeRouteId]);
+  const customCopyRoutes = copyableRoutes.filter(r => !r.builtInKey);
+  const publicBuiltInCopyRoutes = copyableRoutes.filter(r => r.builtInKey && !r.dynamicKey && !r.builtInKey.startsWith("error_"));
+  const templateAndErrorCopyRoutes = copyableRoutes.filter(r => Boolean(r.dynamicKey || r.builtInKey?.startsWith("error_")));
+
+  const suggestCopyValues = (route: RouteManifestEntry | undefined) => {
+    if (!route) return { title: "", path: "" };
+    const rawBase =
+      route.slug ||
+      route.builtInKey?.replace(/_/g, "-") ||
+      route.path.split("/").filter(Boolean)[0] ||
+      "page";
+    const cleanBase = rawBase
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "page";
+    const baseTitle = route.builtInKey === "history_detail"
+      ? "Vehicle Detail Template (Copy)"
+      : route.builtInKey === "home"
+        ? "Home Copy"
+        : `${route.title || "Page"} (Copy)`;
+    let candidate = `/showcase/${cleanBase}-copy`;
+    let counter = 2;
+    const used = new Set(Object.values(graph.routes).flatMap(r => [r.path, ...(r.aliases ?? [])]));
+    while (used.has(candidate) && counter < 50) {
+      candidate = `/showcase/${cleanBase}-copy-${counter++}`;
+    }
+    return { title: baseTitle.slice(0, 150), path: candidate };
+  };
+
+  useEffect(() => {
+    if (!open || initialFocusSection !== "duplicate") return;
+    const preferred = copyableRoutes.find(route => route.id === activeRouteId) ?? copyableRoutes[0];
+    if (preferred) {
+      setDuplicateTarget(preferred.id);
+      const suggested = suggestCopyValues(preferred);
+      setDuplicateTitle(prev => prev || suggested.title);
+      setDuplicatePath(prev => prev || suggested.path);
+      setDuplicateError("");
+    }
+    const timer = window.setTimeout(() => {
+      duplicateFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      duplicateTitleInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFocusSection, activeRouteId]);
 
   const issues = validateSiteGraph(graph);
 
@@ -314,34 +371,126 @@ export function StudioRoutesAndErrorsModal({
           )}
         </form>
 
-        <form className="space-y-2 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs"
+        <form
+          ref={duplicateFormRef}
+          className="space-y-2.5 rounded-lg border border-border bg-zinc-950/70 p-3 text-xs"
           onSubmit={event => {
             event.preventDefault();
             if (!copyTarget || !duplicatePath.trim() || !duplicateTitle.trim()) return;
-            const error = onDuplicateRoute(copyTarget, duplicatePath, duplicateTitle);
+            const error = onDuplicateRoute(copyTarget, duplicatePath, duplicateTitle, duplicatePrivateDraft);
             setDuplicateError(error || "");
-            if (!error) { setDuplicateTarget(""); setDuplicatePath(""); setDuplicateTitle(""); }
+            if (!error) {
+              setDuplicateTarget("");
+              setDuplicatePath("");
+              setDuplicateTitle("");
+              setDuplicatePrivateDraft(false);
+            }
           }}>
-          <div className="font-semibold text-white">Duplicate a page</div>
-          <p className="text-muted-foreground">Custom pages only. A copy keeps its layout, content, access and shared components. Saving creates a private preview; publication is separate.</p>
+          <div className="font-semibold text-white">Duplicate a page to a new URL</div>
+          <p className="text-muted-foreground">
+            Copy any custom page, public/editorial page, template, or error page to an independent URL (including nested paths).
+            The copy preserves layout, content, access level, and shared components without touching the original.
+            Guarded operational workspaces (/dashboard, server settings, /admin/*) stay locked to their native routes.
+          </p>
+          {activeRestriction && (
+            <p className="rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-200">
+              Current page note: {activeRestriction}
+            </p>
+          )}
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="space-y-1">Source page
-              <select className="h-8 w-full rounded-md border border-border bg-background px-2"
-                value={copyTarget ?? ""} disabled={!copyTarget} onChange={event => setDuplicateTarget(event.target.value)}>
-                {!copyTarget && <option value="">No eligible custom pages</option>}
-                {copyableRoutes.map(route => <option key={route.id} value={route.id}>{route.path}</option>)}
+              <select
+                aria-label="Source page to duplicate"
+                className="h-8 w-full rounded-md border border-border bg-background px-2"
+                value={copyTarget ?? ""}
+                disabled={!copyTarget}
+                onChange={event => {
+                  const nextId = event.target.value;
+                  setDuplicateTarget(nextId);
+                  setDuplicateError("");
+                  const suggested = suggestCopyValues(graph.routes[nextId]);
+                  setDuplicateTitle(suggested.title);
+                  setDuplicatePath(suggested.path);
+                }}
+              >
+                {!copyTarget && <option value="">No eligible pages</option>}
+                {customCopyRoutes.length > 0 && (
+                  <optgroup label="Custom pages">
+                    {customCopyRoutes.map(route => (
+                      <option key={route.id} value={route.id}>
+                        {route.path} ({route.minAudience === "anonymous" ? "Public" : route.minAudience})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {publicBuiltInCopyRoutes.length > 0 && (
+                  <optgroup label="Built-in pages">
+                    {publicBuiltInCopyRoutes.map(route => (
+                      <option key={route.id} value={route.id}>
+                        {route.path} — {route.title} ({route.minAudience === "anonymous" ? "Public" : route.minAudience})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {templateAndErrorCopyRoutes.length > 0 && (
+                  <optgroup label="Templates & fallbacks">
+                    {templateAndErrorCopyRoutes.map(route => (
+                      <option key={route.id} value={route.id}>
+                        {route.builtInKey === "history_detail" ? `${route.path} (Reusable vehicle-detail template)` : `${route.path} — ${route.title}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             <label className="space-y-1">Copy name
-              <Input className="h-8 text-xs" value={duplicateTitle} onChange={event => setDuplicateTitle(event.target.value)} maxLength={150} />
+              <Input
+                ref={duplicateTitleInputRef}
+                aria-label="Duplicate page name"
+                className="h-8 text-xs"
+                value={duplicateTitle}
+                onChange={event => {
+                  setDuplicateTitle(event.target.value);
+                  if (duplicateError) setDuplicateError("");
+                }}
+                maxLength={150}
+              />
             </label>
             <label className="space-y-1">Copy URL path
-              <Input className="h-8 text-xs font-mono" placeholder="/showcase/spring/drop-one"
-                value={duplicatePath} onChange={event => setDuplicatePath(event.target.value)} maxLength={180} />
+              <Input
+                aria-label="Duplicate page URL path"
+                className="h-8 text-xs font-mono"
+                placeholder="/showcase/spring/drop-one"
+                value={duplicatePath}
+                onChange={event => {
+                  setDuplicatePath(event.target.value);
+                  if (duplicateError) setDuplicateError("");
+                }}
+                maxLength={180}
+              />
             </label>
           </div>
-          {duplicateError && <p role="alert">{duplicateError}</p>}
-          <Button type="submit" size="sm" disabled={!copyTarget || !duplicatePath.trim() || !duplicateTitle.trim()}>Duplicate page</Button>
+          {activeCopyRoute && (
+            <p className="text-[11px] text-zinc-400">
+              Source access: <span className="font-mono text-zinc-200">{activeCopyRoute.minAudience}</span> (never lowered) ·
+              Shell: <span className="font-mono text-zinc-200">{graph.shells[activeCopyRoute.shellId]?.name ?? activeCopyRoute.shellId}</span>
+              {activeCopyRoute.builtInKey === "history_detail" && " · Copies the reusable vehicle-detail template layout, not a single vehicle snapshot."}
+              {activeCopyRoute.builtInKey && !activeCopyRoute.dynamicKey && " · Creates an editable custom page copy initialized from this route's Studio structure (noindex by default)."}
+            </p>
+          )}
+          <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={duplicatePrivateDraft}
+              onChange={(e) => setDuplicatePrivateDraft(e.target.checked)}
+              className="rounded border-border"
+            />
+            Start copy as private draft (disabled until ready to publish)
+          </label>
+          {duplicateError && <p role="alert" className="text-[11px] text-red-400">{duplicateError}</p>}
+          <Button type="submit" size="sm" disabled={!copyTarget || !duplicatePath.trim() || !duplicateTitle.trim()}>
+            Duplicate page
+          </Button>
         </form>
 
         {/* Rename Route + Alias */}

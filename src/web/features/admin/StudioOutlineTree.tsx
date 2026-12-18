@@ -117,6 +117,7 @@ export function StudioOutlineTree({
   onDetachInstance,
   onCopyFragment,
   onPasteFragment,
+  onDuplicateNode,
   onRestoreSalvaged,
   onCrossDocMove,
 }: {
@@ -146,6 +147,7 @@ export function StudioOutlineTree({
   onDetachInstance: (nodeId: string) => void;
   onCopyFragment: (nodeId: string) => void;
   onPasteFragment: (selected: Pick<GraphNode, "id" | "parentId" | "slotName">) => void;
+  onDuplicateNode?: (nodeId: string) => void;
   onRestoreSalvaged: (salvagedId: string) => void;
   onCrossDocMove: (nodeId: string, targetDocumentId: string) => void;
 }) {
@@ -855,6 +857,19 @@ export function StudioOutlineTree({
             >
               <ClipboardCopy className="mr-1 h-3 w-3" /> Copy
             </Button>
+            {onDuplicateNode && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                disabled={Boolean(selectedNode.locked || nativeMonitoringParent || nativeBadgeParent)}
+                onClick={() => onDuplicateNode(selectedNode.id)}
+                title="Duplicate selected element right below"
+              >
+                Duplicate
+              </Button>
+            )}
             {hasClipboard && (
               <Button
                 type="button"
