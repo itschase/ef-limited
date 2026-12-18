@@ -2,6 +2,8 @@ name: Relay AI Studio edits to ready-studio
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
   schedule:
     - cron: '3-58/5 * * * *'
 
@@ -21,12 +23,19 @@ jobs:
       contents: write
       actions: write
     steps:
+      - name: Read the trusted sync script
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          persist-credentials: false
+          path: trusted
+
       - name: Check private source read access is configured
         env:
           SOURCE_READ: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
         run: |
           if [[ -z "$SOURCE_READ" ]]; then
-            echo '::error::Install the read-only deploy key on the private Studio repo and set its private half as STUDIO_SOURCE_SSH_KEY in the studio-intake environment.'
+            echo '::error::Install the Studio-only deploy key on the private Studio repo and set its private half as STUDIO_SOURCE_SSH_KEY in the studio-intake environment.'
             exit 1
           fi
 
@@ -44,7 +53,7 @@ jobs:
           ref: main
           path: studio-source
           fetch-depth: 0
-          persist-credentials: false
+          persist-credentials: true
           ssh-key: ${{ secrets.STUDIO_SOURCE_SSH_KEY }}
 
       - name: Relay eligible source deltas without executing AI Studio code
@@ -52,54 +61,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          source_repo=../studio-source
-          # This exact source revision was already reviewed and imported to ready-studio.
-          checkpoint=2a6491f11c2b9fb81619ee33fabb4dee1ad54da3
-          last=$(git log --first-parent --format='%(trailers:key=Studio-Source,valueonly)' | awk 'NF && !found { print; found=1 }')
-          if [[ -n "$last" ]]; then checkpoint=$last; fi
-          [[ "$checkpoint" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid Studio checkpoint.'; exit 1; }
-          source_sha=$(git -C "$source_repo" rev-parse HEAD)
-          if [[ "$checkpoint" == "$source_sha" ]]; then
-            # Recover a dispatch interrupted after a successful push.
-            dest_sha=$(git rev-parse HEAD)
-            current_marker=$(git log -1 --format='%(trailers:key=Studio-Source,valueonly)')
-            if [[ "$current_marker" == "$source_sha" ]]; then
-              seen=$(gh run list --repo itschase/ef-limited --workflow deploy.yml --branch ready-studio --commit "$dest_sha" --limit 1 --json databaseId --jq 'length')
-              if [[ "$seen" == '0' ]]; then
-                gh workflow run deploy.yml --repo itschase/ef-limited --ref ready-studio
-              fi
-            fi
-            echo 'AI Studio has no new commit to import.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if ! git -C "$source_repo" merge-base --is-ancestor "$checkpoint" "$source_sha"; then
-            echo '::error::The AI Studio branch was rewritten. Resolve the checkpoint before importing.'
-            exit 1
-          fi
-          if ! git -C "$source_repo" diff --quiet "$checkpoint" "$source_sha" -- package.json; then
-            echo '::error::AI Studio changed package.json. Review dependency intent and regenerate both locks before importing this revision.'
-            exit 1
-          fi
-          paths=(src/web src/shared src/server.ts)
-          patch="$RUNNER_TEMP/studio-source.patch"
-          git -C "$source_repo" diff --no-ext-diff --no-renames --no-color "$checkpoint" "$source_sha" -- "${paths[@]}" > "$patch"
-          if [[ -s "$patch" ]]; then
-            if grep -qE '^Binary files |^GIT binary patch|^(new|old|new file|deleted file) mode (100755|120000|160000)|^\+[^+].*(-----BEGIN .*PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{35})' "$patch"; then
-              echo '::error::Binary, executable, link, or credential-like change requires manual review.'
-              exit 1
-            fi
-            if ! git apply --check --index "$patch" 2>/dev/null; then
-              echo '::error::AI Studio changes conflict with ready-studio. No files were pushed.'
-              exit 1
-            fi
-            git apply --index "$patch"
-            git diff --cached --check
-          fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --allow-empty -m 'Relay AI Studio editor changes' -m "Studio-Source: $source_sha"
-          git push origin HEAD:refs/heads/ready-studio
-          # Pushes made by GITHUB_TOKEN don't trigger another Actions run.
-          gh workflow run deploy.yml --repo itschase/ef-limited --ref ready-studio
-          echo 'Imported the AI Studio revision to ready-studio and dispatched both build checks. No deployment requested.' >> "$GITHUB_STEP_SUMMARY"
+        run: bash ../trusted/scripts/studio-relay.sh ../studio-source
