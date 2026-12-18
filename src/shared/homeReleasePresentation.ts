@@ -7,6 +7,8 @@ export const HOME_RELEASE_COLLECTION = "home-listings-collection";
 export const HOME_RELEASE_TEMPLATE = "home-listings-item-template";
 
 export const HOME_RELEASE_BADGE_NODE = "home-listings-card-badge";
+export const HOME_RELEASE_METADATA_NODE = "home-listings-card-metadata";
+export const HOME_RELEASE_PRICE_NODE = "home-listings-card-price";
 const badgePlacements = {
   badge: "media",
   "availability-media": "media",
@@ -54,6 +56,8 @@ const cardFields = [
   { field: "badge", id: HOME_RELEASE_BADGE_NODE, kind: "badge", slot: "badge", marker: "homeReleaseHideBadge" },
   { field: "title", id: "home-listings-card-title", kind: "heading", slot: "default", marker: "homeReleaseHideTitle" },
   { field: "summary", id: "home-listings-card-desc", kind: "text", slot: "default", marker: "homeReleaseHideSummary" },
+  { field: "metadata", id: HOME_RELEASE_METADATA_NODE, kind: "metadata_pair", slot: "metadata", marker: "homeReleaseHideMetadata" },
+  { field: "price", id: HOME_RELEASE_PRICE_NODE, kind: "field_binding", slot: "metadata", marker: "homeReleasePriceDeleted" },
 ] as const;
 
 export const homeReleaseMediaPositions = { center: "50% 50%", top: "50% 0%", bottom: "50% 100%", left: "0% 50%", right: "100% 50%" } as const;
@@ -171,6 +175,7 @@ export function describeHomeReleaseCardStyle(input: Readonly<Record<string, unkn
     homeReleaseMediaBorder: spanning(style.mediaBorder === "none" ? "Borderless" : "Default frame", style.mediaBorder ? "Authored" : "Native default"),
     homeReleaseActionsAlign: spanning(style.actionsAlign ?? "Full-width bottom", style.actionsAlign ? "Authored" : "Native default"),
     homeReleaseBadgeVariant: spanning(style.badgeVariant ?? "Default badge", style.badgeVariant ? "Authored" : "Native default"),
+    homeReleaseMetadataPlacement: spanning(readCardSlots(input as GraphNode["props"])?.metadata ?? "After summary", readCardSlots(input as GraphNode["props"])?.metadata ? "Authored" : "Native default"),
     homeReleaseHideTimestamps: spanning(style.hideTimestamps ? "Hidden" : "Shown", style.hideTimestamps ? "Authored" : "Native default"),
     homeReleaseHidePrice: spanning(style.hidePrice ? "Hidden" : "Shown (members when priced)", style.hidePrice ? "Authored" : "Native default"),
     homeReleaseHideViewHistory: spanning(style.hideViewHistory ? "Hidden" : "Shown", style.hideViewHistory ? "Authored" : "Native default"),
@@ -206,7 +211,10 @@ function template(node: GraphNode | undefined): node is GraphNode & { id: typeof
     node.parentId === HOME_RELEASE_COLLECTION && node.slotName === "itemTemplate";
 }
 function fieldRule(node: GraphNode | undefined) {
-  if (!node || node.parentId !== HOME_RELEASE_TEMPLATE) return;
+  if (!node || node.parentId !== HOME_RELEASE_TEMPLATE || node.originTag === "synthetic_fixture") return;
+  if (node.id === HOME_RELEASE_PRICE_NODE &&
+      (node.binding?.providerId !== "releases" || node.binding.fieldPath !== "price" ||
+        node.binding.requiredAudience !== "member" || publicAudience(node))) return;
   return cardFields.find(rule => rule.id === node.id && rule.kind === node.kind && (rule.field === "badge" ? isHomeReleaseBadgeSlot(node.slotName) : rule.slot === node.slotName));
 }
 function readCopy(node: GraphNode): NonNullable<HomeReleasePresentation["copy"]> {
@@ -269,7 +277,10 @@ export function projectHomeReleaseProps(node: GraphNode, nodes: Record<string, G
     // Compatibility read only: a structural badge never carries a shadow placement prop.
     if (badge && badge.parentId === node.id && badge.slotName !== "badge" && isHomeReleaseBadgeSlot(badge.slotName)) delete clean.homeReleaseBadgePlacement;
     for (const rule of cardFields) {
-      if (node.props?.[rule.marker] === true && !Object.hasOwn(nodes, rule.id)) clean[rule.marker] = true;
+      const original = nodes[rule.id];
+      if (node.props?.[rule.marker] === true && !original) clean[rule.marker] = true;
+      // The member binding is not exported. Preserve only its explicit hide decision.
+      if (rule.field === "price" && original && fieldRule(original) === rule && blank(original)) clean[rule.marker] = true;
     }
   }
   return clean;
@@ -309,7 +320,7 @@ export function resolveHomeReleasePresentation(
     const slotOverride = card.slotOverrides?.[activeSlot];
     if ((slotOverride?.mode === "blank" && slotOverride.disposition === "explicit_blank") ||
         (!node && card.props?.[rule.marker] === true) ||
-        (fieldRule(node) === rule && publicAudience(node) && blank(node))) fields[rule.field] = false;
+        (fieldRule(node) === rule && (rule.field === "price" || publicAudience(node)) && blank(node))) fields[rule.field] = false;
   }
   view.cardFields = fields;
   const slots = readCardSlots(card.props) ?? {};

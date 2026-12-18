@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDefaultPresentationConfig } from "../presentation";
-import { migratePresentationToGraph } from "../graphMigration";
+import { migratePresentationToGraph, upgradeStudioAuthoringGraph } from "../graphMigration";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "../../web/components/ui/tooltip";
+import { VehicleCard } from "../../web/components/listings/VehicleCard";
+import type { ListingItem } from "../../web/lib/api";
 import { executeDeleteNode, executeMoveNode, executeInsertNode, executeCrossDocumentMove, executeSetNativeHomePresentation } from "../graphCommands";
 import { projectVisitorGraph } from "../publicGraphProjection";
-import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, resolveHomeReleasePresentation, projectHomeReleaseProps, describeHomeReleaseCardStyle } from "../homeReleasePresentation";
+import { HOME_RELEASE_BADGE_NODE, HOME_RELEASE_DOCUMENT, HOME_RELEASE_TEMPLATE, HOME_RELEASE_METADATA_NODE, HOME_RELEASE_PRICE_NODE, resolveHomeReleasePresentation, projectHomeReleaseProps, describeHomeReleaseCardStyle } from "../homeReleasePresentation";
 
 const makeGraph = () => migratePresentationToGraph(createDefaultPresentationConfig());
 
@@ -241,4 +247,71 @@ test("Home archive empty text is published only when explicitly authored on its 
   assert.deepEqual(resolveHomeReleasePresentation("published", projected)?.copy, {});
   assert.equal(projected.documents["doc-home"].nodes[section.id].props.archiveEmptyTitle, undefined);
   assert.equal(projected.documents["doc-home"].nodes[section.id].props.archiveEmptyDescription, undefined);
+});
+
+
+test("removing Home metadata-slot elements reaches the real card without exposing member pricing", () => {
+  const graph = makeGraph();
+  const doc = graph.documents[HOME_RELEASE_DOCUMENT];
+  const bundle = createDefaultPresentationConfig();
+  const project = (value: typeof graph) => projectVisitorGraph(value, bundle.pages!.home);
+  const fields = (value: typeof graph) => resolveHomeReleasePresentation("published", project(value))?.cardFields;
+  const client = new QueryClient();
+  const listing: ListingItem = {
+    id: "fixture", name: "Release", description: "Original description", images: [], isAvailable: true,
+    url: "https://example.invalid/fixture", detectedAt: 1, lastVerifiedAt: 1, soldOutAt: null, lastHttpStatus: 200, readiness: "ready",
+  };
+  const render = (value: typeof graph, member: boolean) => {
+    client.setQueryData(["session"], { user: member ? { id: "fixture-member" } : null });
+    client.setQueryData(["member-listing-prices", "fixture-member"], { prices: { fixture: { currency: "USD", amount: 123 } } });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(TooltipProvider, { children: createElement(VehicleCard, {
+        listing, releaseFields: fields(value), previewMode: true, showMemberPrice: member,
+        onCanvasSelect: () => true,
+      }) })));
+  };
+  assert.equal(doc.nodes[HOME_RELEASE_METADATA_NODE].parentId, HOME_RELEASE_TEMPLATE);
+  assert.equal(project(graph).documents[doc.id].nodes[HOME_RELEASE_PRICE_NODE], undefined);
+  assert.deepEqual(fields(graph), {});
+  assert.match(render(graph, false), /View Metadata &amp; Specs/);
+  assert.doesNotMatch(render(graph, false), /vehicle-price|\$123/);
+  assert.match(render(graph, true), /data-preview-region="vehicle-price"/);
+  assert.match(render(graph, true), /data-ef-native-selection="home-listings-card-metadata"/);
+  assert.match(render(graph, true), /data-ef-native-selection="home-listings-card-price"/);
+
+  const price = executeDeleteNode(graph, { documentId: doc.id, nodeId: HOME_RELEASE_PRICE_NODE });
+  assert.equal(price.ok, true);
+  assert.deepEqual(fields(price.graph), { price: false });
+  assert.doesNotMatch(render(price.graph, true), /vehicle-price|\$123/);
+  assert.match(render(price.graph, true), /View Metadata &amp; Specs/);
+
+  const metadata = executeDeleteNode(graph, { documentId: doc.id, nodeId: HOME_RELEASE_METADATA_NODE });
+  assert.equal(metadata.ok, true);
+  assert.deepEqual(fields(metadata.graph), { metadata: false });
+  assert.doesNotMatch(render(metadata.graph, true), /View Metadata &amp; Specs|home-listings-card-metadata/);
+  assert.match(render(metadata.graph, true), /vehicle-price/);
+  assert.equal(upgradeStudioAuthoringGraph(metadata.graph), metadata.graph);
+  assert.equal(upgradeStudioAuthoringGraph(metadata.graph).documents[doc.id].nodes[HOME_RELEASE_METADATA_NODE], undefined);
+
+  const blankPrice = structuredClone(graph);
+  blankPrice.documents[doc.id].nodes[HOME_RELEASE_PRICE_NODE].disposition = "explicit_blank";
+  assert.deepEqual(fields(blankPrice), { price: false });
+  const unrelated = structuredClone(graph);
+  unrelated.documents[doc.id].nodes[HOME_RELEASE_PRICE_NODE].binding!.fieldPath = "coverUrl";
+  const removed = executeDeleteNode(unrelated, { documentId: doc.id, nodeId: HOME_RELEASE_PRICE_NODE });
+  assert.deepEqual(fields(removed.graph), {});
+  client.clear();
+});
+
+test("normal Studio upgrades old Home drafts without restoring deleted disclosure or changing untouched output", () => {
+  const legacy = makeGraph();
+  const nodes = legacy.documents[HOME_RELEASE_DOCUMENT].nodes;
+  delete nodes[HOME_RELEASE_METADATA_NODE];
+  delete nodes[HOME_RELEASE_TEMPLATE].props.homeReleaseMetadataImported;
+  const prior = resolveHomeReleasePresentation("published", legacy);
+  const upgraded = upgradeStudioAuthoringGraph(legacy);
+  assert.ok(upgraded.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_METADATA_NODE]);
+  assert.equal(legacy.documents[HOME_RELEASE_DOCUMENT].nodes[HOME_RELEASE_METADATA_NODE], undefined);
+  assert.equal(upgradeStudioAuthoringGraph(upgraded), upgraded);
+  assert.deepEqual(resolveHomeReleasePresentation("published", upgraded), prior);
 });

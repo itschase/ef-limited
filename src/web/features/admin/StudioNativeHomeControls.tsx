@@ -47,6 +47,7 @@ const cards: readonly Field[] = [
   { key: "homeReleaseCardSurface", label: "Release card surface", options: ["outline", "muted"] },
   { key: "homeReleaseActionsAlign", label: "Card action button alignment", options: ["stretch", "start", "center", "end"] },
   { key: "homeReleaseBadgeVariant", label: "Stock badge appearance", options: ["default", "compact", "minimal"] },
+  { key: "homeReleaseMetadataPlacement", label: "Metadata & Specs placement", options: ["before-times", "before-summary", "after-summary", "hidden"] },
   { key: "homeReleaseHideTimestamps", label: "Timestamps visibility", booleanToggle: true },
   { key: "homeReleaseHidePrice", label: "Member price visibility", booleanToggle: true },
   { key: "homeReleaseHideViewHistory", label: "View Full History button", booleanToggle: true },

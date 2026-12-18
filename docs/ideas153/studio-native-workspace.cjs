@@ -62,14 +62,26 @@ const origin = 'http://127.0.0.1:' + port;
     await studio.locator('xpath=self::*[@aria-pressed="true"]').waitFor();
 
     assert.equal(await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).count(),0);
-    await page.getByLabel('Show experimental Home composition').check();
-    await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).waitFor();
-    await frame.getByText('Evaluation Clock',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'Return to native preview',exact:true}).click();
-    await page.getByRole('status').filter({hasText:'This model can look different from the live page.'}).waitFor({state:'detached'});
+    const homeDiagnostics = page.getByLabel('Show Home graph diagnostics');
+    await homeDiagnostics.check();
+    await page.getByRole('status').filter({hasText:'Graph diagnostics only.'}).waitFor();
+    await home.locator('main').waitFor();
+    await page.frameLocator('iframe[title="Home graph diagnostics"]').locator('[data-ef-document="doc-home"]').waitFor();
+    assert.equal(await home.getByText('Evaluation Clock',{exact:true}).count(),0,'graph-only content stays out of authoritative Home');
+    await page.getByRole('button',{name:'Mobile 375px',exact:true}).click();
     await page.getByRole('button',{name:'Compare',exact:true}).click();
-    await page.locator('[aria-label="Baseline native Home page"] main').waitFor();
-    await page.locator('[aria-label="Draft native Home page"] main').waitFor();
+    const published = page.frameLocator('[aria-label="Baseline native Home page"] iframe');
+    const working = page.frameLocator('iframe[title="Working Draft native Home page"]');
+    await published.locator('main').waitFor();
+    await working.locator('main').waitFor();
+    for (const pane of [published, working]) {
+      assert.equal(await pane.locator('main').evaluate(element => element.ownerDocument.defaultView.innerWidth), 375,
+        'both authoritative panes use the requested mobile viewport while graph diagnostics stay available');
+    }
+    await page.frameLocator('iframe[title="Home graph diagnostics"]').locator('[data-ef-document="doc-home"]').waitFor();
+    await homeDiagnostics.uncheck();
+    await page.getByRole('status').filter({hasText:'Graph diagnostics only.'}).waitFor({state:'detached'});
+    await working.locator('main').waitFor();
     await page.getByRole('button',{name:'Compare',exact:true}).click();
     await page.getByLabel('Route and document').click();
     await page.getByRole('option',{name:/^\/features/}).click();

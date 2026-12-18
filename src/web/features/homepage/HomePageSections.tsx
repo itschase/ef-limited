@@ -519,6 +519,7 @@ export function HomePageSections({
                           onCanvasSelect={previewMode && canvasSelection ? canvasSelection : undefined}
                           listing={car}
                           releaseFields={releasePresentation?.cardFields}
+                          showMemberPrice={previewMode ? isAuthenticated : undefined}
                           releaseSlots={releasePresentation?.cardSlots}
                           releaseStyle={releasePresentation?.cardStyle}
                           isRefreshing={false}

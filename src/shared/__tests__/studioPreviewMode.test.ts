@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { migratePresentationToGraph } from "../graphMigration";
 import { createDefaultPresentationConfig } from "../presentation";
-import { resolveStudioPreviewMode, studioRouteCoverage, studioLiveWorkspacePath } from "../studioPreviewMode";
+import { resolveStudioHomeCanvas, resolveStudioPreviewMode, studioRouteCoverage, studioLiveWorkspacePath } from "../studioPreviewMode";
 
 test("the native default, simulation and experimental composition are distinct", () => {
   const home = { componentComparison: false, sandbox: false, native: true, nativeAvailable: true,
@@ -38,4 +38,33 @@ test("route inventory separates native site pages from operational workspaces an
   assert.equal(studioRouteCoverage(graph, { ...custom, enabled: false }), "unavailable");
   assert.equal(studioRouteCoverage({ ...graph, isSyntheticSandbox: true }, custom), "unavailable");
   assert.equal(studioLiveWorkspacePath(graph, byPath("/dashboard/servers/:serverId/settings")), undefined);
+});
+test("Home diagnostics never displace the authoritative visitor rendering", () => {
+  const graph = migratePresentationToGraph(createDefaultPresentationConfig());
+  const base = { route: graph.routes["route-home"], audience: "anonymous" as const, runtimeState: "default" as const,
+    sandbox: false, diagnosticsRequested: false, standalone: false, componentComparison: false };
+
+  assert.deepEqual(resolveStudioHomeCanvas(base), {
+    primaryNative: true, diagnosticsAvailable: true, showDiagnostics: false,
+  });
+  assert.deepEqual(resolveStudioHomeCanvas({ ...base, diagnosticsRequested: true }), {
+    primaryNative: true, diagnosticsAvailable: true, showDiagnostics: true,
+  });
+  for (const extra of [{ standalone: true }, { componentComparison: true }]) {
+    assert.deepEqual(resolveStudioHomeCanvas({ ...base, diagnosticsRequested: true, ...extra }), {
+      primaryNative: true, diagnosticsAvailable: false, showDiagnostics: false,
+    });
+  }
+  for (const invalid of [
+    { runtimeState: "loading" as const },
+    { sandbox: true },
+    { route: { ...base.route, enabled: false } },
+    { route: { ...base.route, isSyntheticFixture: true } },
+    { route: { ...base.route, minAudience: "member" as const } },
+    { route: { ...base.route, documentId: "doc-about" } },
+  ]) {
+    assert.deepEqual(resolveStudioHomeCanvas({ ...base, diagnosticsRequested: true, ...invalid }), {
+      primaryNative: false, diagnosticsAvailable: false, showDiagnostics: false,
+    });
+  }
 });

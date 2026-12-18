@@ -272,8 +272,14 @@ export function VehicleCard({
       <StockStatusPill isAvailable={listing.isAvailable} isRefreshing={isRefreshing} variant={releaseStyle?.badgeVariant} />
     </div>
   );
-  const metadata = (
-    <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+  const metadataAnchor = selectSub("home-listings-card-metadata");
+  const priceAnchor = selectSub("home-listings-card-price");
+  const showPrice = showMemberPrice && !releaseStyle?.hidePrice && releaseFields?.price !== false;
+  const metadata = releaseFields?.metadata === false ? null : (
+    <div className="mt-3" {...metadataAnchor} onClick={(event) => {
+      metadataAnchor?.onClick?.(event);
+      event.stopPropagation();
+    }}>
       <button
         type="button"
         onClick={(e) => {
@@ -624,7 +630,7 @@ export function VehicleCard({
               releaseStyle?.actionsAlign === "center" && "justify-center",
               releaseStyle?.actionsAlign === "end" && "justify-end",
             )}>
-              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showMemberPrice && !releaseStyle?.hidePrice && <ListingPrice id={listing.id} inStock inline />}</span>
+              <span className="w-full text-sm font-semibold text-emerald-400">In Stock{showPrice && <ListingPrice id={listing.id} inStock inline studioAnchor={priceAnchor} />}</span>
               <a
                 href={previewMode ? undefined : listingUrl}
                 target="_blank"
@@ -661,7 +667,7 @@ export function VehicleCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-sm font-semibold text-red-400">Sold Out{showMemberPrice && !releaseStyle?.hidePrice && <ListingPrice id={listing.id} inStock={false} inline />}</span>
+              <span className="text-sm font-semibold text-red-400">Sold Out{showPrice && <ListingPrice id={listing.id} inStock={false} inline studioAnchor={priceAnchor} />}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {!previewMode && editMetadataHref && (
                   <a
