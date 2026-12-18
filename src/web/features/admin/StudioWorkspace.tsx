@@ -12,7 +12,7 @@ import { StudioDisclosureContext, StudioInspectorDisclosure } from "./StudioInsp
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultWorkspaceView, emptyWorkspacePreferences, parseWorkspacePreferences, restoreWorkspaceSelection, serializeWorkspacePreferences,
   studioRailLimits, updateWorkspaceRail, type StudioRailId, type StudioRailPreference, updateWorkspaceDisclosure, type StudioDisclosureId, updateWorkspacePreferences, workspaceNodeTrail, workspaceRoutePreference, type StudioWorkspaceRoutePreference } from "../../../shared/studioWorkspacePreferences";
-import { resolveStudioPreviewMode, studioLiveWorkspacePath } from "../../../shared/studioPreviewMode";
+import { resolveStudioHomeCanvas, resolveStudioPreviewMode, studioLiveWorkspacePath } from "../../../shared/studioPreviewMode";
 import {
   AlertTriangle,
   Columns2,
@@ -482,7 +482,7 @@ export function StudioWorkspace({
 
   const [breakpoint, setBreakpoint] = useState<ViewportBreakpoint>(initialRoutePreference?.breakpoint ?? "desktop");
   const [comparePane, setComparePane] = useState(false);
-  const [showHomeComposition, setShowHomeComposition] = useState(false);
+  const [showHomeGraphDiagnostics, setShowHomeGraphDiagnostics] = useState(false);
   const [showChangelogComposition, setShowChangelogComposition] = useState(false);
   const [showFeaturesComposition, setShowFeaturesComposition] = useState(false);
   const [showHistoryComposition, setShowHistoryComposition] = useState(false);
@@ -742,7 +742,7 @@ export function StudioWorkspace({
     baselineNeedsCatalog;
   // Native History owns its gated archive/detail reader; only the graph composition uses the public catalog.
   const readsReleaseCatalog = Boolean(!showNativeHistory &&
-    (readBuiltInKey !== "home" || showHomeComposition || previewState !== "default") &&
+    (readBuiltInKey !== "home" || previewState !== "default") &&
     (workingReleaseRead || compareReleaseRead));
   useEffect(() => {
     onPreviewReadTarget?.({ id:readTargetId, path:readTargetPath, builtInKey:readBuiltInKey, publicCustom:readPublicCustom, legacyCustomSource, releaseCatalog:readsReleaseCatalog, workingDraft:dirty });
@@ -796,8 +796,17 @@ export function StudioWorkspace({
     previewState === "default" &&
     interactionState === "default"
   );
-  const showNativeHome = builtInKey === "home" && !showHomeComposition &&
-    !workingGraph.isSyntheticSandbox && previewState === "default";
+  const homeCanvas = resolveStudioHomeCanvas({
+    route: activeRoute, audience: previewAudience, runtimeState: previewState,
+    sandbox: Boolean(workingGraph.isSyntheticSandbox), diagnosticsRequested: showHomeGraphDiagnostics,
+    standalone: standalonePreviewId !== null, componentComparison: Boolean(candidateGraph),
+  });
+  const showNativeHome = homeCanvas.primaryNative;
+  const compareHomeCanvas = resolveStudioHomeCanvas({
+    route: baselineRoute, audience: previewAudience, runtimeState: previewState,
+    sandbox: Boolean(baseline.isSyntheticSandbox), diagnosticsRequested: false,
+    standalone: false, componentComparison: Boolean(candidateGraph),
+  });
   const showNativeFeatures = builtInKey === "features" && !showFeaturesComposition && !workingGraph.isSyntheticSandbox &&
     previewAudience === "anonymous" && previewState === "default" && hasAudienceAccess("anonymous", activeRoute.minAudience);
   const savedPreviewPackage = standalonePreviewId !== null && typeof window !== "undefined"
@@ -1014,8 +1023,8 @@ export function StudioWorkspace({
 
   const previewWidth: ResponsivePreviewWidth = breakpoint === "mobile" ? 375 : breakpoint === "tablet" ? 768 : desktopWidth;
   const frame = { scale: previewScale, motion: reducePreviewMotion ? "reduce" : "system" } as const;
-  const compareNativeHomeOrError = comparePane && Boolean(activePublishedDocument) && (
-    showNativeHome || (showNativeError && Boolean(errorKind))
+  const compareNativeHomeOrError = comparePane && (
+    showNativeHome || (Boolean(activePublishedDocument) && showNativeError && Boolean(errorKind))
   );
   const nativeCanvas = !candidateGraph && (showNativeDashboard || showNativeHome || showNativeFeatures || showNativeHistory ||
     showNativeChangelog || showNativeEditorial || showNativeError || showNativeCustom);
@@ -1024,7 +1033,7 @@ export function StudioWorkspace({
   const previewMode = resolveStudioPreviewMode({
     componentComparison: Boolean(candidateGraph), sandbox: Boolean(workingGraph.isSyntheticSandbox),
     native: nativeCanvas, nativeAvailable: canReturnToNative, builtIn: Boolean(builtInKey),
-    explicitComposition: (builtInKey === "home" && showHomeComposition) ||
+    explicitComposition:
       (builtInKey === "features" && showFeaturesComposition) ||
       (Boolean(nativeHistoryRoute) && showHistoryComposition) ||
       (builtInKey === "changelog" && showChangelogComposition) ||
@@ -1039,7 +1048,7 @@ export function StudioWorkspace({
   }[previewMode];
   const compositionWarning = previewMode === "experimental" || previewMode === "composition" || previewMode === "simulation";
   const resetPreviewMode = useCallback(() => {
-    setShowHomeComposition(false);
+    setShowHomeGraphDiagnostics(false);
     setShowFeaturesComposition(false);
     setShowHistoryComposition(false);
     setShowChangelogComposition(false);
@@ -1857,11 +1866,12 @@ export function StudioWorkspace({
                 </Button>
               </form>
             )}
-            {builtInKey === "home" && !workingGraph.isSyntheticSandbox && !candidateGraph && (
+            {homeCanvas.diagnosticsAvailable && (
               <label className="mb-2 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={showHomeComposition}
-                  onChange={event => setShowHomeComposition(event.currentTarget.checked)} />
-                Show experimental Home composition
+                <input type="checkbox" checked={homeCanvas.showDiagnostics}
+                  aria-controls="studio-home-graph-diagnostics"
+                  onChange={event => setShowHomeGraphDiagnostics(event.currentTarget.checked)} />
+                Show Home graph diagnostics
               </label>
             )}
             {builtInKey === "features" && !workingGraph.isSyntheticSandbox && !candidateGraph && (
@@ -1911,7 +1921,7 @@ export function StudioWorkspace({
                     <option value="saved">Saved draft</option>
                   </select>
                 </label>
-                {hasOriginalReference && <label className="flex items-center gap-1"><input type="checkbox" checked={legacyComparison} onChange={event => { const checked = event.target.checked; setLegacyComparisonByRoute(previous => ({ ...previous, [activeRouteId]: checked })); }} /> {originalPage ? "Original " + originalPageName + " layout" : "Original custom page layout"}</label>}
+                {hasOriginalReference && !showNativeHome && <label className="flex items-center gap-1"><input type="checkbox" checked={legacyComparison} onChange={event => { const checked = event.target.checked; setLegacyComparisonByRoute(previous => ({ ...previous, [activeRouteId]: checked })); }} /> {originalPage ? "Original " + originalPageName + " layout" : "Original custom page layout"}</label>}
                 {originalPage === "features" && (showNativeFeatures || legacyComparison) && (
                   <label className="flex flex-wrap items-center gap-1">Features reference section
                     <select className="rounded border border-border bg-background p-1"
@@ -1972,7 +1982,9 @@ export function StudioWorkspace({
                   viewport={{ width: previewWidth, ...frame }}
                   baselineLabel={useSaved ? "Saved draft" : "Published"}
                   pageLabel="native Home page"
-                  baseline={legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)}
+                  baseline={compareHomeCanvas.primaryNative && activePublishedDocument
+                    ? legacyPage("home", comparisonSource, previewAudience, undefined, previewWidth, undefined, baseline)
+                    : <p role="status" className="p-4 text-sm text-muted-foreground">Home is unavailable in this version or audience.</p>}
                   draft={<NativeCanvasSelectionContext.Provider value={selectNativeHomeMarker}>
                     {legacyPage("home", "saved", previewAudience, undefined, previewWidth, undefined, workingGraph)}
                   </NativeCanvasSelectionContext.Provider>}
@@ -2142,6 +2154,22 @@ export function StudioWorkspace({
               </div>
             )}
           </div>
+          {homeCanvas.showDiagnostics && activeDocument && activeRoute && (
+            <section id="studio-home-graph-diagnostics" aria-label="Home graph diagnostics"
+              className="mt-3 space-y-2 rounded-xl border border-amber-500/40 bg-[#121215] p-2.5">
+              <p role="status" className="text-xs text-amber-100">
+                <strong>Graph diagnostics only.</strong> This separate rendering helps inspect elements that are not yet connected to the native Home page.
+                The visitor preview above stays authoritative; an edit shown only here is not reflected on live Home.
+              </p>
+              <ResponsivePreview title="Home graph diagnostics" width={previewWidth} scaleMode={previewScale}
+                motion={frame.motion} isolated showSelectionStyles>
+                <GraphRenderer document={activeDocument} graph={workingGraph} shell={workingGraph.shells[activeRoute.shellId]}
+                  renderShellChrome audience={previewAudience} runtimeState={previewState} breakpoint={breakpoint}
+                  interactionState={interactionState} records={previewRecords} activeRecord={previewRecord} previewMode
+                  selectedNodeId={selectedNodeId} onSelectNode={selectWorkspaceNode} simulatedNowMs={simulatedNowMs} />
+              </ResponsivePreview>
+            </section>
+          )}
         </div>
 
         {/* Right Pane: Content / Styles / Data & Role Simulator Inspectors */}

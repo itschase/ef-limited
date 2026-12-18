@@ -1,5 +1,5 @@
 import { getDashboardSummaryAnchor } from "./nativeDashboardSummary";
-import type { RouteManifestEntry, RuntimeViewState, SiteGraphDocument } from "./pageGraph";
+import { hasAudienceAccess, type AudienceRole, type RouteManifestEntry, type RuntimeViewState, type SiteGraphDocument } from "./pageGraph";
 
 export type StudioPreviewMode = "component" | "sandbox" | "native" | "simulation" | "experimental" | "composition" | "custom";
 
@@ -19,6 +19,26 @@ export function resolveStudioPreviewMode(input: {
   if (input.explicitComposition) return "experimental";
   if (input.nativeAvailable) return "simulation";
   return input.builtIn ? "composition" : "custom";
+}
+
+/** The visitor renderer remains the primary Home surface whether diagnostics are open or closed. */
+export function resolveStudioHomeCanvas(input: {
+  route?: RouteManifestEntry;
+  audience: AudienceRole;
+  runtimeState: RuntimeViewState;
+  sandbox: boolean;
+  diagnosticsRequested: boolean;
+  standalone: boolean;
+  componentComparison: boolean;
+}) {
+  const { route } = input;
+  const primaryNative = Boolean(
+    route?.id === "route-home" && route.path === "/" && route.builtInKey === "home" &&
+    route.documentId === "doc-home" && route.enabled && !route.isSyntheticFixture &&
+    !input.sandbox && input.runtimeState === "default" && hasAudienceAccess(input.audience, route.minAudience)
+  );
+  const diagnosticsAvailable = primaryNative && !input.standalone && !input.componentComparison;
+  return { primaryNative, diagnosticsAvailable, showDiagnostics: diagnosticsAvailable && input.diagnosticsRequested };
 }
 
 const siteNativePaths = new Map<RouteManifestEntry["builtInKey"], string>([
