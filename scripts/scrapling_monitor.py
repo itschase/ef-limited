@@ -76,18 +76,29 @@ def decode_text(raw: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+_access_blocked = False
+_last_request = 0.0
+
+
 def fetch_page(url: str) -> tuple[int | None, str, str]:
-    page = StealthyFetcher.fetch(
-        url,
-        headless=True,
-        solve_cloudflare=True,
-        network_idle=True,
-        timeout=45000,
-    )
-    status_code = extract_status(page)
-    page_html = extract_html(page)
-    final_url = getattr(page, "url", None) or url
-    return status_code, page_html, str(final_url)
+    global _access_blocked, _last_request
+    if _access_blocked:
+        raise RuntimeError("Store access paused after an HTTP block or challenge")
+    delay = 2.0 - (time.monotonic() - _last_request)
+    if delay > 0:
+        time.sleep(delay)
+    try:
+        page = StealthyFetcher.fetch(
+            url, headless=True, solve_cloudflare=True,
+            network_idle=False, google_search=False, timeout=90000,
+        )
+    finally:
+        _last_request = time.monotonic()
+    status = extract_status(page)
+    body = extract_html(page)
+    if status in (403, 429) or is_cloudflare_challenge(body, status):
+        _access_blocked = True
+    return status, body, str(getattr(page, "url", None) or url)
 
 
 def parse_package_details(pkg_id: str) -> dict[str, Any]:
@@ -283,6 +294,8 @@ def main() -> int:
                         "note": note,
                     }
                 )
+                if _access_blocked:
+                    break
                 continue
 
             found_ids: list[str] = []
@@ -294,6 +307,7 @@ def main() -> int:
 
             confirmed_category = (
                 len(page_html) > 200
+                and (bool(found_ids) or "no packages to display in this category" in page_html.lower())
                 and (bool(re.search(r"Limited\s+Cars", page_html, re.IGNORECASE)) or len(found_ids) > 0)
                 and (
                     bool(re.search(r"Tebex|everfall", page_html, re.IGNORECASE))
