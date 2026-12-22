@@ -43,6 +43,25 @@ STORE_ORIGIN = resolve_store_origin(os.environ.get("STORE_DOMAIN"))
 STORE_URLS = [f"{STORE_ORIGIN}/category/limited-cars"]
 
 
+
+def configure_store_domain() -> None:
+    """Use the dashboard selection unless a manual run explicitly overrides it."""
+    global STORE_ORIGIN, STORE_URLS
+    if os.environ.get("USE_MONITOR_STORE_DOMAIN") != "true" or os.environ.get("STORE_DOMAIN", "").strip():
+        return
+    request = urllib.request.Request(
+        f"{PUBLIC_ORIGIN}/api/monitor/store-domain",
+        headers={"X-Cron-Secret": CRON_SECRET, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    domain = payload.get("domain") if isinstance(payload, dict) else None
+    if not isinstance(domain, str) or not domain.strip():
+        raise ValueError("Monitor returned no store domain")
+    STORE_ORIGIN = resolve_store_origin(domain)
+    STORE_URLS = [f"{STORE_ORIGIN}/category/limited-cars"]
+
+
 def extract_html(page: Any) -> str:
     for attr in ("html_content", "text"):
         val = getattr(page, attr, None)
@@ -281,6 +300,12 @@ def main() -> int:
     if not CRON_SECRET:
         print("CRON_SECRET is not set; skipping Scrapling store sync.")
         return 0
+
+    try:
+        configure_store_domain()
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        print(f"Unable to load the dashboard store domain ({type(exc).__name__}); check skipped.", file=sys.stderr)
+        return 1
 
     print(f"Scrapling store domain: {STORE_ORIGIN}", flush=True)
     started = time.monotonic()

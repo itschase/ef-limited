@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.22.1",
+    "title": "Switch the monitored storefront",
+    "summary": "Administrators can choose which storefront upcoming checks use.",
+    "date": "2026-12-22",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Administrators can switch the storefront used for upcoming Scrapling checks directly from Store Monitoring. The page shows the current selection."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.14.19",
     "title": "Updated Terms and Privacy Policy",
     "summary": "Both policies now have a clearer structure and a shared contact section.",

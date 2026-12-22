@@ -1,9 +1,11 @@
+import type { StoreDomain } from "../../../shared/storeDomain";
 import { CopyValue } from "@/components/common/CopyValue";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
+  ArrowLeftRight,
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
@@ -197,6 +199,27 @@ function AdminMonitorPageContent() {
     },
   });
 
+  const domainQueryKey = ["scrapling-store-domain", overviewAccountId] as const;
+  const storeDomainQuery = useQuery({
+    queryKey: domainQueryKey,
+    queryFn: () => apiFetch<{ domain: StoreDomain }>("/api/admin/monitor/store-domain"),
+    enabled: Boolean(overviewAccountId),
+    staleTime: 30_000,
+  });
+  const switchDomain = useMutation({
+    mutationFn: (domain: StoreDomain) => apiFetch<{ domain: StoreDomain }>(
+      "/api/admin/monitor/store-domain", { method: "POST", body: JSON.stringify({ domain }) }
+    ),
+    onSuccess: (result) => {
+      queryClient.setQueryData(domainQueryKey, result);
+      toast.success(`Scrapling will use ${result.domain} on its next scheduled check.`);
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not switch the Scrapling domain."),
+  });
+  const selectedDomain = storeDomainQuery.data?.domain;
+  const alternateDomain: StoreDomain = selectedDomain === "everfall.tebex.io"
+    ? "store.everfallcommunity.com" : "everfall.tebex.io";
+
   const monitor = data?.monitorStatus;
   const listings = data?.listings || [];
   const monitorLogs = data?.monitorLogs || [];
@@ -317,6 +340,24 @@ function AdminMonitorPageContent() {
       }
     >
       <div className="space-y-6">
+        <Card className="p-5">
+          <div className="flex flex-col gap-3 @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-white">Scrapling Store Domain</p>
+              <p className="text-xs text-muted-foreground">
+                {storeDomainQuery.isError ? "Could not load the domain setting." :
+                  selectedDomain ? `Current domain · ${selectedDomain}` : "Loading domain setting…"}
+              </p>
+              <p className="text-xs text-muted-foreground">Changes apply to the next scheduled Scrapling check.</p>
+            </div>
+            <Button variant="outline" disabled={!selectedDomain || switchDomain.isPending}
+              onClick={() => switchDomain.mutate(alternateDomain)}>
+              {switchDomain.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
+              Switch to {alternateDomain}
+            </Button>
+          </div>
+        </Card>
+
         {/* Monitor Diagnostics Summary Cards */}
         {isLoading ? (
           <div className="grid gap-4 @xl/main:grid-cols-3">

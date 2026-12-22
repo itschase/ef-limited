@@ -26,7 +26,7 @@ jobs:
         run: npm ci
 
       - name: Verify store package parsing offline
-        run: python3 -m unittest discover -s scripts -p 'test_scraper_pricing.py'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Test the Windows Discord relay offline
         run: node --test desktop/windows/presence.test.mjs
