@@ -17,6 +17,7 @@ on:
         default: dashboard-default
         options:
           - dashboard-default
+          - repository-default
           - store.everfallcommunity.com
           - everfall.tebex.io
 
@@ -80,7 +81,7 @@ jobs:
         if: steps.config.outputs.enabled == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          STORE_DOMAIN: ${{ inputs.override_dashboard && inputs.store_domain != 'dashboard-default' && inputs.store_domain || '' }}
+          STORE_DOMAIN: ${{ inputs.override_dashboard && inputs.store_domain != 'dashboard-default' && inputs.store_domain != 'repository-default' && inputs.store_domain || '' }}
           USE_MONITOR_STORE_DOMAIN: "true"
           PUBLIC_ORIGIN: https://everfall-limited-watcher.itschase.workers.dev
           WORKER_CRON_URL: https://everfall-limited-watcher.itschase.workers.dev/cron
