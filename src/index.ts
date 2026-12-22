@@ -1,3 +1,4 @@
+import { getScraplingStoreDomain } from "./storeMonitorConfig";
 import { parseStoreDomain } from "./shared/storeDomain";
 import { authorizationEvent, processSetupMessages } from "./onboarding";
 import { handleInteraction } from "./commands";
@@ -273,6 +274,17 @@ export default {
         return Response.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         return databaseUnavailableResponse(error, url.pathname);
+      }
+    }
+
+    if (url.pathname === "/api/monitor/store-domain" && request.method === "GET") {
+      if (!(await isAuthorizedMaintenanceRequest(request, env))) {
+        return Response.json({ error: "Unauthorized." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
+      try {
+        return Response.json({ domain: await getScraplingStoreDomain(env) }, { headers: { "Cache-Control": "no-store" } });
+      } catch {
+        return Response.json({ error: "Store domain configuration is unavailable." }, { status: 503, headers: { "Cache-Control": "no-store" } });
       }
     }
 

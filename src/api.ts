@@ -1,3 +1,5 @@
+import { getScraplingStoreDomain, setScraplingStoreDomain } from "./storeMonitorConfig";
+import { parseStoreDomain } from "./shared/storeDomain";
 import { handleCommandReply } from "./commandReply";
 import type { ReplyId } from "./shared/commandReplies";
 import { cancelInviteMessages, onboardingApi, requestInviteMessages, setupOptions } from "./onboarding";
@@ -2758,6 +2760,20 @@ export async function handleApiRequest(
         widgetRefresh,
       });
     }
+
+  if (url.pathname === "/api/admin/monitor/store-domain" && (method === "GET" || method === "POST")) {
+    if (!user?.isAdmin) return json({ error: "Administrator required." }, 403);
+    if (method === "GET") return json({ domain: await getScraplingStoreDomain(env) });
+    let body: { domain?: unknown };
+    try {
+      body = await request.json() as { domain?: unknown };
+    } catch {
+      return json({ error: "Invalid JSON payload." }, 400);
+    }
+    const domain = typeof body?.domain === "string" ? parseStoreDomain(body.domain) : null;
+    if (!domain) return json({ error: "Select a supported storefront domain." }, 400);
+    return json({ domain: await setScraplingStoreDomain(env, domain) });
+  }
 
     // 9. Read-Only Manual Store Scan (never publishes Discord alerts)
     if (method === "POST" && url.pathname === "/api/admin/monitor/scan") {
