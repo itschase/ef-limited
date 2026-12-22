@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_DOMAIN, storeDomainFromUrl, storeOrigin, type StoreDomain } from "./shared/storeDomain";
 import { announcementGalleryImage, widgetArtworkRecords, widgetCompositeUrl } from "./widgetArtwork";
 import { patchPublishedListingCheck, stampPublishedListingEdit, patchPublishedListingSoldOut } from "./discordStockPreservation";
 import { extractListingPrice, normalizeListingPrice, type ListingPrice } from "./shared/listingPrice";
@@ -293,9 +294,9 @@ export async function getArchivedListingImage(
 }
 
 async function verifyListingPackageEndpoint(
-  id: string
+  id: string, domain: StoreDomain = DEFAULT_STORE_DOMAIN
 ): Promise<{ status: "available" | "sold_out" | "unknown"; httpStatus?: number }> {
-  const url = `https://store.everfallcommunity.com/package/${id}`;
+  const url = `${storeOrigin(domain)}/package/${id}`;
   try {
     const res = await fetch(url, { headers: STORE_HEADERS, redirect: "follow" });
     const httpStatus = res.status;
@@ -520,7 +521,7 @@ async function syncListingHistory(
         if (options.observedAt && !updateMonitorStatus) return;
         if (options.observedAt && Date.now() - options.observedAt > 120_000) return;
         // Confirm removal / HTTP 404 directly on the package endpoint before marking Sold Out
-        const check = await verifyListingPackageEndpoint(record.id);
+        const check = await verifyListingPackageEndpoint(record.id, storeDomainFromUrl(result.targetUrl) ?? DEFAULT_STORE_DOMAIN);
         if (check.status === "sold_out") {
           await setListingAvailability(
             env,
@@ -654,7 +655,7 @@ async function getRateLimitedStoreListings(
   env: any,
   originHint?: string,
   source: MonitorLogSource = "other",
-  options: { skipHistoryFetchWhenBlocked?: boolean } = {}
+  options: { skipHistoryFetchWhenBlocked?: boolean; storeDomain?: StoreDomain } = {}
 ): Promise<{
   listings: CarListing[];
   soldOutIds?: string[];
@@ -707,7 +708,7 @@ async function getRateLimitedStoreListings(
       monitorStatus: status,
     };
   }
-  const result = await fetchStoreListings(source);
+  const result = await fetchStoreListings(source, options.storeDomain);
   const synced = await syncListingHistory(env, result, {
     originHint,
     skipHistoryFetchWhenBlocked: options.skipHistoryFetchWhenBlocked,
@@ -2624,8 +2625,8 @@ export async function postAllListingsToGuild(
   return { count, channelId: cfg.channelId, error: lastError, notice };
 }
 
-async function fetchPackageDetails(id: string): Promise<CarListing> {
-  const url = `https://store.everfallcommunity.com/package/${id}`;
+async function fetchPackageDetails(id: string, domain: StoreDomain = DEFAULT_STORE_DOMAIN): Promise<CarListing> {
+  const url = `${storeOrigin(domain)}/package/${id}`;
   const fallback: CarListing = {
     id,
     name: `Limited Vehicle #${id}`,
@@ -2682,7 +2683,7 @@ async function fetchPackageDetails(id: string): Promise<CarListing> {
 }
 
 export async function fetchStoreListings(
-  source: MonitorLogSource = "other"
+  source: MonitorLogSource = "other", domain?: StoreDomain
 ): Promise<StoreFetchResult> {
   const startedAt = Date.now();
   let lastNotice =
@@ -2699,7 +2700,8 @@ export async function fetchStoreListings(
         ? "Cloudflare Worker (HTTP Cron)"
         : "Cloudflare Worker";
 
-  for (const storeUrl of STORE_URLS) {
+  const storeUrls = domain ? [`${storeOrigin(domain)}/category/limited-cars`] : STORE_URLS;
+  for (const storeUrl of storeUrls) {
     const attemptStart = Date.now();
     lastUrl = storeUrl;
     try {
@@ -2805,7 +2807,7 @@ export async function fetchStoreListings(
       const listings: CarListing[] = [];
       for (const id of foundIds) {
         const known = KNOWN_LIMITED_CARS.find((c) => c.id === id);
-        const details = await fetchPackageDetails(id);
+        const details = await fetchPackageDetails(id, domain);
         if (known) {
           // Refresh pricing without replacing the preserved historical metadata.
           listings.push({ ...known, ...(details.price ? { price: details.price } : {}) });
@@ -2864,7 +2866,8 @@ export async function fetchStoreListings(
 export async function runCron(
   env: any,
   originHint?: string,
-  source: "scheduled" | "cron-fetch" = "scheduled"
+  source: "scheduled" | "cron-fetch" = "scheduled",
+  domain?: StoreDomain
 ): Promise<{ checked: number; newDrops: number; notice?: string; authoritative?: boolean }> {
   const {
     listings,
@@ -2877,6 +2880,7 @@ export async function runCron(
     monitorStatus,
   } = await getRateLimitedStoreListings(env, originHint, source, {
     skipHistoryFetchWhenBlocked: true,
+    storeDomain: domain,
   });
   let newDrops = 0;
 
@@ -3177,13 +3181,13 @@ export async function updateAfterQueuedStoreScan(env: any, soldOutIds: string[])
   });
 }
 
-export async function fetchStoreScanForQueue(previouslyAvailable: string[]): Promise<StoreFetchResult> {
-  const result = await fetchStoreListings("cron-fetch");
+export async function fetchStoreScanForQueue(previouslyAvailable: string[], domain?: StoreDomain): Promise<StoreFetchResult> {
+  const result = await fetchStoreListings("cron-fetch", domain);
   if (!result.authoritative) return result;
   const active = new Set(result.listings.map(listing => listing.id));
   const missing = previouslyAvailable.filter(id => !active.has(id));
   const confirmed = await Promise.all(missing.map(async id => {
-    const check = await verifyListingPackageEndpoint(id);
+    const check = await verifyListingPackageEndpoint(id, domain);
     return check.status === "sold_out" ? [id] : [];
   }));
   return { ...result, confirmedSoldOutIds: confirmed.flat() };

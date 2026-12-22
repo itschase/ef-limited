@@ -405,7 +405,11 @@ The [Scrapling workflow](.github/workflows/store-monitor.yml) shows the Python/C
 
 The runner defaults to `store.everfallcommunity.com`. To change the domain for scheduled and default manual checks, set the GitHub repository Actions variable `EVERFALL_STORE_DOMAIN` to `everfall.tebex.io` or `store.everfallcommunity.com`. In **Actions → Scheduled Store Monitor (Scrapling) → Run workflow**, choose a domain to override the repository setting for that run only. Category, package-detail and sold-out checks all use the selected domain. The runner does not switch domains automatically after a block.
 
- The website's expected cadence is a presentation and status input, not a control over GitHub's schedule. The Cloudflare minute trigger wakes delivery/role/presence jobs and performs no additional storefront scan. Never use old availability to simulate a real sellout.
+For a manual Worker check, send an authenticated POST to `/cron` with `X-Cron-Secret` and optionally `X-Store-Domain` set to `store.everfallcommunity.com` or `everfall.tebex.io`. The domain applies to that check only. The existing one-minute HTTP check cooldown still applies. Invalid domains return HTTP 400. Do not include the domain header when uploading a verified scan.
+
+This endpoint runs the Worker’s HTTP check. To select the domain for a Scrapling run, use the GitHub Actions selector or the `EVERFALL_STORE_DOMAIN` repository variable described above.
+
+The scheduled Workflow can be delayed even when its cron is configured. The website's expected cadence is a presentation and status input, not a control over GitHub's schedule. The Cloudflare minute trigger wakes delivery/role/presence jobs and performs no additional storefront scan. Never use old availability to simulate a real sellout.
 
 ### First-run acceptance checklist
 
