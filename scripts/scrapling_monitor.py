@@ -20,6 +20,7 @@ from typing import Any
 
 from scrapling.fetchers import StealthyFetcher
 from listing_content import extract_package_content
+from store_diagnostics import NavigationDiagnostics, safe_url
 
 PUBLIC_ORIGIN = os.environ.get(
     "PUBLIC_ORIGIN", "https://everfall-limited-watcher.itschase.workers.dev"
@@ -87,15 +88,32 @@ def fetch_page(url: str) -> tuple[int | None, str, str]:
     delay = 2.0 - (time.monotonic() - _last_request)
     if delay > 0:
         time.sleep(delay)
+    diagnostics = NavigationDiagnostics()
     try:
-        page = StealthyFetcher.fetch(
-            url, headless=True, solve_cloudflare=True,
-            network_idle=False, google_search=False, timeout=90000,
-        )
+        with diagnostics.capture_solver_logs():
+            page = StealthyFetcher.fetch(
+                url, headless=True, solve_cloudflare=True,
+                network_idle=False, google_search=False, timeout=90000,
+                page_setup=diagnostics.setup, page_action=diagnostics.finish_browser,
+            )
+    except Exception as exc:
+        print("SCRAPLING_DIAGNOSTIC " + json.dumps(diagnostics.report(
+            url, outcome="exception", errorType=type(exc).__name__
+        )), flush=True)
+        raise
     finally:
         _last_request = time.monotonic()
     status = extract_status(page)
     body = extract_html(page)
+    final_url = str(getattr(page, "url", None) or url)
+    markers = [marker for marker in (
+        "challenges.cloudflare.com", "Just a moment...", "Attention Required!",
+        "cf-browser-verification", "challenge-platform"
+    ) if marker.lower() in body.lower()]
+    print("SCRAPLING_DIAGNOSTIC " + json.dumps(diagnostics.report(
+        url, outcome="response", status=status, finalUrl=safe_url(final_url),
+        challenge=is_cloudflare_challenge(body, status), markers=markers, responseLength=len(body)
+    )), flush=True)
     if status in (403, 429) or is_cloudflare_challenge(body, status):
         _access_blocked = True
     return status, body, str(getattr(page, "url", None) or url)
