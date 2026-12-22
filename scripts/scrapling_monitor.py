@@ -28,6 +28,9 @@ PUBLIC_ORIGIN = os.environ.get(
 WORKER_CRON_URL = os.environ.get("WORKER_CRON_URL", f"{PUBLIC_ORIGIN}/cron")
 CRON_SECRET = os.environ.get("CRON_SECRET", "").strip()
 WORKER_USER_AGENT = "EverfallLimitedWatcher-Scrapling/1.0"
+FETCH_MODE = os.environ.get("SCRAPLING_FETCH_MODE", "browser")
+if FETCH_MODE not in ("browser", "http-recovery"):
+    raise ValueError("Unsupported Scrapling fetch mode")
 
 DEFAULT_STORE_DOMAIN = "store.everfallcommunity.com"
 ALLOWED_STORE_DOMAINS = (DEFAULT_STORE_DOMAIN, "everfall.tebex.io")
@@ -116,6 +119,26 @@ _access_blocked = False
 _last_request = 0.0
 
 
+class RecoverableBrowserError(RuntimeError):
+    """A browser failed before a challenge or access restriction was observed."""
+
+
+def is_recoverable_browser_error(exc: Exception, diagnostics: NavigationDiagnostics) -> bool:
+    if diagnostics.dropped:
+        return False
+    for event in diagnostics.events:
+        if (str(event.get("stage", "")).startswith("challenge_") or event.get("stage") == "clearance_wait_expired"
+                or event.get("status") in (403, 429)
+                or event.get("cfMitigated") == "challenge"):
+            return False
+    message = str(exc).lower()
+    if any(marker in message for marker in ("cloudflare", "turnstile", "challenge", "403", "429")):
+        return False
+    return type(exc).__name__ in ("TimeoutError", "TargetClosedError", "BrowserClosedError") or any(
+        marker in message for marker in ("browser has been closed", "browser crashed", "target closed")
+    )
+
+
 def fetch_page(url: str) -> tuple[int | None, str, str]:
     global _access_blocked, _last_request
     if _access_blocked:
@@ -125,16 +148,23 @@ def fetch_page(url: str) -> tuple[int | None, str, str]:
         time.sleep(delay)
     diagnostics = NavigationDiagnostics()
     try:
-        with diagnostics.capture_solver_logs():
-            page = StealthyFetcher.fetch(
-                url, headless=True, solve_cloudflare=True,
-                network_idle=False, google_search=False, timeout=90000,
-                page_setup=diagnostics.setup, page_action=diagnostics.finish_browser,
-            )
+        if FETCH_MODE == "http-recovery":
+            from scrapling.fetchers import Fetcher
+            page = Fetcher.get(url, impersonate=None, stealthy_headers=False,
+                               headers={"User-Agent": WORKER_USER_AGENT}, retries=0, timeout=30)
+        else:
+            with diagnostics.capture_solver_logs():
+                page = StealthyFetcher.fetch(
+                    url, headless=True, solve_cloudflare=True,
+                    network_idle=False, google_search=False, timeout=90000,
+                    page_setup=diagnostics.setup, page_action=diagnostics.finish_browser,
+                )
     except Exception as exc:
         print("SCRAPLING_DIAGNOSTIC " + json.dumps(diagnostics.report(
-            url, outcome="exception", errorType=type(exc).__name__
+            url, mode=FETCH_MODE, outcome="exception", errorType=type(exc).__name__
         )), flush=True)
+        if FETCH_MODE == "browser" and is_recoverable_browser_error(exc, diagnostics):
+            raise RecoverableBrowserError(type(exc).__name__) from exc
         raise
     finally:
         _last_request = time.monotonic()
@@ -146,7 +176,7 @@ def fetch_page(url: str) -> tuple[int | None, str, str]:
         "cf-browser-verification", "challenge-platform"
     ) if marker.lower() in body.lower()]
     print("SCRAPLING_DIAGNOSTIC " + json.dumps(diagnostics.report(
-        url, outcome="response", status=status, finalUrl=safe_url(final_url),
+        url, mode=FETCH_MODE, outcome="response", status=status, finalUrl=safe_url(final_url),
         challenge=is_cloudflare_challenge(body, status), markers=markers, responseLength=len(body)
     )), flush=True)
     if status in (403, 429) or is_cloudflare_challenge(body, status):
@@ -292,14 +322,15 @@ def post_sync_to_worker(payload: dict[str, Any]) -> tuple[int, str]:
 
 
 def get_runner_metadata() -> tuple[str, str | None]:
+    mode_label = " • HTTP recovery" if FETCH_MODE == "http-recovery" else ""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         runner_os = os.environ.get("RUNNER_OS", "Linux")
         server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
         run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
         run_url = f"{server_url}/{repo}/actions/runs/{run_id}" if repo and run_id else None
-        return f"GitHub Actions ({runner_os}) • Scrapling", run_url
-    return "External Python Runner • Scrapling", None
+        return f"GitHub Actions ({runner_os}) • Scrapling{mode_label}", run_url
+    return f"External Python Runner • Scrapling{mode_label}", None
 
 
 def main() -> int:
@@ -327,6 +358,7 @@ def main() -> int:
     attempts: list[dict[str, Any]] = []
 
     verified_payload: dict[str, Any] | None = None
+    recoverable_failure = False
 
     for store_url in STORE_URLS:
         attempt_started = time.monotonic()
@@ -431,6 +463,8 @@ def main() -> int:
             }
             break
         except Exception as exc:
+            if isinstance(exc, RecoverableBrowserError) and not _access_blocked:
+                recoverable_failure = True
             attempt_ms = int((time.monotonic() - attempt_started) * 1000)
             last_notice = f"Scrapling error on {store_url}: {exc}"
             attempts.append(
@@ -472,6 +506,13 @@ def main() -> int:
     if worker_status < 200 or worker_status >= 300:
         return 1
     if not verified_payload["authoritative"]:
+        if recoverable_failure and not last_challenge and not _access_blocked and FETCH_MODE == "browser":
+            output_path = os.environ.get("GITHUB_OUTPUT")
+            if output_path:
+                with open(output_path, "a", encoding="utf-8") as output:
+                    output.write(f"store_domain={STORE_ORIGIN.removeprefix('https://')}\n")
+            print("Browser transport failed; HTTP recovery may run.", flush=True)
+            return 2
         return 1
     return 0
 

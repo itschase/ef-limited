@@ -83,4 +83,30 @@ jobs:
           USE_MONITOR_STORE_DOMAIN: "true"
           PUBLIC_ORIGIN: https://everfall-limited-watcher.itschase.workers.dev
           WORKER_CRON_URL: https://everfall-limited-watcher.itschase.workers.dev/cron
-        run: python scripts/scrapling_monitor.py
+        id: primary
+        run: |
+          set +e
+          python scripts/scrapling_monitor.py
+          status=$?
+          set -e
+          if [ "$status" -eq 2 ]; then
+            echo "recovery=true" >> "$GITHUB_OUTPUT"
+            echo "Browser transport failed before an access restriction was observed. Running HTTP recovery."
+          else
+            exit "$status"
+          fi
+
+      - name: Recover store check over HTTP
+        if: steps.primary.outputs.recovery == 'true'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          STORE_DOMAIN: ${{ steps.primary.outputs.store_domain }}
+          SCRAPLING_FETCH_MODE: http-recovery
+          PUBLIC_ORIGIN: https://everfall-limited-watcher.itschase.workers.dev
+          WORKER_CRON_URL: https://everfall-limited-watcher.itschase.workers.dev/cron
+        run: |
+          if [ -z "$STORE_DOMAIN" ]; then
+            echo "Recovery requires the original selected domain."
+            exit 1
+          fi
+          python scripts/scrapling_monitor.py

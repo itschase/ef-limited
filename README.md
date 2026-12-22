@@ -411,6 +411,8 @@ This endpoint runs the Worker’s HTTP check. To select the domain for a Scrapli
 
 The external scheduler dispatches the workflow. The website's expected cadence is a presentation and status input, not a control over the external schedule. The Cloudflare minute trigger wakes delivery/role/presence jobs and performs no additional storefront scan. Never use old availability to simulate a real sellout.
 
+If the browser crashes or times out before an access restriction is observed, the workflow makes one plain HTTP recovery attempt using the same selected domain and validation. A challenge, HTTP 403 or rate limit stops recovery. HTTP recovery cannot render JavaScript and may also fail. The workflow reports failure when it cannot verify the category.
+
 ### First-run acceptance checklist
 
 Use a test deployment and a test guild. These are success signals, not instructions to exercise production:

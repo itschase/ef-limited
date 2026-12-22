@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22 - Recover browser transport failures
+
+- Run one plain HTTP recovery step after a browser timeout or crash when no access restriction was observed. Keep the original domain, validation and sync format. Do not recover from challenges or rate limits.
+
 ## 2026-12-22 - Remove duplicate store monitor trigger
 
 - Keep the store workflow available for external and manual dispatches. Remove its independent seven-minute GitHub schedule so the external scheduler controls check frequency.
