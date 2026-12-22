@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-22 - Storefront selection for Scrapling
+
+- Persist the selected storefront in monitor state and expose it to the authenticated scheduled runner. Validate allowed domains and stop checks when the setting cannot be read.
+- Add an administrator switch and retain an explicit per-run workflow override.
+
 ## 2026-12-15 - Pages editor integration
 
 - Restore both lockfiles from the unchanged pre-export manifest, remove planning inputs from public assets and deny development access.
@@ -551,6 +556,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.22.1 | 2026-12-22 | Switch the monitored storefront
+
+Administrators can choose which storefront upcoming checks use.
+
+### Improvements
+
+- Administrators can switch the storefront used for upcoming Scrapling checks directly from Store Monitoring. The page shows the current selection.
 
 ## 2026.12.14.19 | 2026-12-14 | Updated Terms and Privacy Policy
 
