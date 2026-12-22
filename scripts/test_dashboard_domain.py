@@ -29,6 +29,9 @@ class DashboardDomainTests(unittest.TestCase):
             self.assertEqual(monitor.STORE_ORIGIN, "https://everfall.tebex.io")
             self.assertEqual(monitor.STORE_URLS, ["https://everfall.tebex.io/category/limited-cars"])
             self.assertEqual(fetch.call_args.args[0].full_url, monitor.PUBLIC_ORIGIN + "/api/monitor/store-domain")
+            request = fetch.call_args.args[0]
+            self.assertEqual(request.get_header("User-agent"), monitor.WORKER_USER_AGENT)
+            self.assertEqual(request.get_header("X-cron-secret"), monitor.CRON_SECRET)
 
     def test_explicit_override_does_not_fetch_dashboard(self):
         with patch.dict(os.environ, {"USE_MONITOR_STORE_DOMAIN": "true", "STORE_DOMAIN": "everfall.tebex.io"}), \
