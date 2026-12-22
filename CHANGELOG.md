@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22 - Scrapling dashboard request identity
+
+- Use the existing application request identity for dashboard configuration reads so Cloudflare does not reject Python's default client. Report HTTP status when configuration reads fail.
+
 ## 2026-12-22 - Storefront selection for Scrapling
 
 - Persist the selected storefront in monitor state and expose it to the authenticated scheduled runner. Validate allowed domains and stop checks when the setting cannot be read.

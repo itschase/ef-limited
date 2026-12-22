@@ -27,6 +27,7 @@ PUBLIC_ORIGIN = os.environ.get(
 ).rstrip("/")
 WORKER_CRON_URL = os.environ.get("WORKER_CRON_URL", f"{PUBLIC_ORIGIN}/cron")
 CRON_SECRET = os.environ.get("CRON_SECRET", "").strip()
+WORKER_USER_AGENT = "EverfallLimitedWatcher-Scrapling/1.0"
 
 DEFAULT_STORE_DOMAIN = "store.everfallcommunity.com"
 ALLOWED_STORE_DOMAINS = (DEFAULT_STORE_DOMAIN, "everfall.tebex.io")
@@ -51,7 +52,12 @@ def configure_store_domain() -> None:
         return
     request = urllib.request.Request(
         f"{PUBLIC_ORIGIN}/api/monitor/store-domain",
-        headers={"X-Cron-Secret": CRON_SECRET, "Accept": "application/json"},
+        headers={
+            "Authorization": f"Bearer {CRON_SECRET}",
+            "X-Cron-Secret": CRON_SECRET,
+            "Accept": "application/json",
+            "User-Agent": WORKER_USER_AGENT,
+        },
     )
     with urllib.request.urlopen(request, timeout=15) as response:
         payload = json.loads(response.read().decode("utf-8"))
@@ -266,7 +272,7 @@ def post_sync_to_worker(payload: dict[str, Any]) -> tuple[int, str]:
             "Content-Type": "application/json",
             "Authorization": f"Bearer {CRON_SECRET}",
             "X-Cron-Secret": CRON_SECRET,
-            "User-Agent": "EverfallLimitedWatcher-Scrapling/1.0",
+            "User-Agent": WORKER_USER_AGENT,
         },
     )
     for attempt in range(3):
@@ -303,6 +309,9 @@ def main() -> int:
 
     try:
         configure_store_domain()
+    except urllib.error.HTTPError as exc:
+        print(f"Unable to load the dashboard store domain (HTTP {exc.code}); check skipped.", file=sys.stderr)
+        return 1
     except (OSError, ValueError, urllib.error.URLError) as exc:
         print(f"Unable to load the dashboard store domain ({type(exc).__name__}); check skipped.", file=sys.stderr)
         return 1
