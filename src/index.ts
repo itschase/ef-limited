@@ -1,3 +1,4 @@
+import { parseStoreDomain } from "./shared/storeDomain";
 import { authorizationEvent, processSetupMessages } from "./onboarding";
 import { handleInteraction } from "./commands";
 import {
@@ -212,6 +213,11 @@ export default {
           }
         );
       }
+      const requestedDomain = request.headers.get("X-Store-Domain");
+      const storeDomain = parseStoreDomain(requestedDomain);
+      if (requestedDomain !== null && !storeDomain) {
+        return Response.json({ ok: false, error: "X-Store-Domain must be store.everfallcommunity.com or everfall.tebex.io." }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
       if (request.method === "POST") {
         const contentType = request.headers.get("Content-Type") || "";
         if (contentType.includes("application/json")) {
@@ -225,6 +231,9 @@ export default {
             });
           }
           if (body?.verifiedStoreSync === true) {
+            if (requestedDomain !== null) {
+              return Response.json({ ok: false, error: "X-Store-Domain selects a new check and cannot be used with a verified scan upload." }, { status: 400 });
+            }
             if (env.RELEASE_QUEUE) {
               const { observedAt, scanId } = body;
               const now = Date.now();
@@ -255,12 +264,12 @@ export default {
         return acceptStoreScan(env, {
           source: "cron-fetch",
           id: crypto.randomUUID(),
-          result: await fetchStoreScanForQueue(queue.availableIds),
+          result: await fetchStoreScanForQueue(queue.availableIds, storeDomain ?? undefined),
           observedAt: Date.now(),
         });
       }
       try {
-        const result = await runCron(env, origin, "cron-fetch");
+        const result = await runCron(env, origin, "cron-fetch", storeDomain ?? undefined);
         return Response.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         return databaseUnavailableResponse(error, url.pathname);
