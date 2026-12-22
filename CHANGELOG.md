@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22 - Remove duplicate store monitor trigger
+
+- Keep the store workflow available for external and manual dispatches. Remove its independent seven-minute GitHub schedule so the external scheduler controls check frequency.
+
 ## 2026-12-22 - Scrapling dashboard request identity
 
 - Use the existing application request identity for dashboard configuration reads so Cloudflare does not reject Python's default client. Report HTTP status when configuration reads fail.
