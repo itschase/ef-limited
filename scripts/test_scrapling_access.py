@@ -19,6 +19,22 @@ class StoreAccessTests(unittest.TestCase):
         monitor._access_blocked = False
         monitor._last_request = 0
 
+    def test_store_domain_selection(self):
+        self.assertEqual(monitor.resolve_store_origin(None), "https://store.everfallcommunity.com")
+        self.assertEqual(monitor.resolve_store_origin(" Everfall.Tebex.io "), "https://everfall.tebex.io")
+        for value in ("example.com", "https://everfall.tebex.io", "everfall.tebex.io/other"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                monitor.resolve_store_origin(value)
+
+    def test_package_checks_use_selected_domain(self):
+        with patch.object(monitor, "STORE_ORIGIN", "https://everfall.tebex.io"), \
+             patch.object(monitor, "fetch_page", return_value=(404, "", "")) as fetch:
+            listing = monitor.parse_package_details("123")
+            self.assertEqual(listing["url"], "https://everfall.tebex.io/package/123")
+            fetch.assert_called_with("https://everfall.tebex.io/package/123")
+            self.assertTrue(monitor.verify_sold_out("456"))
+            fetch.assert_called_with("https://everfall.tebex.io/package/456")
+
     def test_challenge_stops_further_requests(self):
         page = types.SimpleNamespace(status=403, html_content="Just a moment...", url="https://example.com")
         with patch.object(monitor.StealthyFetcher, "fetch", return_value=page) as fetch:
