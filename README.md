@@ -403,7 +403,9 @@ For a local-only build, use `npm run dev`; for a Cloudflare dry run, use `npm ru
 
 The [Scrapling workflow](.github/workflows/store-monitor.yml) shows the Python/Chromium dependencies and how it supplies the Worker URL and matching `CRON_SECRET`. For a fork, point its runner at your own origin rather than the checked-in production URL. Start with one manual run in the test environment. Verify the monitor result, the last successful check, and a listing in the archive before enabling recurring checks. Keep only one authoritative runner per environment.
 
-The scheduled Workflow can be delayed even when its cron is configured. The website's expected cadence is a presentation and status input, not a control over GitHub's schedule. The Cloudflare minute trigger wakes delivery/role/presence jobs and performs no additional storefront scan. Never use old availability to simulate a real sellout.
+The runner defaults to `store.everfallcommunity.com`. To change the domain for scheduled and default manual checks, set the GitHub repository Actions variable `EVERFALL_STORE_DOMAIN` to `everfall.tebex.io` or `store.everfallcommunity.com`. In **Actions → Scheduled Store Monitor (Scrapling) → Run workflow**, choose a domain to override the repository setting for that run only. Category, package-detail and sold-out checks all use the selected domain. The runner does not switch domains automatically after a block.
+
+ The website's expected cadence is a presentation and status input, not a control over GitHub's schedule. The Cloudflare minute trigger wakes delivery/role/presence jobs and performs no additional storefront scan. Never use old availability to simulate a real sellout.
 
 ### First-run acceptance checklist
 

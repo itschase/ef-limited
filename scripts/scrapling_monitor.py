@@ -28,10 +28,20 @@ PUBLIC_ORIGIN = os.environ.get(
 WORKER_CRON_URL = os.environ.get("WORKER_CRON_URL", f"{PUBLIC_ORIGIN}/cron")
 CRON_SECRET = os.environ.get("CRON_SECRET", "").strip()
 
-STORE_URLS = [
-    "https://store.everfallcommunity.com/category/limited-cars",
-    "https://everfall.tebex.io/category/limited-cars",
-]
+DEFAULT_STORE_DOMAIN = "store.everfallcommunity.com"
+ALLOWED_STORE_DOMAINS = (DEFAULT_STORE_DOMAIN, "everfall.tebex.io")
+
+
+def resolve_store_origin(domain: str | None) -> str:
+    selected = (domain or DEFAULT_STORE_DOMAIN).strip().lower() or DEFAULT_STORE_DOMAIN
+    if selected not in ALLOWED_STORE_DOMAINS:
+        raise ValueError("STORE_DOMAIN must be store.everfallcommunity.com or everfall.tebex.io")
+    return f"https://{selected}"
+
+
+STORE_ORIGIN = resolve_store_origin(os.environ.get("STORE_DOMAIN"))
+STORE_URLS = [f"{STORE_ORIGIN}/category/limited-cars"]
+
 
 def extract_html(page: Any) -> str:
     for attr in ("html_content", "text"):
@@ -120,7 +130,7 @@ def fetch_page(url: str) -> tuple[int | None, str, str]:
 
 
 def parse_package_details(pkg_id: str) -> dict[str, Any]:
-    url = f"https://store.everfallcommunity.com/package/{pkg_id}"
+    url = f"{STORE_ORIGIN}/package/{pkg_id}"
     fallback = {
         "id": pkg_id,
         "name": f"Limited Vehicle #{pkg_id}",
@@ -211,7 +221,7 @@ def get_currently_available_ids() -> list[str]:
 
 
 def verify_sold_out(pkg_id: str) -> bool:
-    url = f"https://store.everfallcommunity.com/package/{pkg_id}"
+    url = f"{STORE_ORIGIN}/package/{pkg_id}"
     try:
         status_code, pkg_html, _ = fetch_page(url)
         if status_code in (404, 410):
@@ -272,6 +282,7 @@ def main() -> int:
         print("CRON_SECRET is not set; skipping Scrapling store sync.")
         return 0
 
+    print(f"Scrapling store domain: {STORE_ORIGIN}", flush=True)
     started = time.monotonic()
     last_http_status: int | None = None
     last_challenge = False

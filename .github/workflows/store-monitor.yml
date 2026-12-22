@@ -4,6 +4,16 @@ on:
   schedule:
     - cron: "*/7 * * * *"
   workflow_dispatch:
+    inputs:
+      store_domain:
+        description: Storefront domain for this run
+        required: true
+        type: choice
+        default: repository-default
+        options:
+          - repository-default
+          - store.everfallcommunity.com
+          - everfall.tebex.io
 
 concurrency:
   group: scrapling-store-monitor
@@ -65,6 +75,7 @@ jobs:
         if: steps.config.outputs.enabled == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          STORE_DOMAIN: ${{ inputs.store_domain != '' && inputs.store_domain != 'repository-default' && inputs.store_domain || vars.EVERFALL_STORE_DOMAIN || 'store.everfallcommunity.com' }}
           PUBLIC_ORIGIN: https://everfall-limited-watcher.itschase.workers.dev
           WORKER_CRON_URL: https://everfall-limited-watcher.itschase.workers.dev/cron
         run: python scripts/scrapling_monitor.py
