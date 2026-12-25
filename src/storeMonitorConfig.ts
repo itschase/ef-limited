@@ -33,13 +33,13 @@ export async function setWindowsStoreScanEnabled(env: unknown, enabled: boolean)
   return enabled;
 }
 
-export async function claimWindowsStoreScan(env: unknown, now = Date.now()): Promise<boolean> {
+export async function claimWindowsStoreScan(env: unknown, manual = false, now = Date.now()): Promise<boolean> {
   const db = getD1Database(env);
   if (!db) throw new Error("Store monitor storage is unavailable.");
   const result = await db.prepare(`
     INSERT INTO monitor_state (key, updated_at, value_json) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at, value_json = excluded.value_json
     WHERE monitor_state.updated_at <= ?
-  `).bind(WINDOWS_LAST_ACCEPTED_KEY, now, JSON.stringify(now), now - 5 * 60_000).run();
+  `).bind(WINDOWS_LAST_ACCEPTED_KEY, now, JSON.stringify(now), now - (manual ? 60_000 : 5 * 60_000)).run();
   return Number(result.meta?.changes ?? 0) === 1;
 }

@@ -592,7 +592,8 @@ export async function handleApiRequest(
       const domain = await getScraplingStoreDomain(env);
       const targetUrl = typeof body.targetUrl === "string" ? new URL(body.targetUrl) : null;
       if (!targetUrl || targetUrl.protocol !== "https:" || targetUrl.hostname !== domain) return json({ ok: false, error: "Scan domain no longer matches the selected store." }, 409);
-      if (!(await claimWindowsStoreScan(env))) return json({ ok: false, error: "A Windows app check was accepted in the last five minutes." }, 429);
+      const manual = body.manual === true;
+      if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
       const normalized = normalizeExternalStoreScan(body as unknown as Parameters<typeof normalizeExternalStoreScan>[0]);
       const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
         id: typeof body.scanId === "string" && /^[a-f0-9-]{36}$/.test(body.scanId) ? body.scanId : crypto.randomUUID(),

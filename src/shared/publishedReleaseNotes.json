@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.25.1",
+    "title": "Manual store checks in the Windows app",
+    "summary": "The Windows app now has a dedicated store monitoring panel.",
+    "date": "2026-12-25",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Turn checks on or off and choose **Check store now** from the Store checks box. The app shows the result in the same box and uses the selected storefront."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.22.2",
     "title": "Optional store checks from Windows",
     "summary": "EF Limited Presence can check the selected public storefront while it is running and report results to the Watcher.",

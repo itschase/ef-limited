@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25 - Manual Windows store checks and a dedicated app panel
+
+- Add a dedicated Store checks card to the EF Limited Presence overview with separate on/off and Check store now controls. A manual request runs through the signed Worker endpoint, uses the selected public storefront, and reports challenge, partial, rate-limit, or verified status.
+- Preserve the first-run opt-in across app upgrades so the follow-up layout release does not repeat onboarding for users who already answered.
+
 ## 2026-12-22 - Optional store checks from EF Limited Presence
 
 - Add a per-PC Windows app monitor that checks the selected public storefront at five-minute intervals and reports through the existing authenticated Worker release queue. The one-time first-launch prompt defaults to off when dismissed; the tray menu can change the choice later.
@@ -574,6 +579,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.25.1 | 2026-12-25 | Manual store checks in the Windows app
+
+The Windows app now has a dedicated store monitoring panel.
+
+### Improvements
+
+- Turn checks on or off and choose **Check store now** from the Store checks box. The app shows the result in the same box and uses the selected storefront.
 
 ## 2026.12.22.2 | 2026-12-22 | Optional store checks from Windows
 

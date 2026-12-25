@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks } from "./watcher-activity.mjs";
+import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl } from "./watcher-activity.mjs";
 
 async function readPersonalLayout() {
   const folder = process.env.EF_PRESENCE_STATE_DIR;
@@ -224,9 +224,10 @@ async function main() {
   });
   personal.setEnabled(process.env.EF_PRESENCE_PERSONAL === "1");
   const storeController = new AbortController();
+  const storeChecks = createStoreCheckControl(storeController.signal);
   controller.signal.addEventListener("abort", () => storeController.abort(), { once: true });
   if (key && process.env.EF_PRESENCE_STORE_MONITOR === "1") {
-    runWindowsStoreChecks(storeController.signal, key, data => report("store-scan", data)).catch(() =>
+    runWindowsStoreChecks(storeController.signal, key, data => report("store-scan", data), fetch, storeChecks).catch(() =>
       report("store-scan", { state: "network-error", message: "Store checks stopped unexpectedly." }));
   }
   if (commands) {
@@ -236,6 +237,7 @@ async function main() {
         if (id) personal.check(id);
         if (line === "PERSONAL_ACTIVITY on") personal.setEnabled(true);
         if (line === "PERSONAL_ACTIVITY off") personal.setEnabled(false);
+        if (line === "STORE_CHECK_NOW") storeChecks.request();
       } } finally { controller.abort(); }
     })().catch(() => {});
   }
