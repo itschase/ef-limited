@@ -1,4 +1,4 @@
-import { claimWindowsStoreScan, getScraplingStoreDomain, getWindowsStoreScanEnabled, setScraplingStoreDomain, setWindowsStoreScanEnabled } from "./storeMonitorConfig";
+import { claimWindowsStoreScan, getScraplingStoreDomain, setScraplingStoreDomain } from "./storeMonitorConfig";
 import { parseStoreDomain } from "./shared/storeDomain";
 import { handleCommandReply } from "./commandReply";
 import type { ReplyId } from "./shared/commandReplies";
@@ -579,11 +579,10 @@ export async function handleApiRequest(
     if (!authorized) return json({ ok: false, error: "Unauthorized." }, 401);
     if (method === "GET") {
       try {
-        return json({ enabled: await getWindowsStoreScanEnabled(env), domain: await getScraplingStoreDomain(env) });
+        return json({ enabled: true, domain: await getScraplingStoreDomain(env) });
       } catch { return json({ ok: false, error: "Store monitoring is temporarily unavailable." }, 503); }
     }
     try {
-      if (!(await getWindowsStoreScanEnabled(env))) return json({ ok: false, error: "Windows app scans are disabled by the store monitor administrator." }, 403);
       if (!getD1Database(env)) return json({ ok: false, error: "Store monitoring is temporarily unavailable." }, 503);
       const size = Number(request.headers.get("Content-Length") || 0);
       if (size > 1_000_000) return json({ ok: false, error: "Store scan is too large." }, 413);
@@ -2805,18 +2804,6 @@ export async function handleApiRequest(
     const domain = typeof body?.domain === "string" ? parseStoreDomain(body.domain) : null;
     if (!domain) return json({ error: "Select a supported storefront domain." }, 400);
     return json({ domain: await setScraplingStoreDomain(env, domain) });
-  }
-
-  if (url.pathname === "/api/admin/monitor/windows-store-scan" && (method === "GET" || method === "POST")) {
-    if (!user?.isAdmin) return json({ error: "Administrator required." }, 403);
-    try {
-      if (method === "GET") return json({ enabled: await getWindowsStoreScanEnabled(env) });
-      let body: { enabled?: unknown };
-      try { body = await request.json() as { enabled?: unknown }; }
-      catch { return json({ error: "Invalid JSON payload." }, 400); }
-      if (typeof body.enabled !== "boolean") return json({ error: "enabled must be true or false." }, 400);
-      return json({ enabled: await setWindowsStoreScanEnabled(env, body.enabled) });
-    } catch { return json({ error: "Windows app store setting is unavailable." }, 503); }
   }
 
     // 9. Read-Only Manual Store Scan (never publishes Discord alerts)

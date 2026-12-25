@@ -2,7 +2,6 @@ import { getD1Database, getMonitorStateValue, setMonitorStateValue } from "./d1"
 import { DEFAULT_STORE_DOMAIN, parseStoreDomain, type StoreDomain } from "./shared/storeDomain";
 
 const KEY = "monitor:scrapling_store_domain";
-const WINDOWS_ENABLED_KEY = "monitor:windows_store_scan_enabled";
 const WINDOWS_LAST_ACCEPTED_KEY = "monitor:windows_store_scan_last_accepted";
 
 export async function getScraplingStoreDomain(env: unknown): Promise<StoreDomain> {
@@ -18,19 +17,6 @@ export async function setScraplingStoreDomain(env: unknown, domain: StoreDomain)
   if (!parseStoreDomain(domain)) throw new Error("Invalid store domain.");
   await setMonitorStateValue(db, KEY, domain);
   return domain;
-}
-
-export async function getWindowsStoreScanEnabled(env: unknown): Promise<boolean> {
-  const db = getD1Database(env);
-  if (!db) throw new Error("Store monitor storage is unavailable.");
-  return (await getMonitorStateValue<boolean>(db, WINDOWS_ENABLED_KEY)) === true;
-}
-
-export async function setWindowsStoreScanEnabled(env: unknown, enabled: boolean): Promise<boolean> {
-  const db = getD1Database(env);
-  if (!db) throw new Error("Store monitor storage is unavailable.");
-  await setMonitorStateValue(db, WINDOWS_ENABLED_KEY, enabled);
-  return enabled;
 }
 
 export async function claimWindowsStoreScan(env: unknown, manual = false, now = Date.now()): Promise<boolean> {

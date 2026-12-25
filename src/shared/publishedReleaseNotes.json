@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.25.2",
+    "title": "Store checks are ready when you opt in",
+    "summary": "Turn store checks on in EF Limited Presence and it will start checking right away. There is no second administrator switch.",
+    "date": "2026-12-25",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "The app's own opt-in is the only enable switch. It uses the selected storefront and runs checks every five minutes while open."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.25.1",
     "title": "Manual store checks in the Windows app",
     "summary": "The Windows app now has a dedicated store monitoring panel.",
@@ -8,7 +21,8 @@
     "highlights": [],
     "additions": [],
     "improvements": [
-      "Turn checks on or off and choose **Check store now** from the Store checks box. The app shows the result in the same box and uses the selected storefront."
+      "Turn checks on or off and choose **Check store now** from the Store checks box. The app shows the result in the same box and uses the selected storefront.",
+      "The app's opt-in is the only enable switch; no separate administrator approval is needed."
     ],
     "fixes": []
   },
@@ -21,7 +35,7 @@
     "highlights": [],
     "additions": [],
     "improvements": [
-      "The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu; an administrator must also allow Windows app checks in Store Monitoring.",
+      "The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu.",
       "Store challenges and incomplete checks are reported as blocked and preserve the last verified history."
     ],
     "fixes": []

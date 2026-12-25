@@ -9,7 +9,7 @@ Move the automated Everfall store check from the repeatedly challenged hosted Sc
 - On the first launch of the updated app, show a one-time Windows prompt explaining that the app can check the selected store every five minutes while EF Limited Presence is running, and send the scan result to Everfall Limited Watcher.
 - Ask: “Turn on store checks on this PC?” Buttons: **Turn on** and **Not now**. Turn on enables the local preference and opens/shows the monitoring status in the app. Not now leaves it off. Do not repeat this prompt after either answer; the user can change the preference later from Settings and the tray menu.
 - Add a clear Settings/tray switch, a last-check time, and a human-readable result (verified, Cloudflare challenge, blocked/HTTP status, or network error). Include “Check now”. A scan failure must not be displayed as a successful check.
-- Keep monitoring off on fresh installs and upgraded installs until the user opts in. The Worker also has an admin-controlled acceptance switch, initially off. Explain if either switch is off.
+- Keep monitoring off on fresh installs and upgraded installs until the user opts in. The app's local choice is the only enable switch; the Worker validates the paired app key, selected domain, payload, and request interval.
 - Domain is read from the existing admin-selected Scrapling store domain (`store.everfallcommunity.com` or `everfall.tebex.io`). The Windows app does not silently choose or override it.
 
 ## Scan flow
@@ -24,7 +24,7 @@ Move the automated Everfall store check from the repeatedly challenged hosted Sc
 ## Access and limits
 
 - Use the app's existing paired HMAC key with a path-specific signature. Do not expose `CRON_SECRET` or the Discord bot token to the scan endpoint.
-- Both app opt-in and Worker acceptance are required. Add a restricted admin switch in Store Monitoring, default off, so other paired app installs do not begin reporting without an operator action.
+- App opt-in is required. The Worker enforces signed authentication, selected-domain validation, and a five-minute scheduled acceptance limit with a shorter manual-check limit.
 - No Turnstile solver, stealth/fingerprint spoofing, proxy rotation, cookie/profile copying, or Cloudflare challenge bypass. Running from a user's PC may help when the normal store page is accessible there, but it cannot guarantee access or prevent a 403. Surface that outcome clearly and keep prior verified history.
 - Use the selected public category and package pages; do not call Tebex private APIs or require storefront-owner access.
 

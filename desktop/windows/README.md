@@ -11,7 +11,7 @@ EF Limited Presence can show verified limited drops on your personal Discord pro
 
 ## Store checks on this PC
 
-On first launch of the updated app, choose whether this PC should check the selected public store every five minutes while EF Limited Presence is open. The Overview has a dedicated **Store checks** box with separate on/off and **Check store now** controls. The tray menu has the same options. An administrator must also enable **Windows app store checks** on the Watcher website's Store Monitoring page. Scans use the selected domain and report through the existing Worker store history and release queue. The app does not use private Tebex APIs or browser cookies. A Cloudflare challenge, HTTP error, or incomplete package response is reported as blocked and does not replace verified history. Local PC scans can still be challenged.
+On first launch of the updated app, choose whether this PC should check the selected public store every five minutes while EF Limited Presence is open. The Overview has a dedicated **Store checks** box with separate on/off and **Check store now** controls. The tray menu has the same options. Scans use the domain selected on the Watcher website's Store Monitoring page and report through the existing Worker store history and release queue. The app does not use private Tebex APIs or browser cookies. A Cloudflare challenge, HTTP error, or incomplete package response is reported as blocked and does not replace verified history. Local PC scans can still be challenged.
 
 ## Personal Discord drop activity
 

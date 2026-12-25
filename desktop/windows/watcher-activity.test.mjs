@@ -35,7 +35,7 @@ test("Windows store scan records a challenge as non-authoritative", async () => 
   assert.equal(result.payload.cloudflareChallenge, true);
 });
 
-test("Windows store scan stays disabled until the Worker administrator enables it", async () => {
+test("Windows store scan does not fetch when local monitoring is off", async () => {
   const result = await scanWindowsStore("a".repeat(64), { enabled: false, domain: "store.everfallcommunity.com" }, async () => {
     throw new Error("must not fetch while disabled");
   });
