@@ -1,11 +1,11 @@
-const path = "/api/bot/discord-activity";
-type RelayMethod = "GET" | "HEAD";
+type RelayMethod = "GET" | "HEAD" | "POST";
 
 export async function authorizePresenceRelay(
   header: string | null,
   method: RelayMethod,
   env: { GATEWAY_TOKEN?: string; GATEWAY_TOKEN_PREVIOUS?: string; EF_PRESENCE_RELAY_KEY?: string; EF_PRESENCE_RELAY_PREVIOUS_KEY?: string; EF_PRESENCE_RELAY_LEGACY?: string; DISCORD_BOT_TOKEN?: string },
   now = Date.now(),
+  path = "/api/bot/discord-activity",
 ) {
   if (!header || header.length > 100) return false;
   const match = /^(PresenceRelayV2|PresenceRelay) (\d{10})\.([0-9a-f]{64})$/.exec(header);

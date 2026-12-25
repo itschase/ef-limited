@@ -6,6 +6,7 @@ import type { DeliveryLogEntry, ListingItem, MonitorLogEntry, MonitorLogSource }
 
 const sourceNames: Record<MonitorLogSource, string> = {
   scrapling: "Scrapling",
+  "windows-app": "Windows app",
   "cron-fetch": "HTTP Cron",
   scheduled: "Scheduled",
   manual: "Manual Scan",

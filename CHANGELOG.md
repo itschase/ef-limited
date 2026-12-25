@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-22 - Optional store checks from EF Limited Presence
+
+- Add a per-PC Windows app monitor that checks the selected public storefront at five-minute intervals and reports through the existing authenticated Worker release queue. The one-time first-launch prompt defaults to off when dismissed; the tray menu can change the choice later.
+- Add an administrator-controlled acceptance switch, signed config and upload routes, and a server-side five-minute acceptance limit. Storefront challenges and incomplete scans remain non-authoritative and preserve verified history.
+- Keep the Scrapling version unchanged. Document local opt-in, status reporting, and the limits of Cloudflare challenge handling.
+
 ## 2026-12-22 - Recover browser transport failures
 
 - Run one plain HTTP recovery step after a browser timeout or crash when no access restriction was observed. Keep the original domain, validation and sync format. Do not recover from challenges or rate limits.
@@ -568,6 +574,15 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.22.2 | 2026-12-22 | Optional store checks from Windows
+
+EF Limited Presence can check the selected public storefront while it is running and report results to the Watcher.
+
+### Improvements
+
+- The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu; an administrator must also allow Windows app checks in Store Monitoring.
+- Store challenges and incomplete checks are reported as blocked and preserve the last verified history.
 
 ## 2026.12.22.1 | 2026-12-22 | Switch the monitored storefront
 
