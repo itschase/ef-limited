@@ -10,16 +10,16 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.13.0")]
-[assembly: AssemblyFileVersion("1.3.13.0")]
+[assembly: AssemblyVersion("1.3.14.0")]
+[assembly: AssemblyFileVersion("1.3.14.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
     const uint Tray=0x8051, Event=0x8052, Close=0x10, Destroy=2, Paint=15, Command=0x111, Draw=0x2B, Size=5;
-    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319;
+    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319, MainStoreToggle=320, MainStoreCheck=321;
     const int ChromeHeight=41;
     const int Chrome=0x151311, Accent=0x9DDE9E, Bg=0x0B0909, Card=0x1B1818, Edge=0x2A2727, Ink=0xFAFAFA, Muted=0xAAA1A1, Green=0xACEF86, Amber=0x47E0FD;
-    static IntPtr hwnd, icon, smallIcon, small, body, title, strong, settings, faceBg, personalToggleButton, personalCheckButton, updateButton, chromeMinimizeButton, chromeCloseButton;
+    static IntPtr hwnd, icon, smallIcon, small, body, title, strong, settings, faceBg, personalToggleButton, personalCheckButton, storeToggleButton, storeCheckButton, updateButton, chromeMinimizeButton, chromeCloseButton;
     static int scale=96;
     static uint taskbar;
     static volatile bool exiting;
@@ -32,6 +32,8 @@ internal static class TrayApp {
     static readonly string PairFile=Path.Combine(Data,"presence-pairing.dpapi");
     static bool personalPresenceEnabled;
     static bool windowsStoreMonitorEnabled;
+    static bool storeRelayPaired;
+    static bool storeCheckPending;
     static string windowsStoreStatus="Off";
     static readonly string LegacyFile=Path.Combine(Data,"bot-token.dpapi");
     static readonly Handler Callback=Dispatch;
@@ -95,7 +97,7 @@ internal static class TrayApp {
             cursor=LoadCursor(IntPtr.Zero,new IntPtr(32512)),background=faceBg,name=Class,smallIcon=smallIcon};
         if(RegisterClassEx(ref wc)==0)return 2;
         const uint style=0x00CA0000;
-        int w=S(536), h=S(624+ChromeHeight);
+        int w=S(536), h=S(710+ChromeHeight);
         hwnd=CreateWindowEx(0,Class,"EF Limited Presence",style,Math.Max(0,(GetSystemMetrics(0)-w)/2),Math.Max(0,(GetSystemMetrics(1)-h)/2),
             w,h,IntPtr.Zero,IntPtr.Zero,instance,IntPtr.Zero);
         if(hwnd==IntPtr.Zero)return 3;
@@ -104,15 +106,17 @@ internal static class TrayApp {
         SendMessage(hwnd,0x80,new IntPtr(1),icon);
         int dark=1; try{DwmSetWindowAttribute(hwnd,20,ref dark,4);}catch{}
         if(!testing) Notify(0);
-        if(!testing){personalPresenceEnabled=ReadPersonalPresence(Data);windowsStoreMonitorEnabled=ReadWindowsStoreMonitor(Data);}
+        if(!testing){personalPresenceEnabled=ReadPersonalPresence(Data);windowsStoreMonitorEnabled=ReadWindowsStoreMonitor(Data);if(windowsStoreMonitorEnabled)windowsStoreStatus="Waiting for first check";}
         history=new PresenceHistory(Path.Combine(Data,testing?"self-test-history.txt":"presence-history.txt"));
         settings=Button("Settings",Setup,396,36,116);
         Button("Activity editor",EditPersonal,362,283,136);
         personalToggleButton=Button(PersonalToggleLabel(),MainPersonalToggle,38,326,206);
         personalCheckButton=Button("Check now",MainPersonalCheck,362,326,136);
-        updateButton=Button("Check for updates",MainUpdate,338,433,160);
-        Button("View history",HistoryView,24,572,124);
-        Button("Hide to tray",Hide,380,572,132);
+        storeToggleButton=Button(StoreMonitorLabel(),MainStoreToggle,38,450,206);
+        storeCheckButton=Button("Check store now",MainStoreCheck,362,450,136);
+        updateButton=Button("Check for updates",MainUpdate,338,525,160);
+        Button("View history",HistoryView,24,666,124);
+        Button("Hide to tray",Hide,380,666,132);
         chromeMinimizeButton=Button("Minimize",ChromeMinimize,446,5,38,true);
         chromeCloseButton=Button("Close window",ChromeClose,489,5,39,true);
         RefreshMainControls();
@@ -150,11 +154,15 @@ internal static class TrayApp {
     }
     static void SetConnection(string text,bool good){connection=text;active=good;if(!testing)Notify(1);Redraw();}
     static string PersonalToggleLabel(){return personalPresenceEnabled?"Personal activity: On":"Personal activity: Off";}
+    static string StoreMonitorLabel(){return windowsStoreMonitorEnabled?"Store checks: On":"Store checks: Off";}
     static void RefreshMainControls(){
         if(personalToggleButton!=IntPtr.Zero){
             SetWindowText(personalToggleButton,PersonalToggleLabel());
             EnableWindow(personalToggleButton,!applyingUpdate&&personalCheckResult==null);
             EnableWindow(personalCheckButton,personalPresenceEnabled&&!applyingUpdate&&personalCheckResult==null);
+            SetWindowText(storeToggleButton,StoreMonitorLabel());
+            EnableWindow(storeToggleButton,!applyingUpdate);
+            EnableWindow(storeCheckButton,windowsStoreMonitorEnabled&&storeRelayPaired&&!applyingUpdate&&relay!=null&&!storeCheckPending);
             EnableWindow(updateButton,!applyingUpdate&&!checkingUpdates);
         }
         Redraw();
@@ -178,6 +186,7 @@ internal static class TrayApp {
         AppendMenu(menu,CanRestart()?0u:1u,(UIntPtr)Restart,"Restart relay");
         AppendMenu(menu,personalPresenceEnabled?0x8u:0u,(UIntPtr)PersonalPresence,"Personal Discord drop activity");
         AppendMenu(menu,windowsStoreMonitorEnabled?0x8u:0u,(UIntPtr)WindowsStoreMonitor,"Store checks on this PC (5 min)");
+        AppendMenu(menu,windowsStoreMonitorEnabled&&storeRelayPaired&&relay!=null&&!storeCheckPending?0u:1u,(UIntPtr)MainStoreCheck,"Check store now");
         AppendMenu(menu,personalPresenceEnabled&&personalCheckResult==null?0u:1u,(UIntPtr)CheckPersonal,"Check personal drop activity now");
         AppendMenu(menu,checkingUpdates?1u:0u,(UIntPtr)CheckUpdate,"Check for Windows updates");
         if(stagedUpdate!=null) {
@@ -206,6 +215,8 @@ internal static class TrayApp {
             case MainPersonalToggle:TogglePersonalPresence(hwnd);break;
             case MainPersonalCheck:RequestPersonalCheck(message=>{personalActivityState=message;RefreshMainControls();});break;
             case PersonalPresence:TogglePersonalPresence(hwnd);break;
+            case MainStoreToggle:ToggleWindowsStoreMonitor(hwnd);break;
+            case MainStoreCheck:RequestStoreCheckNow();break;
             case WindowsStoreMonitor:ToggleWindowsStoreMonitor(hwnd);break;
             case CheckPersonal:
                 Show();RequestPersonalCheck(result=>{personalActivityState=result;RefreshMainControls();});
@@ -279,20 +290,22 @@ internal static class TrayApp {
         MiniMetric(dc,"Website read",website,24);MiniMetric(dc,"Store check",checkedAt,190);MiniMetric(dc,"Bot activity sent",sent,356);
         var personalCard=R(24,275,488,127);Fill(dc,personalCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref personalCard,b));
         Text(dc,"Personal Discord activity",R(38,285,316,26),strong,Ink);
-        Text(dc,"Store checks: "+windowsStoreStatus,R(38,311,452,20),small,Muted);
         string personalStatus=!personalPresenceEnabled?"Off. Your Discord custom status is unchanged.":
             (personalCheckResult!=null?"Checking stock and Discord...":personalActivityState);
         Text(dc,personalStatus,R(38,365,452,34),small,Muted,0x2810);
-        var updateCard=R(24,418,488,75);Fill(dc,updateCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref updateCard,b));
-        Text(dc,"Windows updates",R(38,425,284,27),strong,Ink);
-        Text(dc,String.IsNullOrEmpty(updateState)?"Automatic checks at launch.":updateState,R(38,453,288,37),small,Muted,0x2810);
-        Text(dc,"Recent history",R(24,503,488,23),small,Muted);
+        var storeCard=R(24,410,488,92);Fill(dc,storeCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref storeCard,b));
+        Text(dc,"Store checks",R(38,416,300,25),strong,Ink);
+        Text(dc,windowsStoreStatus,R(38,442,452,18),small,Muted);
+        var updateCard=R(24,510,488,70);Fill(dc,updateCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref updateCard,b));
+        Text(dc,"Windows updates",R(38,516,284,27),strong,Ink);
+        Text(dc,String.IsNullOrEmpty(updateState)?"Automatic checks at launch.":updateState,R(38,544,288,28),small,Muted,0x2810);
+        Text(dc,"Recent history",R(24,588,488,23),small,Muted);
         var recent=history==null?new PresenceHistory.Entry[0]:history.Recent();
-        if(recent.Length==0)Text(dc,"No connection or activity changes yet.",R(24,526,488,20),body,Muted);
+        if(recent.Length==0)Text(dc,"No connection or activity changes yet.",R(24,610,488,20),body,Muted);
         for(int i=0;i<Math.Min(recent.Length,2);i++) {
             var item=recent[i];
-            Text(dc,Clock(item.Time),R(24,526+i*20,174,20),small,Muted);
-            Text(dc,item.Label,R(204,526+i*20,300,20),body,Ink);
+            Text(dc,Clock(item.Time),R(24,610+i*20,174,20),small,Muted);
+            Text(dc,item.Label,R(204,610+i*20,300,20),body,Ink);
         }
 
     }
@@ -505,10 +518,12 @@ internal static class TrayApp {
         catch { return false; }
     }
     static void OfferWindowsStoreMonitor() {
-        string marker=Path.Combine(Data,"windows-store-monitor-prompt-1.3.13.seen");
+        string marker=Path.Combine(Data,"windows-store-monitor-prompt.seen");
+        string priorMarker=Path.Combine(Data,"windows-store-monitor-prompt-1.3.13.seen");
         try {
             if(File.Exists(marker))return;
             Directory.CreateDirectory(Data);
+            if(File.Exists(priorMarker)){File.WriteAllText(marker,"shown");return;}
             File.WriteAllText(marker,"shown");
             pairingDialog=true;
             try {
@@ -532,7 +547,7 @@ internal static class TrayApp {
             File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),next?"on":"off");
             windowsStoreMonitorEnabled=next;
             windowsStoreStatus=next?"Checking selected store":"Off";
-            if(relay!=null)StartRelay();
+            if(relay!=null||next)StartRelay();
             RefreshMainControls();
         } catch { MessageBox(owner,"The setting could not be saved.","EF Limited Presence",0x30); }
     }
@@ -576,6 +591,15 @@ internal static class TrayApp {
             }),null,23000,Timeout.Infinite);
         } catch {FinishPersonalCheck("The relay could not start the check. Try Restart relay.");}
     }
+    static void RequestStoreCheckNow() {
+        if(!windowsStoreMonitorEnabled||!storeRelayPaired||relay==null||applyingUpdate||exiting||storeCheckPending)return;
+        try {
+            relay.RequestStoreCheckNow();
+            storeCheckPending=true;
+            windowsStoreStatus="Starting manual store check…";
+            RefreshMainControls();
+        } catch { windowsStoreStatus="Could not start manual check. Restart the relay and try again.";RefreshMainControls(); }
+    }
     static void StartRelay(bool operatorRequested=true) {
         if(testing||exiting||applyingUpdate)return;
         CancelRestart();
@@ -585,6 +609,7 @@ internal static class TrayApp {
         RefreshMainControls();
         if(relay!=null){relay.Dispose();relay=null;}
         bool paired=File.Exists(PairFile);
+        storeRelayPaired=paired;
         needsSetup=PairingDialog.NeedsSetup(PairFile,LegacyFile);
         SetWindowText(settings, needsSetup?"Finish setup":"Settings");
         InvalidateRect(settings,IntPtr.Zero,false);
@@ -659,7 +684,9 @@ internal static class TrayApp {
                 break;
             case "store-scan":
                 windowsStoreStatus=Clock(Get(d,"at"))+" · "+(Get(d,"message") as string ?? "Store check status updated.");
-                Redraw();break;
+                storeCheckPending=(Get(d,"state") as string)=="checking";
+                RefreshMainControls();
+                break;
             case "sent":
                 var a=Get(d,"activity") as Dictionary<string,object>;
                 activity=a!=null?(Get(a,"name") as string??"Activity unavailable"):(read?"No activity published":"Waiting for the website");

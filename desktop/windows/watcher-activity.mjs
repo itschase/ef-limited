@@ -104,10 +104,27 @@ export async function scanWindowsStore(secret, config, fetcher = fetch, now = Da
   return { state: "verified", message: `Verified ${listings.length} store listing${listings.length === 1 ? "" : "s"}.`, payload };
 }
 
-export async function runWindowsStoreChecks(signal, secret, report, fetcher = fetch) {
-  let nextCheckAt = Date.now();
+export function createStoreCheckControl(signal) {
+  let pending = false, wake = null;
+  return {
+    request() { if (signal.aborted) return false; pending = true; wake?.(); return true; },
+    take() { const result = pending; pending = false; return result; },
+    wait(ms) {
+      return new Promise(resolve => {
+        if (pending || signal.aborted) return resolve(pending);
+        const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); wake = null; resolve(pending); };
+        const abort = () => finish();
+        const timer = setTimeout(finish, ms);
+        signal.addEventListener("abort", abort, { once: true });
+        wake = finish;
+      });
+    },
+  };
+}
+
+export async function runWindowsStoreChecks(signal, secret, report, fetcher = fetch, controls = createStoreCheckControl(signal)) {
   while (!signal.aborted) {
-    nextCheckAt = Math.max(nextCheckAt, Date.now());
+    const manual = controls.take();
     try {
       const configResponse = await fetchWindowsStoreRequest(secret, "GET", "/api/bot/windows-store-scan", fetcher);
       if (!configResponse.ok) throw new Error("Store monitor settings unavailable.");
@@ -115,14 +132,14 @@ export async function runWindowsStoreChecks(signal, secret, report, fetcher = fe
       if (config.enabled) {
         const result = await scanWindowsStore(secret, config, fetcher);
         if (result.payload) {
+          if (manual) result.payload.manual = true;
           const upload = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher, result.payload);
           if (!upload.ok) { const detail = await upload.json().catch(() => ({})); result.state = upload.status === 429 ? "rate-limited" : "upload-error"; result.message = detail.error || "The scan could not be saved."; }
         }
         report({ kind: "store-scan", state: result.state, message: result.message, at: Date.now(), domain: config.domain });
       } else report({ kind: "store-scan", state: "disabled", message: "Store checks are waiting for the administrator to enable Windows app scans.", at: Date.now(), domain: config.domain });
     } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
-    nextCheckAt += STORE_SCAN_MS;
-    try { await sleep(Math.max(1000, nextCheckAt - Date.now()), undefined, { signal }); } catch { break; }
+    try { await controls.wait(STORE_SCAN_MS); } catch { break; }
   }
 }
 

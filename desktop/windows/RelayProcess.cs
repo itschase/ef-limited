@@ -117,6 +117,7 @@ internal sealed class RelayProcess : IDisposable
         WriteControl("CHECK_PERSONAL "+id);
     }
     internal void SetPersonalActivity(bool enabled) { WriteControl(enabled?"PERSONAL_ACTIVITY on":"PERSONAL_ACTIVITY off"); }
+    internal void RequestStoreCheckNow() { WriteControl("STORE_CHECK_NOW"); }
     void WriteControl(string command) {
         if(Child==null||Child.HasExited)throw new InvalidOperationException();
         var bytes=System.Text.Encoding.ASCII.GetBytes(command+"\n");

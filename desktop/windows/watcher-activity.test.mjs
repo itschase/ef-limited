@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scanWindowsStore } from "./watcher-activity.mjs";
+import { createStoreCheckControl, scanWindowsStore } from "./watcher-activity.mjs";
+
+test("manual store check wakes the five-minute wait and is consumed once", async () => {
+  const control = createStoreCheckControl(new AbortController().signal);
+  const waiting = control.wait(60_000);
+  assert.equal(control.request(), true);
+  assert.equal(await waiting, true);
+  assert.equal(control.take(), true);
+  assert.equal(control.take(), false);
+});
 
 test("Windows store scan returns listing metadata only after category and package verification", async () => {
   const fetcher = async url => url.includes("/category/")
