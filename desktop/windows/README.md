@@ -7,7 +7,11 @@
 
 [Download a Windows release](https://github.com/itschase/ef-limited/releases) · [Project overview](../../README.md)
 
-EF Limited Presence can show verified limited drops on your personal Discord profile. An optional, separate relay can also keep the EF Limited bot's profile activity in sync for the bot operator. The app can handle either kind of presence without sending alerts, changing guild settings, or running store checks. The optional relay checks for activity changes every two minutes and does not need the Cloudflare Gateway Durable Object.
+EF Limited Presence can show verified limited drops on your personal Discord profile. An optional, separate relay can also keep the EF Limited bot's profile activity in sync for the bot operator. Store checks are a separate opt-in and use the selected domain configured in Store Monitoring. The optional relay checks for activity changes every two minutes and does not need the Cloudflare Gateway Durable Object.
+
+## Store checks on this PC
+
+On first launch of version 1.3.13, choose whether this PC should check the selected public store every five minutes while EF Limited Presence is open. You can change the choice from the tray menu: right-click EF Limited Presence and select **Store checks on this PC (5 min)**. An administrator must also enable **Windows app store checks** on the Watcher website's Store Monitoring page. Scans use the selected domain and report through the existing Worker store history and release queue. The app does not use private Tebex APIs or browser cookies. A Cloudflare challenge, HTTP error, or incomplete package response is reported as blocked and does not replace verified history. Local PC scans can still be challenged.
 
 ## Personal Discord drop activity
 

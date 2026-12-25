@@ -1,9 +1,11 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.12
+Version 1.3.13
 
-The tray app shows a personal drop activity and can update the bot's separate
-Discord activity. It does not send release alerts or run storefront checks.
-A fresh install still requires bot-operator setup for the shared relay.
+The app can check the selected public storefront every five minutes while it
+is open. The first launch asks whether to enable checks on this PC. You can
+change that choice from the tray menu. Store Monitoring must also allow Windows
+app checks. Cloudflare challenges and other incomplete responses are reported
+as blocked and never replace verified store history.
 
 PERSONAL DISCORD ACTIVITY
 Personal Discord drop activity is on for fresh installations. Existing settings

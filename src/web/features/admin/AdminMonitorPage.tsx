@@ -38,6 +38,7 @@ import { MonitorStatistics } from "./MonitorStatistics";
 import { AppShell } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -69,6 +70,8 @@ function formatSourceLabel(source?: MonitorLogSource): string {
       return "Manual Scan";
     case "scheduled":
       return "CF Scheduled";
+    case "windows-app":
+      return "Windows app";
     default:
       return "Monitor";
   }
@@ -219,6 +222,23 @@ function AdminMonitorPageContent() {
   const selectedDomain = storeDomainQuery.data?.domain;
   const alternateDomain: StoreDomain = selectedDomain === "everfall.tebex.io"
     ? "store.everfallcommunity.com" : "everfall.tebex.io";
+  const windowsScanKey = ["windows-store-scan-enabled", overviewAccountId] as const;
+  const windowsScanQuery = useQuery({
+    queryKey: windowsScanKey,
+    queryFn: () => apiFetch<{ enabled: boolean }>("/api/admin/monitor/windows-store-scan"),
+    enabled: Boolean(overviewAccountId),
+    staleTime: 30_000,
+  });
+  const windowsScanMutation = useMutation({
+    mutationFn: (enabled: boolean) => apiFetch<{ enabled: boolean }>("/api/admin/monitor/windows-store-scan", {
+      method: "POST", body: JSON.stringify({ enabled }),
+    }),
+    onSuccess: result => {
+      queryClient.setQueryData(windowsScanKey, result);
+      toast.success(result.enabled ? "Windows app store scans enabled." : "Windows app store scans disabled.");
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not save the Windows app scan setting."),
+  });
 
   const monitor = data?.monitorStatus;
   const listings = data?.listings || [];
@@ -355,6 +375,18 @@ function AdminMonitorPageContent() {
               {switchDomain.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
               Switch to {alternateDomain}
             </Button>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-white">Windows app store checks</p>
+              <p className="text-xs text-muted-foreground">Allow opted-in EF Limited Presence apps to submit a public store check every five minutes. Uses {selectedDomain ?? "the selected store domain"}. Cloudflare challenges remain non-authoritative.</p>
+            </div>
+            <Switch aria-label="Allow Windows app store checks" checked={windowsScanQuery.data?.enabled ?? false}
+              disabled={windowsScanQuery.isLoading || windowsScanMutation.isPending}
+              onCheckedChange={enabled => windowsScanMutation.mutate(enabled)} />
           </div>
         </Card>
 

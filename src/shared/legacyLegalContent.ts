@@ -35,7 +35,7 @@ export const LEGACY_LEGAL_CONTENT: Record<"privacy" | "terms", LegalPageContentC
       {
         id: "priv-3",
         heading: "3. Media Archiving & Legacy Storage (Cloudflare R2, D1 & Workers KV)",
-        body: "Public storefront vehicle images are archived in Cloudflare R2 object storage so release galleries remain available over time. Structured records, temporary access data, and operational caches are stored in Cloudflare D1. Existing image blobs and records in Workers KV may be read during compatibility migrations into R2 or D1; new media uploads require R2.",
+        body: "Public storefront vehicle images are archived in Cloudflare R2 object storage so release galleries remain available over time. Structured records, temporary access data, and operational caches are stored in Cloudflare D1. If you opt in, EF Limited Presence can check public storefront pages on your Windows PC every five minutes while the app is open and send listing details, images, check results, and technical status to this service. The app stores your opt-in choice and recent status locally; it does not send Windows credentials or browser cookies. Existing image blobs and records in Workers KV may be read during compatibility migrations into R2 or D1; new media uploads require R2.",
         icon: "hard-drive",
         enabled: true,
         locked: true,
@@ -80,7 +80,7 @@ export const LEGACY_LEGAL_CONTENT: Record<"privacy" | "terms", LegalPageContentC
       {
         id: "terms-2",
         heading: "2. Best-Effort Storefront Availability Data",
-        body: "Availability status, vehicle specifications, timestamps, and images are collected on a best-effort automated schedule. Third-party storefront downtime or challenge protections may delay updates, and we do not guarantee purchase availability or pricing accuracy at checkout.",
+        body: "Availability status, vehicle specifications, timestamps, and images are collected on a best-effort automated schedule, including optional checks from an opted-in EF Limited Presence app. Third-party storefront downtime or challenge protections may delay updates, and we do not guarantee purchase availability or pricing accuracy at checkout.",
         icon: "activity",
         enabled: true,
       },

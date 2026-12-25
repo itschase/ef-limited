@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 
 export const RELAY_URL = "https://everfall-limited-watcher.itschase.workers.dev/api/bot/discord-activity";
 export const POLL_MS = 120_000;
+const STORE_SCAN_MS = 300_000;
 const HIDDEN = { status: "invisible", activities: [], since: null, afk: false };
 
 export class PairingRejected extends Error {}
@@ -19,6 +20,110 @@ async function fetchPresence(secret, method, v2, fetcher, now) {
   });
   if (response.status === 401) throw new PairingRejected("Website rejected the presence proof. Verify the service key and Windows clock.");
   return response;
+}
+
+async function fetchWindowsStoreRequest(secret, method, path, fetcher = fetch, body = undefined, now = Date.now()) {
+  const issued = Math.floor(now / 1000);
+  const scope = `ef-limited-presence:v2:${method}:${path}`;
+  const proof = createHmac("sha256", secret).update(scope + ":" + issued).digest("hex");
+  return fetcher("https://everfall-limited-watcher.itschase.workers.dev" + path, {
+    method, redirect: "error", signal: AbortSignal.timeout(30_000),
+    headers: { Accept: "application/json", Authorization: `PresenceRelayV2 ${issued}.${proof}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function decodeHtml(value) {
+  return String(value ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/\s+/g, " ").trim();
+}
+
+function tagContent(html, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)`, "i"))?.[1]
+    ?? html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`, "i"))?.[1] ?? "";
+}
+
+export async function scanWindowsStore(secret, config, fetcher = fetch, now = Date.now()) {
+  const domain = config?.domain;
+  if (!config?.enabled || !["store.everfallcommunity.com", "everfall.tebex.io"].includes(domain)) return { state: "disabled", message: "Windows app scans are disabled in Store Monitoring." };
+  const targetUrl = `https://${domain}/category/limited-cars`;
+  const started = Date.now();
+  let response, html;
+  try {
+    response = await fetcher(targetUrl, { redirect: "error", signal: AbortSignal.timeout(25_000), headers: { Accept: "text/html" } });
+    html = await response.text();
+  } catch { return { state: "network-error", message: "The store category could not be reached." }; }
+  const challenge = response.status === 403 || response.headers.get("cf-mitigated") === "challenge" || /Just a moment|cf-chl-|challenge-platform/i.test(html.slice(0, 4000));
+  const attempts = [{ url: targetUrl, httpStatus: response.status, cloudflareChallenge: challenge, responseLength: html.length, durationMs: Date.now() - started,
+    note: challenge ? "Cloudflare challenge" : response.ok ? "Category response" : `HTTP ${response.status}` }];
+  const basePayload = { verifiedStoreSync: true, source: "windows-app", scanId: randomUUID(), observedAt: now,
+    targetUrl, httpStatus: response.status, cloudflareChallenge: challenge, responseLength: html.length, durationMs: Date.now() - started,
+    runner: "EF Limited Presence (Windows)", attempts, listings: [], confirmedSoldOutIds: [] };
+  if (!response.ok || challenge) return { state: challenge ? "cloudflare-challenge" : `http-${response.status}`, message: challenge ? "Cloudflare challenge; verified history was preserved." : `Store returned HTTP ${response.status}; verified history was preserved.`, payload: { ...basePayload, authoritative: false, notice: challenge ? "Windows app received a Cloudflare challenge." : `Windows app received HTTP ${response.status}.` } };
+  const ids = [...new Set([...html.matchAll(/href=["'](?:https?:\/\/[a-z0-9.-]+)?\/package\/(\d+)/gi)].map(match => match[1]))];
+  const isCategory = html.length > 200 && (ids.length > 0 || /no packages to display in this category/i.test(html)) && (/limited\s+cars|tebex|everfall/i.test(html) || ids.length > 0);
+  if (!isCategory) return { state: "unverified", message: "Store page did not match the expected category; prior history was preserved.", payload: { ...basePayload, authoritative: false, notice: "Windows app could not confirm Limited Cars category markup." } };
+  const listings = [];
+  for (const id of ids) {
+    const url = `https://${domain}/package/${id}`;
+    let detailResponse, detail;
+    try { detailResponse = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { Accept: "text/html" } }); detail = await detailResponse.text(); }
+    catch { return { state: "partial", message: `Package ${id} could not be reached; prior history was preserved.`, payload: { ...basePayload, authoritative: false, notice: `Windows app package ${id} request failed.` } }; }
+    const blocked = detailResponse.status === 403 || detailResponse.headers.get("cf-mitigated") === "challenge" || /Just a moment|cf-chl-|challenge-platform/i.test(detail.slice(0, 4000));
+    attempts.push({ url, httpStatus: detailResponse.status, cloudflareChallenge: blocked, responseLength: detail.length, durationMs: 0, note: blocked ? "Cloudflare challenge" : `HTTP ${detailResponse.status}` });
+    if (!detailResponse.ok || blocked) return { state: blocked ? "cloudflare-challenge" : "partial", message: `Package ${id} could not be verified; prior history was preserved.`, payload: { ...basePayload, attempts, authoritative: false, cloudflareChallenge: blocked, notice: `Windows app could not verify package ${id}.` } };
+    const rawName = tagContent(detail, "og:title") || decodeHtml(detail.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
+    const name = decodeHtml(rawName).replace(/\s*[|\-–]\s*Everfall.*$/i, "").slice(0, 140) || `Limited Vehicle #${id}`;
+    const description = decodeHtml(tagContent(detail, "og:description") || tagContent(detail, "description")).slice(0, 2500);
+    const images = [...new Set([tagContent(detail, "og:image"), ...[...detail.matchAll(/https:\/\/dunb17ur4ymx4\.cloudfront\.net\/(?:packages\/images|wysiwyg)\/[^\s"'<>]+/gi)].map(x => x[0])].filter(x => /^https:\/\//i.test(x)))].slice(0, 10);
+    const priceRaw = decodeHtml(detail.match(/(?:price|amount)[^\d]{0,24}(\d[\d,.]*\s*(?:USD|EUR|GBP|\$|€|£)?)/i)?.[1]);
+    listings.push({ id, name, description, url, images, ...(priceRaw ? { price: priceRaw } : {}) });
+  }
+  const confirmedSoldOutIds = [];
+  try {
+    const knownResponse = await fetcher("https://everfall-limited-watcher.itschase.workers.dev/api/public/current-vehicle-ids", { signal: AbortSignal.timeout(10_000), headers: { Accept: "application/json" } });
+    const known = knownResponse.ok ? await knownResponse.json() : null;
+    for (const id of Array.isArray(known?.ids) ? known.ids.filter(value => /^\d+$/.test(String(value))) : []) {
+      if (ids.includes(String(id))) continue;
+      const url = `https://${domain}/package/${id}`;
+      try {
+        const missing = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(15_000), headers: { Accept: "text/html" } });
+        const detail = await missing.text();
+        const blocked = missing.status === 403 || missing.headers.get("cf-mitigated") === "challenge" || /Just a moment|cf-chl-|challenge-platform/i.test(detail.slice(0, 4000));
+        attempts.push({ url, httpStatus: missing.status, cloudflareChallenge: blocked, responseLength: detail.length, durationMs: 0, note: blocked ? "Cloudflare challenge" : `HTTP ${missing.status}` });
+        if (blocked) return { state: "cloudflare-challenge", message: `Package ${id} verification was challenged; prior history was preserved.`, payload: { ...basePayload, attempts, authoritative: false, cloudflareChallenge: true, notice: `Windows app could not verify package ${id}.` } };
+        if (missing.status === 404 || missing.status === 410) confirmedSoldOutIds.push(String(id));
+        else if (!missing.ok) return { state: "partial", message: `Package ${id} could not be verified; prior history was preserved.`, payload: { ...basePayload, attempts, authoritative: false, notice: `Windows app could not verify package ${id}.` } };
+      } catch { return { state: "partial", message: `Package ${id} could not be reached; prior history was preserved.`, payload: { ...basePayload, attempts, authoritative: false, notice: `Windows app package ${id} request failed.` } }; }
+    }
+  } catch { /* An unavailable previous-ID snapshot cannot confirm any sellouts. */ }
+  const payload = { ...basePayload, attempts, listings, confirmedSoldOutIds, authoritative: true, notice: undefined, durationMs: Date.now() - started };
+  return { state: "verified", message: `Verified ${listings.length} store listing${listings.length === 1 ? "" : "s"}.`, payload };
+}
+
+export async function runWindowsStoreChecks(signal, secret, report, fetcher = fetch) {
+  let nextCheckAt = Date.now();
+  while (!signal.aborted) {
+    nextCheckAt = Math.max(nextCheckAt, Date.now());
+    try {
+      const configResponse = await fetchWindowsStoreRequest(secret, "GET", "/api/bot/windows-store-scan", fetcher);
+      if (!configResponse.ok) throw new Error("Store monitor settings unavailable.");
+      const config = await configResponse.json();
+      if (config.enabled) {
+        const result = await scanWindowsStore(secret, config, fetcher);
+        if (result.payload) {
+          const upload = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher, result.payload);
+          if (!upload.ok) { const detail = await upload.json().catch(() => ({})); result.state = upload.status === 429 ? "rate-limited" : "upload-error"; result.message = detail.error || "The scan could not be saved."; }
+        }
+        report({ kind: "store-scan", state: result.state, message: result.message, at: Date.now(), domain: config.domain });
+      } else report({ kind: "store-scan", state: "disabled", message: "Store checks are waiting for the administrator to enable Windows app scans.", at: Date.now(), domain: config.domain });
+    } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
+    nextCheckAt += STORE_SCAN_MS;
+    try { await sleep(Math.max(1000, nextCheckAt - Date.now()), undefined, { signal }); } catch { break; }
+  }
 }
 
 export async function checkWebsitePairing(key, fetcher = fetch, now = Date.now()) {

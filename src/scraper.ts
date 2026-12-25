@@ -2916,7 +2916,7 @@ export async function runCron(
 export interface ExternalStoreSyncPayload {
   scanId?: string;
   observedAt?: number;
-  source?: "scrapling" | "cron-fetch";
+  source?: "scrapling" | "cron-fetch" | "windows-app";
   authoritative: boolean;
   httpStatus?: number | null;
   cloudflareChallenge?: boolean;
@@ -2940,8 +2940,8 @@ export interface ExternalStoreSyncPayload {
 
 export function normalizeExternalStoreScan(
   payload: ExternalStoreSyncPayload
-): { source: "scrapling" | "cron-fetch"; result: StoreFetchResult } {
-  const source: MonitorLogSource = payload.source === "scrapling" ? "scrapling" : "cron-fetch";
+): { source: "scrapling" | "cron-fetch" | "windows-app"; result: StoreFetchResult } {
+  const source: MonitorLogSource = payload.source === "scrapling" ? "scrapling" : payload.source === "windows-app" ? "windows-app" : "cron-fetch";
   const targetUrl =
     typeof payload.targetUrl === "string" && /^https:\/\//i.test(payload.targetUrl)
       ? payload.targetUrl
@@ -3008,7 +3008,7 @@ export function normalizeExternalStoreScan(
       ? payload.runner.trim().slice(0, 100)
       : source === "scrapling"
         ? "GitHub Actions (Scrapling)"
-        : "External HTTP Cron";
+        : source === "windows-app" ? "EF Limited Presence (Windows)" : "External HTTP Cron";
 
   const result: StoreFetchResult = {
     listings: [],
