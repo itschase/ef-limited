@@ -10,13 +10,13 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.12.0")]
-[assembly: AssemblyFileVersion("1.3.12.0")]
+[assembly: AssemblyVersion("1.3.13.0")]
+[assembly: AssemblyFileVersion("1.3.13.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
     const uint Tray=0x8051, Event=0x8052, Close=0x10, Destroy=2, Paint=15, Command=0x111, Draw=0x2B, Size=5;
-    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318;
+    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319;
     const int ChromeHeight=41;
     const int Chrome=0x151311, Accent=0x9DDE9E, Bg=0x0B0909, Card=0x1B1818, Edge=0x2A2727, Ink=0xFAFAFA, Muted=0xAAA1A1, Green=0xACEF86, Amber=0x47E0FD;
     static IntPtr hwnd, icon, smallIcon, small, body, title, strong, settings, faceBg, personalToggleButton, personalCheckButton, updateButton, chromeMinimizeButton, chromeCloseButton;
@@ -31,6 +31,8 @@ internal static class TrayApp {
     static readonly string Data=Path.GetFullPath(Path.Combine(Root,"..","Data"));
     static readonly string PairFile=Path.Combine(Data,"presence-pairing.dpapi");
     static bool personalPresenceEnabled;
+    static bool windowsStoreMonitorEnabled;
+    static string windowsStoreStatus="Off";
     static readonly string LegacyFile=Path.Combine(Data,"bot-token.dpapi");
     static readonly Handler Callback=Dispatch;
     static readonly System.Collections.Concurrent.ConcurrentQueue<Action> Pending=new System.Collections.Concurrent.ConcurrentQueue<Action>();
@@ -102,7 +104,7 @@ internal static class TrayApp {
         SendMessage(hwnd,0x80,new IntPtr(1),icon);
         int dark=1; try{DwmSetWindowAttribute(hwnd,20,ref dark,4);}catch{}
         if(!testing) Notify(0);
-        if(!testing)personalPresenceEnabled=ReadPersonalPresence(Data);
+        if(!testing){personalPresenceEnabled=ReadPersonalPresence(Data);windowsStoreMonitorEnabled=ReadWindowsStoreMonitor(Data);}
         history=new PresenceHistory(Path.Combine(Data,testing?"self-test-history.txt":"presence-history.txt"));
         settings=Button("Settings",Setup,396,36,116);
         Button("Activity editor",EditPersonal,362,283,136);
@@ -117,10 +119,11 @@ internal static class TrayApp {
         if(testing)return SelfTest();
         SetThreadExecutionState(0x80000001);
         if(!startHidden)Show();
+        if(updateLaunchNonce!=null){WindowsUpdateInstall.SignalLaunched(updateLaunchNonce);updateLaunchNonce=null;}
+        if(!startHidden)OfferWindowsStoreMonitor();
         needsSetup=PairingDialog.NeedsSetup(PairFile,LegacyFile);
         if(!BeginStartupUpdate(!needsSetup))StartRelay();
         if(!startHidden && !File.Exists(PairFile) && !File.Exists(LegacyFile)) Post(OpenSetup);
-        if(updateLaunchNonce!=null){WindowsUpdateInstall.SignalLaunched(updateLaunchNonce);updateLaunchNonce=null;}
         updateTimer=new Timer(_=>Post(()=>CheckForUpdates(false)),null,TimeSpan.FromDays(1),TimeSpan.FromDays(1));
         launchUpdateTimer=new Timer(_=>Post(CheckLaunchUpdate),null,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(2));
         refreshAppTimer=new Timer(_=>Post(RestartAppWhenIdle),null,AppRefreshInterval,Timeout.InfiniteTimeSpan);
@@ -174,6 +177,7 @@ internal static class TrayApp {
         AppendMenu(menu,0,(UIntPtr)Setup,"Settings");
         AppendMenu(menu,CanRestart()?0u:1u,(UIntPtr)Restart,"Restart relay");
         AppendMenu(menu,personalPresenceEnabled?0x8u:0u,(UIntPtr)PersonalPresence,"Personal Discord drop activity");
+        AppendMenu(menu,windowsStoreMonitorEnabled?0x8u:0u,(UIntPtr)WindowsStoreMonitor,"Store checks on this PC (5 min)");
         AppendMenu(menu,personalPresenceEnabled&&personalCheckResult==null?0u:1u,(UIntPtr)CheckPersonal,"Check personal drop activity now");
         AppendMenu(menu,checkingUpdates?1u:0u,(UIntPtr)CheckUpdate,"Check for Windows updates");
         if(stagedUpdate!=null) {
@@ -202,6 +206,7 @@ internal static class TrayApp {
             case MainPersonalToggle:TogglePersonalPresence(hwnd);break;
             case MainPersonalCheck:RequestPersonalCheck(message=>{personalActivityState=message;RefreshMainControls();});break;
             case PersonalPresence:TogglePersonalPresence(hwnd);break;
+            case WindowsStoreMonitor:ToggleWindowsStoreMonitor(hwnd);break;
             case CheckPersonal:
                 Show();RequestPersonalCheck(result=>{personalActivityState=result;RefreshMainControls();});
                 break;
@@ -274,6 +279,7 @@ internal static class TrayApp {
         MiniMetric(dc,"Website read",website,24);MiniMetric(dc,"Store check",checkedAt,190);MiniMetric(dc,"Bot activity sent",sent,356);
         var personalCard=R(24,275,488,127);Fill(dc,personalCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref personalCard,b));
         Text(dc,"Personal Discord activity",R(38,285,316,26),strong,Ink);
+        Text(dc,"Store checks: "+windowsStoreStatus,R(38,311,452,20),small,Muted);
         string personalStatus=!personalPresenceEnabled?"Off. Your Discord custom status is unchanged.":
             (personalCheckResult!=null?"Checking stock and Discord...":personalActivityState);
         Text(dc,personalStatus,R(38,365,452,34),small,Muted,0x2810);
@@ -494,6 +500,42 @@ internal static class TrayApp {
             return enabled;
         } catch {return false;}
     }
+    static bool ReadWindowsStoreMonitor(string folder) {
+        try { return File.ReadAllText(Path.Combine(folder,"windows-store-monitor.preference"))=="on"; }
+        catch { return false; }
+    }
+    static void OfferWindowsStoreMonitor() {
+        string marker=Path.Combine(Data,"windows-store-monitor-prompt-1.3.13.seen");
+        try {
+            if(File.Exists(marker))return;
+            Directory.CreateDirectory(Data);
+            File.WriteAllText(marker,"shown");
+            pairingDialog=true;
+            try {
+                if(MessageBox(hwnd,"EF Limited Presence can check the selected store every five minutes while this app is open, then send the result to Everfall Limited Watcher. Store Monitoring must also allow Windows app checks. Cloudflare may still block a check.\n\nTurn on store checks on this PC?", "Store checks in EF Limited Presence", 0x24)==6) {
+                    windowsStoreMonitorEnabled=true;
+                    File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"on");
+                    windowsStoreStatus="Waiting for Store Monitoring approval";
+                    Show();
+                } else {
+                    File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"off");
+                }
+            } finally { pairingDialog=false; }
+        } catch { }
+    }
+    static void ToggleWindowsStoreMonitor(IntPtr owner) {
+        if(testing||exiting||applyingUpdate)return;
+        bool next=!windowsStoreMonitorEnabled;
+        if(next && MessageBox(owner,"Check the currently selected store every five minutes while EF Limited Presence is open. The scan is sent to Everfall Limited Watcher. Store Monitoring must allow Windows app checks, and a Cloudflare challenge can still block the scan.\n\nEnable store checks on this PC?","Store checks",0x24)!=6)return;
+        try {
+            Directory.CreateDirectory(Data);
+            File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),next?"on":"off");
+            windowsStoreMonitorEnabled=next;
+            windowsStoreStatus=next?"Checking selected store":"Off";
+            if(relay!=null)StartRelay();
+            RefreshMainControls();
+        } catch { MessageBox(owner,"The setting could not be saved.","EF Limited Presence",0x30); }
+    }
     static void TogglePersonalPresence(IntPtr owner) {
         if(testing||exiting||applyingUpdate)return;
         try {
@@ -567,7 +609,7 @@ internal static class TrayApp {
         SetConnection("Connecting to Discord",false);read=false;
         var current=new RelayProcess();relay=current;
         try {
-            current.Start(Path.Combine(Root,"presence.mjs"),key,paired,personalPresenceEnabled,
+            current.Start(Path.Combine(Root,"presence.mjs"),key,paired,personalPresenceEnabled,windowsStoreMonitorEnabled,
               line=>{if(line.Length<2048&&line.StartsWith("{"))Post(()=>{if(relay==current)Apply(line);});},
               code=>Post(()=>{if(relay==current){relay=null;current.Dispose();RelayFailed(code);}}));
         }catch{
@@ -615,6 +657,9 @@ internal static class TrayApp {
                     if(personalCheckId!=null&&personalCheckId==(Get(d,"request") as string))FinishPersonalCheck(message);
                 }
                 break;
+            case "store-scan":
+                windowsStoreStatus=Clock(Get(d,"at"))+" · "+(Get(d,"message") as string ?? "Store check status updated.");
+                Redraw();break;
             case "sent":
                 var a=Get(d,"activity") as Dictionary<string,object>;
                 activity=a!=null?(Get(a,"name") as string??"Activity unavailable"):(read?"No activity published":"Waiting for the website");

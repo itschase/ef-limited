@@ -109,7 +109,7 @@ export interface SessionUser {
   profile?: DiscordProfileAppearance | null;
 }
 
-export type MonitorLogSource = "manual" | "cron-fetch" | "scrapling" | "scheduled" | "other";
+export type MonitorLogSource = "manual" | "cron-fetch" | "scrapling" | "scheduled" | "windows-app" | "other";
 
 export interface MonitorStatus {
   checkedAt: number;

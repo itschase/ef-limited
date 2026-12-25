@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl } from "./watcher-activity.mjs";
+import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks } from "./watcher-activity.mjs";
 
 async function readPersonalLayout() {
   const folder = process.env.EF_PRESENCE_STATE_DIR;
@@ -223,6 +223,12 @@ async function main() {
     onError: () => report("personal-drop", { request: null, state: "unverified", count: 0 }),
   });
   personal.setEnabled(process.env.EF_PRESENCE_PERSONAL === "1");
+  const storeController = new AbortController();
+  controller.signal.addEventListener("abort", () => storeController.abort(), { once: true });
+  if (key && process.env.EF_PRESENCE_STORE_MONITOR === "1") {
+    runWindowsStoreChecks(storeController.signal, key, data => report("store-scan", data)).catch(() =>
+      report("store-scan", { state: "network-error", message: "Store checks stopped unexpectedly." }));
+  }
   if (commands) {
     (async () => {
       try { for await (const line of { [Symbol.asyncIterator]: () => commands }) {

@@ -1,5 +1,19 @@
 [
   {
+    "version": "2026.12.22.2",
+    "title": "Optional store checks from Windows",
+    "summary": "EF Limited Presence can check the selected public storefront while it is running and report results to the Watcher.",
+    "date": "2026-12-22",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu; an administrator must also allow Windows app checks in Store Monitoring.",
+      "Store challenges and incomplete checks are reported as blocked and preserve the last verified history."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.22.1",
     "title": "Switch the monitored storefront",
     "summary": "Administrators can choose which storefront upcoming checks use.",
