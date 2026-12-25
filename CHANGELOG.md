@@ -5,6 +5,10 @@
 - Add a dedicated Store checks card to the EF Limited Presence overview with separate on/off and Check store now controls. A manual request runs through the signed Worker endpoint, uses the selected public storefront, and reports challenge, partial, rate-limit, or verified status.
 - Preserve the first-run opt-in across app upgrades so the follow-up layout release does not repeat onboarding for users who already answered.
 
+## 2026-12-25 - Remove the extra Windows scan administrator gate
+
+- Make the Windows app's own opt-in the only enable switch. Keep the signed upload, selected-domain validation, and server scan limits. Remove the separate approval step that left opted-in users waiting.
+
 ## 2026-12-22 - Optional store checks from EF Limited Presence
 
 - Add a per-PC Windows app monitor that checks the selected public storefront at five-minute intervals and reports through the existing authenticated Worker release queue. The one-time first-launch prompt defaults to off when dismissed; the tray menu can change the choice later.
@@ -580,6 +584,14 @@ Only releases inside the markers below are automatically published to signed-in 
 
 <!-- website-releases:start -->
 
+## 2026.12.25.2 | 2026-12-25 | Store checks are ready when you opt in
+
+Turn store checks on in EF Limited Presence and it will start checking right away. There is no second administrator switch.
+
+### Improvements
+
+- The app's own opt-in is the only enable switch. It uses the selected storefront and runs checks every five minutes while open.
+
 ## 2026.12.25.1 | 2026-12-25 | Manual store checks in the Windows app
 
 The Windows app now has a dedicated store monitoring panel.
@@ -587,6 +599,7 @@ The Windows app now has a dedicated store monitoring panel.
 ### Improvements
 
 - Turn checks on or off and choose **Check store now** from the Store checks box. The app shows the result in the same box and uses the selected storefront.
+- The app's opt-in is the only enable switch; no separate administrator approval is needed.
 
 ## 2026.12.22.2 | 2026-12-22 | Optional store checks from Windows
 
@@ -594,7 +607,7 @@ EF Limited Presence can check the selected public storefront while it is running
 
 ### Improvements
 
-- The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu; an administrator must also allow Windows app checks in Store Monitoring.
+- The app asks once whether to enable five-minute checks on this PC. You can change the choice from the tray menu.
 - Store challenges and incomplete checks are reported as blocked and preserve the last verified history.
 
 ## 2026.12.22.1 | 2026-12-22 | Switch the monitored storefront

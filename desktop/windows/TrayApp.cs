@@ -10,8 +10,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.14.0")]
-[assembly: AssemblyFileVersion("1.3.14.0")]
+[assembly: AssemblyVersion("1.3.15.0")]
+[assembly: AssemblyFileVersion("1.3.15.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
@@ -97,7 +97,7 @@ internal static class TrayApp {
             cursor=LoadCursor(IntPtr.Zero,new IntPtr(32512)),background=faceBg,name=Class,smallIcon=smallIcon};
         if(RegisterClassEx(ref wc)==0)return 2;
         const uint style=0x00CA0000;
-        int w=S(536), h=S(710+ChromeHeight);
+        int w=S(536), h=S(685+ChromeHeight);
         hwnd=CreateWindowEx(0,Class,"EF Limited Presence",style,Math.Max(0,(GetSystemMetrics(0)-w)/2),Math.Max(0,(GetSystemMetrics(1)-h)/2),
             w,h,IntPtr.Zero,IntPtr.Zero,instance,IntPtr.Zero);
         if(hwnd==IntPtr.Zero)return 3;
@@ -112,8 +112,8 @@ internal static class TrayApp {
         Button("Activity editor",EditPersonal,362,283,136);
         personalToggleButton=Button(PersonalToggleLabel(),MainPersonalToggle,38,326,206);
         personalCheckButton=Button("Check now",MainPersonalCheck,362,326,136);
-        storeToggleButton=Button(StoreMonitorLabel(),MainStoreToggle,38,450,206);
-        storeCheckButton=Button("Check store now",MainStoreCheck,362,450,136);
+        storeToggleButton=Button(StoreMonitorLabel(),MainStoreToggle,38,468,206);
+        storeCheckButton=Button("Check store now",MainStoreCheck,362,468,136);
         updateButton=Button("Check for updates",MainUpdate,338,525,160);
         Button("View history",HistoryView,24,666,124);
         Button("Hide to tray",Hide,380,666,132);
@@ -527,10 +527,10 @@ internal static class TrayApp {
             File.WriteAllText(marker,"shown");
             pairingDialog=true;
             try {
-                if(MessageBox(hwnd,"EF Limited Presence can check the selected store every five minutes while this app is open, then send the result to Everfall Limited Watcher. Store Monitoring must also allow Windows app checks. Cloudflare may still block a check.\n\nTurn on store checks on this PC?", "Store checks in EF Limited Presence", 0x24)==6) {
+                if(MessageBox(hwnd,"EF Limited Presence can check the selected store every five minutes while this app is open, then send the result to Everfall Limited Watcher. Cloudflare may still block a check.\n\nTurn on store checks on this PC?", "Store checks in EF Limited Presence", 0x24)==6) {
                     windowsStoreMonitorEnabled=true;
                     File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"on");
-                    windowsStoreStatus="Waiting for Store Monitoring approval";
+                    windowsStoreStatus="Preparing first store check";
                     Show();
                 } else {
                     File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"off");
@@ -605,6 +605,7 @@ internal static class TrayApp {
         CancelRestart();
         if(operatorRequested)recovery=new RuntimeRecovery();
         if(personalCheckResult!=null)FinishPersonalCheck("The relay restarted. Try again.");
+        storeCheckPending=false;
         personalActivityState="Waiting for the first confirmed check.";
         RefreshMainControls();
         if(relay!=null){relay.Dispose();relay=null;}

@@ -48,7 +48,7 @@ function tagContent(html, selector) {
 
 export async function scanWindowsStore(secret, config, fetcher = fetch, now = Date.now()) {
   const domain = config?.domain;
-  if (!config?.enabled || !["store.everfallcommunity.com", "everfall.tebex.io"].includes(domain)) return { state: "disabled", message: "Windows app scans are disabled in Store Monitoring." };
+  if (config?.enabled === false || !["store.everfallcommunity.com", "everfall.tebex.io"].includes(domain)) return { state: "disabled", message: "Store checks are turned off or the selected domain is unavailable." };
   const targetUrl = `https://${domain}/category/limited-cars`;
   const started = Date.now();
   let response, html;
@@ -137,7 +137,7 @@ export async function runWindowsStoreChecks(signal, secret, report, fetcher = fe
           if (!upload.ok) { const detail = await upload.json().catch(() => ({})); result.state = upload.status === 429 ? "rate-limited" : "upload-error"; result.message = detail.error || "The scan could not be saved."; }
         }
         report({ kind: "store-scan", state: result.state, message: result.message, at: Date.now(), domain: config.domain });
-      } else report({ kind: "store-scan", state: "disabled", message: "Store checks are waiting for the administrator to enable Windows app scans.", at: Date.now(), domain: config.domain });
+      } else report({ kind: "store-scan", state: "disabled", message: "Store checks are paused. Turn them on in the app and try again.", at: Date.now(), domain: config.domain });
     } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
     try { await controls.wait(STORE_SCAN_MS); } catch { break; }
   }
