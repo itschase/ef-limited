@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25 - Windows app layout, store status, and dialog polish
+
+- Expand the EF Limited Presence overview window height so the bottom **View history** and **Hide to tray** buttons are never clipped, and give the Store checks status area two-line wrapping for longer challenge/verification messages.
+- Report live `"Checking selected store..."` progress while scheduled or manual Windows store checks are in flight, and remove the outdated administrator-approval wording from the tray toggle prompt.
+
 ## 2026-12-25 - Manual Windows store checks and a dedicated app panel
 
 - Add a dedicated Store checks card to the EF Limited Presence overview with separate on/off and Check store now controls. A manual request runs through the signed Worker endpoint, uses the selected public storefront, and reports challenge, partial, rate-limit, or verified status.
