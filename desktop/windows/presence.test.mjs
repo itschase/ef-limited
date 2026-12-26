@@ -71,7 +71,7 @@ test("never uses non-Discord resume URLs", () => {
 
 import { createActivityFeed, POLL_MS } from "./watcher-activity.mjs";
 const original = {status:"dnd",activities:[{name:"Store scan: Scrapling", type:3,state:"Last check Dec 7, 01:31:22 AM EST"}],since:null,afk:false};
-test("local activity changes trigger Discord sends without remote activity reads", async () => {
+test("website activity changes trigger Discord sends", async () => {
   let site=original;
   const feed=createActivityFeed({reader:async()=>site});
   await feed.refresh();
@@ -85,7 +85,7 @@ test("local activity changes trigger Discord sends without remote activity reads
   assert.deepEqual(t.frames[1].d,site);
   t.abort.abort(); await t.result;
 });
-test("local activity feed hides stale activity after persistent read failure", async () => {
+test("website activity feed hides stale activity after persistent read failure", async () => {
   let fail=false;
   const feed=createActivityFeed({reader:async()=>{if(fail)throw new Error();return original;}});
   await feed.refresh(); fail=true; await feed.refresh();
@@ -93,6 +93,21 @@ test("local activity feed hides stale activity after persistent read failure", a
   assert.equal(await feed.refresh(),480000);
   assert.deepEqual(feed.snapshot().activities,[]);
   fail=false; await feed.refresh(); assert.deepEqual(feed.snapshot(),original);
+});
+test("activity feed schedules a website refresh ten seconds after a successful send", async () => {
+  let scheduled, delay, reads = 0;
+  const feed = createActivityFeed({
+    reader: async () => { reads++; return original; },
+    schedule: (callback, milliseconds) => { scheduled = callback; delay = milliseconds; return { unref() {} }; },
+    cancel: () => {},
+  });
+  await feed.refresh();
+  feed.scheduleRefresh(10_000);
+  assert.equal(delay, 10_000);
+  scheduled();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  feed.close();
 });
 
 async function withLocalStoreState(state, action) {

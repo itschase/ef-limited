@@ -574,13 +574,61 @@ export async function handleApiRequest(
     }
   }
 
+  if (method === "POST" && url.pathname === "/api/bot/windows-store-result") {
+    const path = "/api/bot/windows-store-result";
+    const authorized = await authorizePresenceRelay(request.headers.get("Authorization"), method, env, Date.now(), path);
+    if (!authorized) return json({ ok: false, error: "Unauthorized." }, 401);
+    try {
+      if (!getD1Database(env)) return json({ ok: false, error: "Store monitoring is temporarily unavailable." }, 503);
+      const size = Number(request.headers.get("Content-Length") || 0);
+      if (size > 1_000_000) return json({ ok: false, error: "Store scan is too large." }, 413);
+      const body = await request.json() as Record<string, unknown>;
+      if (body?.verifiedStoreSync !== true || body.source !== "windows-app" || body.authoritative !== true ||
+        body.cloudflareChallenge === true || typeof body.httpStatus !== "number" ||
+        body.httpStatus < 200 || body.httpStatus >= 300) {
+        return json({ ok: false, error: "Only a successful Windows store check can be reported." }, 400);
+      }
+      let targetUrl: URL | null = null;
+      try { if (typeof body.targetUrl === "string") targetUrl = new URL(body.targetUrl); } catch {}
+      if (!targetUrl || targetUrl.protocol !== "https:" || !parseStoreDomain(targetUrl.hostname) ||
+        targetUrl.port !== "" || targetUrl.username !== "" || targetUrl.password !== "" ||
+        targetUrl.pathname !== "/category/limited-cars" || targetUrl.search || targetUrl.hash) {
+        return json({ ok: false, error: "The reported storefront URL is not supported." }, 400);
+      }
+      const scanId = body.scanId;
+      const observedAt = body.observedAt;
+      const now = Date.now();
+      if (typeof scanId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(scanId) ||
+        !Number.isSafeInteger(observedAt) || Number(observedAt) <= 0 || Number(observedAt) > now + 60_000 ||
+        now - Number(observedAt) > 15 * 60_000) {
+        return json({ ok: false, error: "The scan report is invalid or expired." }, 400);
+      }
+      const normalized = normalizeExternalStoreScan(body as unknown as Parameters<typeof normalizeExternalStoreScan>[0]);
+      if (!normalized.result.authoritative) return json({ ok: false, error: "The reported store check was not authoritative." }, 400);
+      if (!(await claimWindowsStoreScan(env, true, now, "client"))) {
+        return json({ ok: false, error: "A Windows app result was accepted in the last minute." }, 429);
+      }
+      const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
+        id: scanId,
+        observedAt: Number(observedAt),
+        source: normalized.source,
+        result: normalized.result,
+      });
+      return Response.json({
+        ok: true, mode: "desktop-result", authoritative: true,
+        listingCount: normalized.result.listings.length, ...queued,
+      }, { status: 202, headers: { "Cache-Control": "no-store" } });
+    } catch { return json({ ok: false, error: "The Windows store result could not be saved." }, 503); }
+  }
+
   if ((method === "GET" || method === "POST") && url.pathname === "/api/bot/windows-store-scan") {
     const path = "/api/bot/windows-store-scan";
     const authorized = await authorizePresenceRelay(request.headers.get("Authorization"), method, env, Date.now(), path);
     if (!authorized) return json({ ok: false, error: "Unauthorized." }, 401);
     if (method === "GET") {
       try {
-        return json({ enabled: true, domain: await getScraplingStoreDomain(env) });
+        const [domain, queue] = await Promise.all([getScraplingStoreDomain(env), readReleaseQueueStatus(env)]);
+        return json({ enabled: true, domain, knownIds: queue?.ready ? queue.availableIds : [] });
       } catch { return json({ ok: false, error: "Store monitoring is temporarily unavailable." }, 503); }
     }
     try {

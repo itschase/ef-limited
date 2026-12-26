@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,6 +10,10 @@ const HIDDEN = { status: "invisible", activities: [], since: null, afk: false };
 const STORE_STATE_FILE = "windows-store-state.json";
 const STORE_DOMAINS = ["store.everfallcommunity.com", "everfall.tebex.io"];
 const EMPTY_CATEGORY = /no packages to display in this category|no packages in this category|this category is empty|no products in this category/i;
+const API_ORIGIN = "https://everfall-limited-watcher.itschase.workers.dev";
+const ACTIVITY_PATH = "/api/bot/discord-activity";
+const STORE_SETTINGS_PATH = "/api/bot/windows-store-scan";
+const STORE_RESULT_PATH = "/api/bot/windows-store-result";
 
 function validStoreIds(ids) {
   return Array.isArray(ids) && ids.length <= 1000 &&
@@ -65,12 +69,91 @@ async function saveLocalStoreState(stateDirectory, payload, previous = null, now
   return state;
 }
 
-export async function submitWindowsBrowserStoreScan(stateDirectory, payload, now = Date.now()) {
+function signedApiRequest(token, method, path, fetcher, body, now, signal) {
+  const issued = Math.floor(now / 1000);
+  const proof = createHmac("sha256", token)
+    .update(`ef-limited-presence:bot:${method}:${path}:${issued}`).digest("hex");
+  const timeout = AbortSignal.timeout(method === "GET" ? 8_000 : 30_000);
+  return fetcher(API_ORIGIN + path, {
+    method,
+    redirect: "error",
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: {
+      Accept: "application/json",
+      Authorization: `PresenceRelayBot ${issued}.${proof}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+export async function readWebsitePresence(token, fetcher = fetch, now = Date.now(), onRead = () => {}, signal) {
+  const response = await signedApiRequest(token, "GET", ACTIVITY_PATH, fetcher, undefined, now, signal);
+  if (response.status === 401) throw new Error("The website rejected the bot activity request.");
+  if (!response.ok || !(response.headers.get("content-type") ?? "").includes("application/json")) {
+    throw new Error("Website activity is temporarily unavailable.");
+  }
+  const body = await response.json();
+  const presence = body?.presence;
+  if (body?.ok !== true || !["online", "idle", "dnd", "invisible"].includes(presence?.status) ||
+      presence.since !== null || presence.afk !== false || !Array.isArray(presence.activities) ||
+      presence.activities.length > 1 ||
+      !presence.activities.every(activity => activity && typeof activity.name === "string" &&
+        activity.name.length > 0 && activity.name.length <= 128 &&
+        Number.isInteger(activity.type) && activity.type >= 0 && activity.type <= 5 &&
+        (activity.state === undefined || (typeof activity.state === "string" && activity.state.length <= 128)) &&
+        (activity.url === undefined || (typeof activity.url === "string" && activity.url.startsWith("https://"))) &&
+        Object.keys(activity).every(key => ["name", "type", "state", "url"].includes(key)))) {
+    throw new Error("Website activity response was invalid.");
+  }
+  onRead(Number.isSafeInteger(body.lastCheckedAt) ? body.lastCheckedAt : null);
+  return { status: presence.status, activities: presence.activities, since: presence.since, afk: presence.afk };
+}
+
+export async function readWindowsStoreSettings(token, fetcher = fetch, now = Date.now(), signal) {
+  const response = await signedApiRequest(token, "GET", STORE_SETTINGS_PATH, fetcher, undefined, now, signal);
+  if (response.status === 401) throw new Error("The website rejected the store settings request.");
+  if (!response.ok || !(response.headers.get("content-type") ?? "").includes("application/json")) {
+    throw new Error("Store settings are temporarily unavailable.");
+  }
+  const settings = await response.json();
+  if (settings?.enabled !== true || !STORE_DOMAINS.includes(settings.domain)) {
+    throw new Error("The website returned invalid store settings.");
+  }
+  return {
+    domain: settings.domain,
+    knownIds: validStoreIds(settings.knownIds) ? [...new Set(settings.knownIds)] : [],
+  };
+}
+
+export async function submitWindowsStoreResult(token, payload, fetcher = fetch, now = Date.now()) {
+  try {
+    const response = await signedApiRequest(token, "POST", STORE_RESULT_PATH, fetcher,
+      { ...payload, mode: "desktop-result" }, now);
+    const detail = await response.json().catch(() => ({}));
+    if (!response.ok || detail?.ok !== true || detail?.authoritative !== true) {
+      return { accepted: false, message: detail.error || "The website did not accept the verified store result." };
+    }
+    return { accepted: true, listingCount: Number(detail.listingCount) || 0 };
+  } catch {
+    return { accepted: false, message: "The website could not be reached to receive the verified store result." };
+  }
+}
+
+export async function submitWindowsBrowserStoreScan(stateDirectory, payload, token, fetcher = fetch, onSiteUpdated = () => {}, now = Date.now()) {
   try {
     const previous = await readLocalStoreState(stateDirectory);
     const saved = await saveLocalStoreState(stateDirectory, payload, previous, now);
-    return { state: "verified", message: `Verified ${saved.ids.length} store listing${saved.ids.length === 1 ? "" : "s"} and saved results on this PC.`,
-      at: saved.checkedAt, storeUrl: payload.targetUrl };
+    const synced = await submitWindowsStoreResult(token, payload, fetcher, now);
+    if (synced.accepted) onSiteUpdated();
+    return {
+      state: "verified", siteSynced: synced.accepted,
+      message: synced.accepted
+        ? `Verified ${saved.ids.length} store listing${saved.ids.length === 1 ? "" : "s"} and updated the website.`
+        : `Verified ${saved.ids.length} store listing${saved.ids.length === 1 ? "" : "s"} locally; the website update will retry with the next check.`,
+      at: saved.checkedAt, storeUrl: payload.targetUrl,
+    };
   } catch {
     return { state: "upload-error", message: "The in-app browser result could not be saved on this PC.", at: now };
   }
@@ -163,22 +246,37 @@ export function createStoreCheckControl(signal) {
   };
 }
 
-export async function runWindowsStoreChecks(signal, report, fetcher = fetch, controls = createStoreCheckControl(signal), stateDirectory) {
+export async function runWindowsStoreChecks(signal, report, fetcher = fetch, controls = createStoreCheckControl(signal), stateDirectory,
+  { token, onSiteUpdated = () => {} } = {}) {
   while (!signal.aborted) {
     const manual = controls.take();
     report({ kind: "store-scan", state: "checking", background: !manual,
       message: manual ? "Checking both storefronts..." : "Checking store in background...", at: Date.now() });
     try {
       const previous = await readLocalStoreState(stateDirectory);
+      let settings = null;
+      if (token) {
+        try { settings = await readWindowsStoreSettings(token, fetcher, Date.now(), signal); }
+        catch { report({ kind: "website-error", message: "The website settings could not be read; using the saved local store state." }); }
+      }
+      const knownIds = [...new Set([...(previous?.ids ?? []), ...(settings?.knownIds ?? [])])];
+      const domains = settings?.domain ? [settings.domain, ...STORE_DOMAINS.filter(domain => domain !== settings.domain)] : STORE_DOMAINS;
       let finalResult = null, challengeUrl = null, challengeDetected = false;
       for (let retry = 0; retry <= 10 && !signal.aborted; retry++) {
         let roundHadChallenge = false;
-        for (const domain of STORE_DOMAINS) {
-          const result = await scanWindowsStore({ enabled: true, domain }, fetcher, Date.now(), previous?.ids ?? []);
+        for (const domain of domains) {
+          const result = await scanWindowsStore({ enabled: true, domain }, fetcher, Date.now(), knownIds);
           if (result.state === "verified") {
             const state = await saveLocalStoreState(stateDirectory, result.payload, previous);
+            const synced = token ? await submitWindowsStoreResult(token, result.payload, fetcher) : null;
+            if (synced?.accepted) onSiteUpdated();
             finalResult = { state: "verified",
-              message: `Verified ${state.ids.length} store listing${state.ids.length === 1 ? "" : "s"} and saved results on this PC.`,
+              siteSynced: token ? synced?.accepted === true : undefined,
+              message: synced?.accepted
+                ? `Verified ${state.ids.length} store listing${state.ids.length === 1 ? "" : "s"} and updated the website.`
+                : token
+                  ? `Verified ${state.ids.length} store listing${state.ids.length === 1 ? "" : "s"} locally; the website update will retry with the next check.`
+                  : `Verified ${state.ids.length} store listing${state.ids.length === 1 ? "" : "s"} and saved results on this PC.`,
               storeUrl: result.payload.targetUrl };
             break;
           }
@@ -207,37 +305,64 @@ export async function runWindowsStoreChecks(signal, report, fetcher = fetch, con
   }
 }
 
-export function createActivityFeed({ reader, notify = () => {} } = {}) {
-  let payload = HIDDEN, key = JSON.stringify(payload), failures = 0;
+export function createActivityFeed({ reader, notify = () => {}, schedule = setTimeout, cancel = clearTimeout } = {}) {
+  let payload = HIDDEN, key = JSON.stringify(payload), failures = 0, refreshTimer = null, refreshing = null, closed = false;
   const listeners = new Set();
-  return {
+  const feed = {
     snapshot: () => payload,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    async refresh() {
+    refresh() {
+      if (refreshing) return refreshing;
+      refreshing = (async () => {
       let next;
       try {
         next = await reader();
-        if (failures) notify("Local activity updates restored.");
+        if (failures) notify("Website activity updates restored.");
         failures = 0;
       } catch (e) {
         failures += 1;
-        if (failures === 1) notify("Local activity couldn't be read. Retrying.");
-        if (failures === 2) notify("Local activity is unavailable; hiding stale text.");
+        if (failures === 1) notify("Website activity couldn't be read. Retrying.");
+        if (failures === 2) notify("Website activity is unavailable; hiding stale text.");
         next = failures < 2 ? payload : HIDDEN;
       }
       const nextKey = JSON.stringify(next);
       if (nextKey !== key) {
         key = nextKey; payload = next;
-        if (!failures) notify("Local activity updated.");
+        if (!failures) notify("Website activity updated.");
         for (const listener of listeners) listener(next);
       }
       return failures ? Math.min(600_000, POLL_MS * 2 ** Math.min(failures, 3)) : POLL_MS;
+      })().finally(() => { refreshing = null; });
+      return refreshing;
+    },
+    scheduleRefresh(delay = 10_000) {
+      if (closed) return;
+      if (refreshTimer !== null) cancel(refreshTimer);
+      refreshTimer = schedule(() => {
+        refreshTimer = null;
+        if (!closed) void feed.refresh();
+      }, Math.max(0, delay));
+      refreshTimer?.unref?.();
+    },
+    close() {
+      closed = true;
+      if (refreshTimer !== null) cancel(refreshTimer);
+      refreshTimer = null;
+      listeners.clear();
     },
   };
+  return feed;
 }
 
-export async function syncActivity(feed, signal) {
+export async function syncActivity(feed, signal, { initialDelay = 0 } = {}) {
+  let firstDelay = initialDelay;
   while (!signal.aborted) {
+    if (firstDelay) {
+      try { await sleep(firstDelay, undefined, { signal }); }
+      catch (e) { if (e?.name !== "AbortError") throw e; }
+      firstDelay = 0;
+      if (signal.aborted) break;
+    }
     const delay = await feed.refresh();
     try { await sleep(delay, undefined, { signal }); }
     catch (e) { if (e?.name !== "AbortError") throw e; }

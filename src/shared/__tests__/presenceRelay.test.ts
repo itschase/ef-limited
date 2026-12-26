@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { handleApiRequest } from "../../api";
 import { createLocalD1 } from "../../localD1";
 import { setMonitorStateValue } from "../../d1";
+import { setScraplingStoreDomain } from "../../storeMonitorConfig";
 import { setMonitorStatus } from "../../kv";
 import { buildDiscordStorePresence, normalizeRichPresenceConfig } from "../richPresence";
 import { getStoreMonitoringHealth, getStoreCheckTiming } from "../storeMonitoring";
@@ -64,6 +65,85 @@ function proofV2(method: "GET" | "HEAD", key = relayKey, stamp = Math.floor(Date
   return "PresenceRelayV2 " + stamp + "." +
     createHmac("sha256", key).update("ef-limited-presence:v2:" + method + ":/api/bot/discord-activity:" + stamp).digest("hex");
 }
+function botProof(method: "GET" | "POST", path: string, stamp = Math.floor(Date.now() / 1000)) {
+  return "PresenceRelayBot " + stamp + "." +
+    createHmac("sha256", token).update(`ef-limited-presence:bot:${method}:${path}:${stamp}`).digest("hex");
+}
+function botRequest(path: string, method: "GET" | "POST", body?: unknown, authorization?: string) {
+  return new Request(new URL(path, url.origin), {
+    method,
+    headers: {
+      ...(authorization ? { Authorization: authorization } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+test("Windows bot can read site store settings and report one verified local result without worker scraping", async () => {
+  const db = createLocalD1();
+  const queued: unknown[] = [];
+  const env = {
+    DB: db,
+    DISCORD_BOT_TOKEN: token,
+    RELEASE_QUEUE: {
+      idFromName: () => "fixture",
+      get: () => ({
+        fetch: async (request: Request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/status") return Response.json({
+            ready: true, availableIds: ["7872442"], timing: null,
+            historyPending: false, deliveriesPending: false,
+          });
+          if (path === "/scan") {
+            queued.push(await request.json());
+            return Response.json({ accepted: true });
+          }
+          assert.fail(`Unexpected release queue path ${path}`);
+        },
+      }),
+    },
+  };
+  await setScraplingStoreDomain({ DB: db }, "everfall.tebex.io");
+  const settingsPath = "/api/bot/windows-store-scan";
+  const settingsAuth = botProof("GET", settingsPath);
+  const badSettingsRequest = botRequest(settingsPath, "GET", undefined, botProof("GET", "/api/bot/discord-activity"));
+  const wrongPath = await handleApiRequest(
+    badSettingsRequest, env, new URL(badSettingsRequest.url));
+  assert.equal(wrongPath?.status, 401);
+  const settingsRequest = botRequest(settingsPath, "GET", undefined, settingsAuth);
+  const settings = await handleApiRequest(settingsRequest, env, new URL(settingsRequest.url));
+  assert.equal(settings?.status, 200);
+  assert.deepEqual(await settings!.json(), { enabled: true, domain: "everfall.tebex.io", knownIds: ["7872442"] });
+
+  const scanPath = "/api/bot/windows-store-result";
+  const body = {
+    verifiedStoreSync: true, source: "windows-app", authoritative: true, cloudflareChallenge: false,
+    httpStatus: 200, responseLength: 1024, durationMs: 40,
+    targetUrl: "https://everfall.tebex.io/category/limited-cars",
+    scanId: "11111111-1111-4111-8111-111111111111", observedAt: Date.now(),
+    listings: [{ id: "12345", name: "Fixture listing" }], confirmedSoldOutIds: [],
+  };
+  const challenged = { ...body, authoritative: false, cloudflareChallenge: true, httpStatus: 403 };
+  const challengedRequest = botRequest(scanPath, "POST", challenged, botProof("POST", scanPath));
+  assert.equal((await handleApiRequest(challengedRequest, env, new URL(challengedRequest.url)))?.status, 400);
+  const unsupportedDomain = { ...body, targetUrl: "https://example.com/category/limited-cars" };
+  const unsupportedDomainRequest = botRequest(scanPath, "POST", unsupportedDomain, botProof("POST", scanPath));
+  assert.equal((await handleApiRequest(unsupportedDomainRequest, env, new URL(unsupportedDomainRequest.url)))?.status, 400);
+  const resultRequest = botRequest(scanPath, "POST", body, botProof("POST", scanPath));
+  const result = await handleApiRequest(resultRequest, env, new URL(resultRequest.url));
+  assert.equal(result?.status, 202);
+  assert.deepEqual(await result!.json(), {
+    ok: true, mode: "desktop-result", authoritative: true, listingCount: 1, accepted: true,
+  });
+  assert.equal(queued.length, 1);
+  assert.deepEqual((queued[0] as any).result.listings.map((item: any) => item.id), ["12345"]);
+  assert.equal((queued[0] as any).source, "windows-app");
+  const duplicateRequest = botRequest(scanPath, "POST", body, botProof("POST", scanPath));
+  const duplicate = await handleApiRequest(duplicateRequest, env, new URL(duplicateRequest.url));
+  assert.equal(duplicate?.status, 429);
+  assert.equal(queued.length, 1);
+});
 
 test("website pairing is method-bound and independent of the bot token; verification does not touch D1", async () => {
   const env = { GATEWAY_TOKEN: relayKey, DISCORD_BOT_TOKEN: token, get DB(): never { throw new Error("must not touch D1"); } };

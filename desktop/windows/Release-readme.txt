@@ -1,14 +1,19 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.24
+Version 1.3.25
 
 Store checks run directly from this PC against both supported storefront
 domains every five minutes while the app is open. Existing store-check
 preferences are preserved. Verified listing IDs and check times are saved
-locally in Data\windows-store-state.json. The Windows app does not use the
-Everfall Limited Watcher Worker, and scan results are not uploaded.
+locally in Data\windows-store-state.json. The app does not use the Watcher
+Worker to fetch store pages. After a successful local check, it sends the
+verified result to the Watcher website so its history and current stock stay
+in sync. The app also reads the bot activity configured on the website and
+sends that activity to Discord; it refreshes the website settings ten seconds
+after a successful activity send.
 When Cloudflare blocks a check, the app retries both domains up to ten
 additional times before opening a hidden in-app WebView2 session. That session
-scans automatically and closes after verified results are saved locally. If
+scans automatically and closes after verified results are saved locally and
+reported to the website. If
 Cloudflare still needs your input, a desktop notification offers to open that
 same browser session for review. The app does not automate CAPTCHA input or
 bypass challenges. Incomplete responses never replace verified store state.
@@ -31,7 +36,7 @@ app's dark style.
 
 The in-app storefront browser uses Microsoft Edge WebView2 and keeps its
 storefront cookies and site storage in this PC's local app data. They are sent
-only to the storefront or Cloudflare as needed, not uploaded to the Watcher.
+only to the storefront as needed, not uploaded to the Watcher.
 Use **Clear store browser data** in the in-app browser to remove site storage,
 cookies, and cache.
 

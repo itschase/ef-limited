@@ -1,5 +1,20 @@
 [
   {
+    "version": "2026.12.26.6",
+    "title": "Keep Windows store status in sync",
+    "summary": "EF Limited Presence now sends successful store checks to the website, so its stock history stays current while scans still run directly on your PC.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Use the website's selected storefront and known active listings when checking locally.",
+      "Keep the bot's Discord activity aligned with the settings you manage on the website.",
+      "Refresh the activity settings shortly after a successful update."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.26.5",
     "title": "Windows store checks stay local",
     "summary": "EF Limited Presence now verifies store availability directly on your PC, without sending scan results to the Watcher service.",
