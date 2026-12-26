@@ -592,7 +592,7 @@ export async function handleApiRequest(
       if (body?.mode === "worker-scan") {
         if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
         const [domain, queue] = await Promise.all([getScraplingStoreDomain(env), readReleaseQueueStatus(env)]);
-        const result = await fetchStoreScanForQueue(queue?.availableIds ?? [], domain);
+        const result = await fetchStoreScanForQueue(queue?.availableIds ?? [], domain, { skipFallbackOnChallenge: true });
         const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
           id: crypto.randomUUID(),
           observedAt: Date.now(),
@@ -614,18 +614,30 @@ export async function handleApiRequest(
           ...queued,
         }, { status: 202, headers: { "Cache-Control": "no-store" } });
       }
-      if (body?.verifiedStoreSync !== true || body.source !== "windows-app") return json({ ok: false, error: "Invalid Windows store scan." }, 400);
+      const browserScan = body?.mode === "browser-scan";
+      if (body?.verifiedStoreSync !== true || body.source !== "windows-app" ||
+        (browserScan && body.authoritative !== true)) return json({ ok: false, error: "Invalid Windows store scan." }, 400);
       const domain = await getScraplingStoreDomain(env);
-      const targetUrl = typeof body.targetUrl === "string" ? new URL(body.targetUrl) : null;
-      if (!targetUrl || targetUrl.protocol !== "https:" || targetUrl.hostname !== domain) return json({ ok: false, error: "Scan domain no longer matches the selected store." }, 409);
-      if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
+      let targetUrl: URL | null = null;
+      try { if (typeof body.targetUrl === "string") targetUrl = new URL(body.targetUrl); } catch {}
+      if (!targetUrl || targetUrl.protocol !== "https:" || targetUrl.hostname !== domain ||
+        targetUrl.port !== "" || targetUrl.username !== "" || targetUrl.password !== "" ||
+        (browserScan && targetUrl.href !== `https://${domain}/category/limited-cars`)) {
+        return json({ ok: false, error: "Scan domain no longer matches the selected store." }, 409);
+      }
+      if (!(await claimWindowsStoreScan(env, manual || browserScan, Date.now(), browserScan ? "browser" : "worker"))) {
+        return json({ ok: false, error: browserScan ? "A browser store scan was accepted in the last minute." :
+          manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
+      }
       const normalized = normalizeExternalStoreScan(body as unknown as Parameters<typeof normalizeExternalStoreScan>[0]);
+      if (browserScan && !normalized.result.authoritative) return json({ ok: false, error: "The in-app browser result was not authoritative." }, 400);
       const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
         id: typeof body.scanId === "string" && /^[a-f0-9-]{36}$/.test(body.scanId) ? body.scanId : crypto.randomUUID(),
         observedAt: Number.isSafeInteger(body.observedAt) ? Number(body.observedAt) : Date.now(),
         source: normalized.source, result: normalized.result,
       });
-      return Response.json({ ok: true, mode: "release-queue", ...queued }, { status: 202, headers: { "Cache-Control": "no-store" } });
+      return Response.json({ ok: true, mode: "release-queue", authoritative: normalized.result.authoritative,
+        listingCount: normalized.result.listings.length, ...queued }, { status: 202, headers: { "Cache-Control": "no-store" } });
     } catch { return json({ ok: false, error: "The store scan could not be saved." }, 503); }
   }
 

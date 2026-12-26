@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStoreCheckControl, runWindowsStoreChecks, scanWindowsStore } from "./watcher-activity.mjs";
+import { createStoreCheckControl, runWindowsStoreChecks, scanWindowsStore, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 test("manual store check wakes the five-minute wait and is consumed once", async () => {
   const control = createStoreCheckControl(new AbortController().signal);
@@ -63,4 +63,38 @@ test("runWindowsStoreChecks triggers Worker-backed scan and reports verified sta
   assert.equal(events[0]?.state, "checking");
   assert.equal(events[1]?.state, "verified");
   assert.equal(events[1]?.message, "Verified 0 store listings.");
+});
+
+test("runWindowsStoreChecks reports the selected storefront for a fresh in-app challenge request", async () => {
+  const controller = new AbortController();
+  const events = [];
+  const fetcher = async (url, options = {}) => {
+    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "GET") {
+      return new Response(JSON.stringify({ enabled: true, domain: "everfall.tebex.io" }), { status: 200 });
+    }
+    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "POST") {
+      controller.abort();
+      return new Response(JSON.stringify({ ok: true, cloudflareChallenge: true, message: "Challenge blocked." }), { status: 202 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
+  assert.equal(events[1]?.state, "cloudflare-challenge");
+  assert.equal(events[1]?.storeUrl, "https://everfall.tebex.io/category/limited-cars");
+  assert.equal("challengePage" in events[1], false);
+});
+
+test("in-app browser results use the signed browser-scan route", async () => {
+  const payload = { verifiedStoreSync: true, source: "windows-app", authoritative: true, targetUrl: "https://everfall.tebex.io/category/limited-cars" };
+  let request;
+  const result = await submitWindowsBrowserStoreScan("a".repeat(64), payload, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, authoritative: true, listingCount: 2 }), { status: 202 });
+  }, 1_800_000_000_000);
+  assert.equal(request.url, "https://everfall-limited-watcher.itschase.workers.dev/api/bot/windows-store-scan");
+  assert.equal(request.options.method, "POST");
+  assert.deepEqual(JSON.parse(request.options.body), { ...payload, mode: "browser-scan", manual: true });
+  assert.match(request.options.headers.Authorization, /^PresenceRelayV2 \d+\.[a-f0-9]{64}$/);
+  assert.equal(result.state, "verified");
+  assert.equal(result.message, "Verified 2 store listings in the in-app browser.");
 });

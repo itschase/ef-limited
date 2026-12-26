@@ -24,6 +24,9 @@ internal static class WindowsReleaseUpdates {
         {"Runtime/presence.mjs",256*1024},
         {"Runtime/watcher-activity.mjs",256*1024},
         {"Runtime/Watcher-brand.ico",1024*1024},
+        {"Runtime/Microsoft.Web.WebView2.Core.dll",8*1024*1024},
+        {"Runtime/Microsoft.Web.WebView2.WinForms.dll",2*1024*1024},
+        {"Runtime/WebView2Loader.dll",2*1024*1024},
     };
     internal sealed class Candidate {
         internal Version Version;

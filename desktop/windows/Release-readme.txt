@@ -1,21 +1,37 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.20
+Version 1.3.21
 
 The app can check the selected public storefront every five minutes while it
 is open. The first launch asks whether to enable checks on this PC. You can
 change that choice from the tray menu. No second administrator switch is
 required; the app uses the domain selected in Store Monitoring. Cloudflare
-challenges and other incomplete responses are reported
-as blocked and never replace verified store history.
+challenges and other incomplete responses are reported as blocked and never
+replace verified store history.
 The Overview has its own Store checks box with On/Off and Check store now
 controls. A manual check uses the selected storefront and reports its result
-in that box. When Cloudflare blocks a check, use the desktop notification
-buttons to open the storefront for manual review or retry. The app does not
-bypass Cloudflare challenges.
+in that box. When Cloudflare blocks a check, **Review in app** opens the selected
+storefront directly in the app's in-app browser so Cloudflare can present a
+fresh challenge to this PC. Complete any challenge yourself, then choose
+**Scan in this browser** to verify the selected storefront using that same
+browser session. If needed, **Load selected store** makes a fresh storefront
+request in the same browser. The app does not bypass Cloudflare challenges.
+Browser cookies and site storage stay in this PC's WebView2 profile and are
+sent only to the storefront or Cloudflare, not uploaded to the Watcher.
+**Clear store browser data** removes site storage, cookies, and cache. Only
+verified public listing and availability results are sent to update shared
+history.
 
 Open Settings > Desktop notifications to choose whether successful website
 reads, store check results, Discord activity sends, and ready updates appear
-on this PC. The taskbar menu and popups use the app's dark style.
+on this PC. Set popup display time from 3 to 60 seconds and background
+transparency from 0 to 80 percent. The taskbar menu and desktop popups use the
+app's dark style.
+
+The in-app storefront browser uses Microsoft Edge WebView2 and keeps its
+storefront cookies and site storage in this PC's local app data. They are sent
+only to the storefront or Cloudflare as needed, not uploaded to the Watcher.
+Use **Clear store browser data** in the in-app browser to remove site storage,
+cookies, and cache.
 
 PERSONAL DISCORD ACTIVITY
 Personal Discord drop activity is on for fresh installations. Existing settings
@@ -33,10 +49,13 @@ layout when saved. Sample counts never go to Discord.
 
 INSTALL
 1. Install Node.js 22 or later (64-bit) in Program Files.
-2. Extract the complete ZIP to a normal writable folder on your PC.
+2. Install the Microsoft Edge WebView2 Runtime if it is not already present.
+   If the in-app browser cannot start, use its link to Microsoft's official
+   WebView2 Runtime download page.
+3. Extract the complete ZIP to a normal writable folder on your PC.
    Keep EF Limited Presence.exe beside the Runtime folder. Do not run from
    inside the ZIP.
-3. Open EF Limited Presence.exe. For an upgrade, quit the old app and
+4. Open EF Limited Presence.exe. For an upgrade, quit the old app and
    preserve its Data folder. Only the EXE, Runtime and this readme need
    replacing.
 
@@ -73,10 +92,12 @@ sleep. The display can still sleep; shutdown and manual sleep still work.
 UPDATES
 Check for updates on the main window verifies, installs and reopens automatically.
 Launch and daily checks do the same, including after the three-hour restart.
-If 1.3.11 rejects the repository rename redirect, install this official ZIP
-manually once; keep Data and replace only the EXE, Runtime, and this guide.
-No tray action is required for later verified releases. Installation waits
-for open dialogs to finish and does not change credentials or history.
+Because 1.3.21 adds WebView2 runtime files to the verified package, users
+upgrading from 1.3.20 must install this official ZIP manually once. Keep Data
+and replace the EXE, Runtime, and this guide. If 1.3.11 still rejects the
+repository rename redirect, install this official ZIP manually as well. Later
+verified releases update automatically. Installation waits for open dialogs
+to finish and does not change credentials or history.
 
 Source: https://github.com/itschase/ef-limited
 

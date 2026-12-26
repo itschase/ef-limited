@@ -34,6 +34,24 @@ async function fetchWindowsStoreRequest(secret, method, path, fetcher = fetch, b
   });
 }
 
+export async function submitWindowsBrowserStoreScan(secret, payload, fetcher = fetch, now = Date.now()) {
+  try {
+    const response = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher,
+      { ...payload, mode: "browser-scan", manual: true }, now);
+    const detail = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { state: response.status === 429 ? "rate-limited" : "upload-error",
+        message: detail.error || "The browser scan could not be saved.", at: now };
+    }
+    return { state: "verified", message: detail.authoritative
+      ? `Verified ${Number(detail.listingCount) || 0} store listings in the in-app browser.`
+      : "The in-app browser scan was accepted.", at: now,
+      storeUrl: typeof payload.targetUrl === "string" ? payload.targetUrl : undefined };
+  } catch {
+    return { state: "upload-error", message: "The in-app browser scan could not reach the service.", at: now };
+  }
+}
+
 function decodeHtml(value) {
   return String(value ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
@@ -139,7 +157,8 @@ export async function runWindowsStoreChecks(signal, secret, report, fetcher = fe
           const state = detail.authoritative ? "verified" : (detail.cloudflareChallenge ? "cloudflare-challenge" : "unverified");
           const message = detail.message || (detail.authoritative ? "Verified store listings." : "Store verification was blocked; prior history was preserved.");
           const storeUrl = ["store.everfallcommunity.com", "everfall.tebex.io"].includes(config.domain) ? `https://${config.domain}/category/limited-cars` : undefined;
-          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain, ...(storeUrl ? { storeUrl } : {}) });
+          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain,
+            ...(storeUrl ? { storeUrl } : {}) });
         }
       } else report({ kind: "store-scan", state: "disabled", message: "Store checks are paused. Turn them on in the app and try again.", at: Date.now(), domain: config.domain });
     } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }

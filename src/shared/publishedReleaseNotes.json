@@ -1,5 +1,20 @@
 [
   {
+    "version": "2026.12.26.2",
+    "title": "Review store challenges in the app",
+    "summary": "Store checks can now be reviewed in EF Limited Presence, without switching to a separate browser.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Open the selected storefront in the in-app browser, complete any access check that appears, and scan using that same browser session.",
+      "Choose how long desktop notifications stay visible and how transparent their background appears.",
+      "Clear the in-app storefront browser's local cookies and cache whenever you choose."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.26.1",
     "title": "Windows checks are easier to review",
     "summary": "EF Limited Presence now brings useful check results to your desktop without interrupting your work.",

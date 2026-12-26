@@ -3,6 +3,7 @@ import { DEFAULT_STORE_DOMAIN, parseStoreDomain, type StoreDomain } from "./shar
 
 const KEY = "monitor:scrapling_store_domain";
 const WINDOWS_LAST_ACCEPTED_KEY = "monitor:windows_store_scan_last_accepted";
+const WINDOWS_BROWSER_LAST_ACCEPTED_KEY = "monitor:windows_browser_store_scan_last_accepted";
 
 export async function getScraplingStoreDomain(env: unknown): Promise<StoreDomain> {
   const db = getD1Database(env);
@@ -19,13 +20,16 @@ export async function setScraplingStoreDomain(env: unknown, domain: StoreDomain)
   return domain;
 }
 
-export async function claimWindowsStoreScan(env: unknown, manual = false, now = Date.now()): Promise<boolean> {
+export async function claimWindowsStoreScan(
+  env: unknown, manual = false, now = Date.now(), source: "worker" | "browser" = "worker"
+): Promise<boolean> {
   const db = getD1Database(env);
   if (!db) throw new Error("Store monitor storage is unavailable.");
+  const key = source === "browser" ? WINDOWS_BROWSER_LAST_ACCEPTED_KEY : WINDOWS_LAST_ACCEPTED_KEY;
   const result = await db.prepare(`
     INSERT INTO monitor_state (key, updated_at, value_json) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at, value_json = excluded.value_json
     WHERE monitor_state.updated_at <= ?
-  `).bind(WINDOWS_LAST_ACCEPTED_KEY, now, JSON.stringify(now), now - (manual ? 60_000 : 5 * 60_000)).run();
+  `).bind(key, now, JSON.stringify(now), now - (manual ? 60_000 : 5 * 60_000)).run();
   return Number(result.meta?.changes ?? 0) === 1;
 }

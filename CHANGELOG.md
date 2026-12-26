@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-26 - In-app storefront challenge recovery and notification controls
+
+- Open the selected storefront directly in WebView2 so Cloudflare presents a fresh challenge to the user's device, then scan from that same browser session.
+- Keep challenge HTML and cookies out of the Worker-to-app relay. Preserve selected-domain checks, separate browser-scan rate limits, and verified history when a response is non-authoritative.
+- Add a local browser-data clearing action and document that storefront cookies remain in the app's local WebView2 profile.
+- Make desktop notification duration and transparency configurable, preserve the previous preference format, and package the WebView2 dependencies. Update the Windows app to 1.3.21.
+
 ## 2026-12-26 - Branded Windows notifications and challenge review
 
 - Add configurable desktop notifications for successful website reads, changed store check results, Discord activity sends, and verified Windows updates.
@@ -609,6 +616,16 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.2 | 2026-12-26 | Review store challenges in the app
+
+Store checks can now be reviewed in EF Limited Presence, without switching to a separate browser.
+
+### Improvements
+
+- Open the selected storefront in the in-app browser, complete any access check that appears, and scan using that same browser session.
+- Choose how long desktop notifications stay visible and how transparent their background appears.
+- Clear the in-app storefront browser's local cookies and cache whenever you choose.
 
 ## 2026.12.26.1 | 2026-12-26 | Windows checks are easier to review
 
