@@ -43,22 +43,24 @@ test("Windows store scan does not fetch when local monitoring is off", async () 
   assert.equal(result.payload, undefined);
 });
 
-test("runWindowsStoreChecks reports checking state before completing a scan", async () => {
+test("runWindowsStoreChecks triggers Worker-backed scan and reports verified status", async () => {
   const controller = new AbortController();
   const events = [];
+  const bodies = [];
   const fetcher = async (url, options = {}) => {
     if (url.endsWith("/api/bot/windows-store-scan") && options.method === "GET") {
-      return new Response(JSON.stringify({ enabled: true, domain: "store.everfallcommunity.com" }), { status: 200 });
+      return new Response(JSON.stringify({ enabled: true, domain: "everfall.tebex.io" }), { status: 200 });
     }
     if (url.endsWith("/api/bot/windows-store-scan") && options.method === "POST") {
+      bodies.push(JSON.parse(options.body));
       controller.abort();
-      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      return new Response(JSON.stringify({ ok: true, authoritative: true, listingCount: 0, message: "Verified 0 store listings." }), { status: 202 });
     }
-    return new Response("<title>Just a moment...</title><div>challenge-platform</div>", {
-      status: 403, headers: { "cf-mitigated": "challenge" },
-    });
+    throw new Error(`unexpected fetch: ${url}`);
   };
   await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
+  assert.deepEqual(bodies, [{ mode: "worker-scan" }]);
   assert.equal(events[0]?.state, "checking");
-  assert.equal(events[1]?.state, "cloudflare-challenge");
+  assert.equal(events[1]?.state, "verified");
+  assert.equal(events[1]?.message, "Verified 0 store listings.");
 });

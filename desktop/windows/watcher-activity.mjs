@@ -131,13 +131,15 @@ export async function runWindowsStoreChecks(signal, secret, report, fetcher = fe
       if (!configResponse.ok) throw new Error("Store monitor settings unavailable.");
       const config = await configResponse.json();
       if (config.enabled) {
-        const result = await scanWindowsStore(secret, config, fetcher);
-        if (result.payload) {
-          if (manual) result.payload.manual = true;
-          const upload = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher, result.payload);
-          if (!upload.ok) { const detail = await upload.json().catch(() => ({})); result.state = upload.status === 429 ? "rate-limited" : "upload-error"; result.message = detail.error || "The scan could not be saved."; }
+        const upload = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher, { mode: "worker-scan", ...(manual ? { manual: true } : {}) });
+        const detail = await upload.json().catch(() => ({}));
+        if (!upload.ok) {
+          report({ kind: "store-scan", state: upload.status === 429 ? "rate-limited" : "upload-error", message: detail.error || "The scan could not be saved.", at: Date.now(), domain: config.domain });
+        } else {
+          const state = detail.authoritative ? "verified" : (detail.cloudflareChallenge ? "cloudflare-challenge" : "unverified");
+          const message = detail.message || (detail.authoritative ? "Verified store listings." : "Store verification was blocked; prior history was preserved.");
+          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain });
         }
-        report({ kind: "store-scan", state: result.state, message: result.message, at: Date.now(), domain: config.domain });
       } else report({ kind: "store-scan", state: "disabled", message: "Store checks are paused. Turn them on in the app and try again.", at: Date.now(), domain: config.domain });
     } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
     try { await controls.wait(STORE_SCAN_MS); } catch { break; }
