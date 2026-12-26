@@ -7,7 +7,7 @@
 
 [Download a Windows release](https://github.com/itschase/ef-limited/releases) · [Project overview](../../README.md)
 
-EF Limited Presence can show verified limited drops on your personal Discord profile and keep the EF Limited bot's profile activity in sync. Store checks, verified IDs, and activity state are handled locally on this PC. The Windows app does not call the Everfall Limited Watcher Worker; its bot connection goes directly to Discord.
+EF Limited Presence can show verified limited drops on your personal Discord profile and keep the EF Limited bot's profile activity in sync. Store pages are checked directly from this PC, and verified IDs and check times are saved locally. Successful scans are sent to the Watcher website to update its history and current stock. The app retrieves the bot activity configured on the website and sends it directly to Discord.
 
 ## Store checks on this PC
 

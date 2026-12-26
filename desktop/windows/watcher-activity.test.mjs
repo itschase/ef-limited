@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStoreCheckControl, readLocalStoreState, runWindowsStoreChecks, scanWindowsStore, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
+import { createStoreCheckControl, readLocalStoreState, readWebsitePresence, runWindowsStoreChecks, scanWindowsStore, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 test("manual store check wakes the five-minute wait and is consumed once", async () => {
   const control = createStoreCheckControl(new AbortController().signal);
@@ -88,21 +88,86 @@ test("runWindowsStoreChecks scans locally and persists only verified state", asy
   }
 });
 
-test("browser verification is saved locally without uploading results", async () => {
+test("successful local scans report once to the website and use its domain and known IDs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ef-store-state-"));
+  const controller = new AbortController();
+  const events = [], reports = [];
+  const token = "fixture-bot-token-that-is-long-enough-to-sign";
+  const fetcher = async (url, options = {}) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/bot/windows-store-scan") {
+      assert.match(options.headers.Authorization, /^PresenceRelayBot /);
+      return Response.json({ enabled: true, domain: "everfall.tebex.io", knownIds: ["67890"] });
+    }
+    if (parsed.pathname === "/api/bot/windows-store-result") {
+      assert.match(options.headers.Authorization, /^PresenceRelayBot /);
+      reports.push(JSON.parse(options.body));
+      return Response.json({ ok: true, authoritative: true, listingCount: 1 }, { status: 202 });
+    }
+    assert.equal(parsed.hostname, "everfall.tebex.io");
+    events.push(parsed.pathname);
+    if (parsed.pathname === "/category/limited-cars") {
+      return new Response('<html><h1>Limited Cars</h1><p>' + "x".repeat(250) + '</p><a href="/package/12345">Car</a></html>', { status: 200 });
+    }
+    return new Response('<meta property="og:title" content="Example Car | Everfall">', { status: 200 });
+  };
+  let activityRefreshes = 0;
+  try {
+    await runWindowsStoreChecks(controller.signal, event => {
+      events.push(event.state);
+      if (event.state === "verified") controller.abort();
+    }, fetcher, undefined, directory, { token, onSiteUpdated: () => activityRefreshes++ });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].source, "windows-app");
+    assert.equal(reports[0].authoritative, true);
+    assert.equal(reports[0].targetUrl, "https://everfall.tebex.io/category/limited-cars");
+    assert.equal(activityRefreshes, 1);
+    assert.deepEqual((await readLocalStoreState(directory)).ids, ["12345"]);
+    assert.ok(events.includes("/package/67890"));
+  } finally {
+    controller.abort();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("website activity is signed and returned without locally composing a replacement", async () => {
+  const token = "fixture-bot-token-that-is-long-enough-to-sign";
+  const configured = { status: "dnd", activities: [{ type: 3, name: "Website-configured status", state: "Current store" }], since: null, afk: false };
+  let checkedAt;
+  const presence = await readWebsitePresence(token, async (url, options) => {
+    assert.equal(new URL(url).pathname, "/api/bot/discord-activity");
+    assert.match(options.headers.Authorization, /^PresenceRelayBot \d{10}\.[0-9a-f]{64}$/);
+    return Response.json({ ok: true, presence: configured, lastCheckedAt: 1_800_000_000_000 });
+  }, 1_800_000_000_000, value => { checkedAt = value; });
+  assert.deepEqual(presence, configured);
+  assert.equal(checkedAt, 1_800_000_000_000);
+});
+
+test("browser verification persists locally and reports the successful result", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ef-browser-state-"));
+  const token = "fixture-bot-token-that-is-long-enough-to-sign";
+  let reported = 0, refreshed = 0;
   try {
     const result = await submitWindowsBrowserStoreScan(directory, {
       verifiedStoreSync: true, source: "windows-app", authoritative: true,
       targetUrl: "https://everfall.tebex.io/category/limited-cars", observedAt: 1_800_000_000_000,
+      httpStatus: 200, cloudflareChallenge: false, scanId: "11111111-1111-4111-8111-111111111111",
       listings: [{ id: "123", name: "Fixture" }], confirmedSoldOutIds: [],
-    });
+    }, token, async (_url, options) => {
+      assert.match(options.headers.Authorization, /^PresenceRelayBot /);
+      reported++;
+      return Response.json({ ok: true, authoritative: true, listingCount: 1 }, { status: 202 });
+    }, () => refreshed++);
     assert.equal(result.state, "verified");
-    assert.match(result.message, /saved results on this PC/);
+    assert.equal(result.siteSynced, true);
+    assert.match(result.message, /updated the website/);
+    assert.equal(reported, 1);
+    assert.equal(refreshed, 1);
     assert.deepEqual((await readLocalStoreState(directory)).ids, ["123"]);
     const rejected = await submitWindowsBrowserStoreScan(directory, {
       verifiedStoreSync: true, source: "windows-app", authoritative: false,
       targetUrl: "https://everfall.tebex.io/category/limited-cars", listings: [], confirmedSoldOutIds: [],
-    });
+    }, token);
     assert.equal(rejected.state, "upload-error");
     assert.deepEqual((await readLocalStoreState(directory)).ids, ["123"]);
   } finally {

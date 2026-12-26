@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26 - Sync verified Windows scans with the website
+
+- Keep storefront fetching local to the Windows app, then submit exactly one signed, authoritative result to the site API so its stock history is current without producing a second Worker-scan log.
+- Read the website-selected storefront and known active IDs; retrieve Discord activity from website configuration before connecting and refresh it ten seconds after a successful send.
+- Keep failed syncs visible while preserving the local verified snapshot. Document the Windows application's API data flow without changing website legal pages. Update the Windows app to 1.3.25.
+
 ## 2026-12-26 - Keep Windows store verification on this PC
 
 - Remove Windows app requests to the Watcher Worker for store scans, saved IDs, pairing, and bot activity reads; scan both storefront domains and persist only verified stock state locally.
@@ -634,6 +640,16 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.6 | 2026-12-26 | Keep Windows store status in sync
+
+EF Limited Presence now sends successful store checks to the website, so its stock history stays current while scans still run directly on your PC.
+
+### Improvements
+
+- Use the website's selected storefront and known active listings when checking locally.
+- Keep the bot's Discord activity aligned with the settings you manage on the website.
+- Refresh the activity settings shortly after a successful update.
 
 ## 2026.12.26.5 | 2026-12-26 | Windows store checks stay local
 

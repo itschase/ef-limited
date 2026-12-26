@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { createActivityFeed, syncActivity, readPersonalDropSnapshot, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
+import { createActivityFeed, syncActivity, readWebsitePresence, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 async function readPersonalLayout() {
   const folder = process.env.EF_PRESENCE_STATE_DIR;
@@ -153,7 +153,6 @@ export function runSession(token, previous, opts = {}) {
       ready = true;
       cancel(deadline);
       publish(currentActivity());
-      if (feed) opts.onPresence?.(currentActivity());
       notify("EF Limited connected. Leave this window open or minimize it.");
     } else if (frame.op === 0 && frame.t === "RESUMED" && resume) {
       ready = true;
@@ -226,9 +225,12 @@ async function main() {
   const storeChecks = createStoreCheckControl(storeController.signal);
   controller.signal.addEventListener("abort", () => storeController.abort(), { once: true });
   const stateDirectory = process.env.EF_PRESENCE_STATE_DIR;
+  let activityFeed;
+  const refreshWebsiteActivity = () => activityFeed?.scheduleRefresh(10_000);
   if (process.env.EF_PRESENCE_STORE_MONITOR === "1" || process.env.EF_PRESENCE_PERSONAL === "1") {
-    runWindowsStoreChecks(storeController.signal, data => report("store-scan", data), fetch, storeChecks, stateDirectory).catch(() =>
-      report("store-scan", { state: "network-error", message: "Store checks stopped unexpectedly." }));
+    runWindowsStoreChecks(storeController.signal, data => report("store-scan", data), fetch, storeChecks, stateDirectory,
+      { token, onSiteUpdated: refreshWebsiteActivity }).catch(() =>
+        report("store-scan", { state: "network-error", message: "Store checks stopped unexpectedly." }));
   }
   if (commands) {
     (async () => {
@@ -244,7 +246,8 @@ async function main() {
             const bytes = Buffer.from(scan, "base64");
             if (bytes.length > 512 * 1024) throw new Error("Browser scan payload too large.");
             const payload = JSON.parse(bytes.toString("utf8"));
-            submitWindowsBrowserStoreScan(stateDirectory, payload).then(data => report("store-scan", data));
+            submitWindowsBrowserStoreScan(stateDirectory, payload, token, fetch, refreshWebsiteActivity)
+              .then(data => report("store-scan", data));
           } catch {
             report("store-scan", { state: "upload-error", message: "The in-app browser result could not be read." });
           }
@@ -256,18 +259,19 @@ async function main() {
   try {
     const onPresence = (payload) => {
       report("sent", { status: payload.status, activity: payload.activities[0] ?? null });
+      refreshWebsiteActivity();
       try { writeFileSync(process.env.EF_PRESENCE_STATE_DIR ? joinPath(process.env.EF_PRESENCE_STATE_DIR, "last-presence-send.json") : new URL("./last-presence-send.json", import.meta.url), JSON.stringify({
         at: Date.now(), status: payload.status, activity: payload.activities[0] ?? null,
       })); } catch {}
     };
-    const activityFeed = createActivityFeed({ reader: async () => {
-      const snapshot = await readPersonalDropSnapshot(stateDirectory);
-      const state = snapshot?.count > 0
-        ? `${snapshot.count} active limited ${snapshot.count === 1 ? "vehicle" : "vehicles"}`
-        : snapshot ? "No active limited vehicles" : "Store status unavailable";
-      return { status: "online", activities: [{ name: "Everfall Limiteds", type: 3, state }], since: null, afk: false };
-    }, notify: console.log });
-    syncing = syncActivity(activityFeed, controller.signal).catch(() => console.error("Local activity updates stopped."));
+    activityFeed = createActivityFeed({
+      reader: () => readWebsitePresence(token, fetch, Date.now(), checkedAt =>
+        report("website-activity", { lastCheckedAt: checkedAt }), controller.signal),
+      notify: console.log,
+    });
+    await activityFeed.refresh();
+    syncing = syncActivity(activityFeed, controller.signal, { initialDelay: POLL_MS })
+      .catch(() => console.error("Website activity updates stopped."));
     let resume = null, attempts = 0;
     while (!controller.signal.aborted) {
       report("connecting");
@@ -293,6 +297,7 @@ async function main() {
   } finally {
     controller.abort();
     terminal?.close();
+    activityFeed?.close();
     await Promise.all([syncing, personal.close()]);
   }
 }
