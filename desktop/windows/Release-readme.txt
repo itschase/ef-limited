@@ -1,12 +1,17 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.22
+Version 1.3.23
 
-The app can check the selected public storefront every five minutes while it
-is open. The first launch asks whether to enable checks on this PC. You can
-change that choice from the tray menu. No second administrator switch is
-required; the app uses the domain selected in Store Monitoring. Cloudflare
-challenges and other incomplete responses are reported as blocked and never
-replace verified store history.
+Fresh installations check the selected public storefront every five minutes
+while the app is open. Existing store-check preferences are preserved, and
+you can change the choice from the tray menu. No second administrator switch
+is required; the app uses the domain selected in Store Monitoring.
+When Cloudflare blocks a check, the app retries both storefront domains up to
+ten additional times before trying the same category in a hidden in-app
+WebView2 session. That session scans automatically and closes after verified
+results are submitted. If Cloudflare still needs your input, a desktop
+notification offers to open that same browser session for review. The app
+does not automate CAPTCHA input or bypass challenges. Incomplete responses
+never replace verified store history.
 The Overview has its own Store checks box with On/Off and Check store now
 controls. A manual check uses the selected storefront and reports its result
 in that box. When Cloudflare blocks a check, **Review in app** opens the selected
@@ -26,9 +31,10 @@ separate attachment on the official release.
 
 Open Settings > Desktop notifications to choose whether successful website
 reads, store check results, Discord activity sends, and ready updates appear
-on this PC. Set popup display time from 3 to 60 seconds and background
-transparency from 0 to 80 percent. The taskbar menu and desktop popups use the
-app's dark style.
+on this PC. Background recovery is quiet on success and notifies you only if
+it cannot complete automatically. Set popup display time from 3 to 60 seconds
+and background transparency from 0 to 80 percent. The taskbar menu and desktop
+popups use the app's dark style.
 
 The in-app storefront browser uses Microsoft Edge WebView2 and keeps its
 storefront cookies and site storage in this PC's local app data. They are sent

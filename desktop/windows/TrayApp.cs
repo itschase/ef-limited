@@ -14,15 +14,15 @@ using Timer = System.Threading.Timer;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.22.0")]
-[assembly: AssemblyFileVersion("1.3.22.0")]
+[assembly: AssemblyVersion("1.3.23.0")]
+[assembly: AssemblyFileVersion("1.3.23.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
     const uint Tray=0x8051, Event=0x8052, Close=0x10, Destroy=2, Paint=15, Command=0x111, Draw=0x2B, Size=5;
     const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319, MainStoreToggle=320, MainStoreCheck=321, NotificationSettings=322;
     const int ChromeHeight=41;
-    const int Chrome=0x151311, Accent=0x9DDE9E, Bg=0x0B0909, Card=0x1B1818, Edge=0x2A2727, Ink=0xFAFAFA, Muted=0xAAA1A1, Green=0xACEF86, Amber=0x47E0FD;
+    const int Chrome=0x151311, Accent=0x9DDE9E, Bg=0x0B0909, Card=0x1B1818, Edge=0x2A2727, Ink=0xFAFAFA, Muted=0xAAA1A1, Green=0xACEF86, Amber=0x47E0FD, Blue=0xF6823B;
     static IntPtr hwnd, icon, smallIcon, small, body, title, strong, settings, faceBg, personalToggleButton, personalCheckButton, storeToggleButton, storeCheckButton, updateButton, chromeMinimizeButton, chromeCloseButton;
     static int scale=96;
     static uint taskbar;
@@ -39,7 +39,8 @@ internal static class TrayApp {
     static bool windowsStoreMonitorEnabled;
     static bool storeRelayPaired;
     static bool storeCheckPending;
-    static bool storeChallengePrompted;
+    static bool backgroundStoreCheckActive,backgroundStoreBrowserStarted;
+    static string backgroundStoreUrl="";
     static DesktopNotificationPreferences notificationPreferences;
     static ContextMenuStrip trayMenu;
     static string windowsStoreStatus="Off";
@@ -302,7 +303,7 @@ internal static class TrayApp {
             case Close: if(!exiting)Minimize();else DestroyWindow(h);return IntPtr.Zero;
             case Size: if(w.ToInt64()==1){Minimize();return IntPtr.Zero;} break;
             case Destroy:
-                exiting=true;CancelRestart();if(relay!=null)relay.Dispose();PostQuitMessage(0);return IntPtr.Zero;
+                exiting=true;StoreReviewDialog.CancelAutomatic();CancelRestart();if(relay!=null)relay.Dispose();PostQuitMessage(0);return IntPtr.Zero;
             case Event:
                 Action a;while(Pending.TryDequeue(out a)){if(!exiting)a();}return IntPtr.Zero;
             case Tray:
@@ -321,8 +322,9 @@ internal static class TrayApp {
         usingBrush(Edge,b=>FrameRect(dc,ref all,b));
         Text(dc,testing?"OFFLINE PREVIEW":"DESKTOP OVERVIEW",R(24,16,320,22),small,Muted);
         Text(dc,"Discord presence",R(24,39,358,39),title,Ink);
-        Fill(dc,R(24,99,6,6),active?Accent:Amber);
-        Text(dc,connection,R(40,92,420,23),body,active?Green:Amber);
+        Fill(dc,R(24,99,6,6),backgroundStoreCheckActive?Blue:(active?Accent:Amber));
+        Text(dc,backgroundStoreCheckActive?"Checking store in background":connection,R(40,92,420,23),body,
+            backgroundStoreCheckActive?Blue:(active?Green:Amber));
         var r=R(24,121,488,97);Fill(dc,r,Card);usingBrush(Edge,b=>FrameRect(dc,ref r,b));
         Fill(dc,R(24,121,3,97),active?Accent:Edge);
         Text(dc,"Current activity",R(38,130,455,19),small,Muted);
@@ -566,7 +568,15 @@ internal static class TrayApp {
         } catch {return false;}
     }
     static bool ReadWindowsStoreMonitor(string folder) {
-        try { return File.ReadAllText(Path.Combine(folder,"windows-store-monitor.preference"))=="on"; }
+        try {
+            string path=Path.Combine(folder,"windows-store-monitor.preference");
+            if(File.Exists(path))return File.ReadAllText(path)=="on";
+            bool fresh=!File.Exists(Path.Combine(folder,"presence-pairing.dpapi"))&&
+                !File.Exists(Path.Combine(folder,"bot-token.dpapi"))&&!File.Exists(Path.Combine(folder,"presence-history.txt"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(path,fresh?"on":"off");
+            return fresh;
+        }
         catch { return false; }
     }
     static void OfferWindowsStoreMonitor() {
@@ -575,6 +585,7 @@ internal static class TrayApp {
         try {
             if(File.Exists(marker))return;
             Directory.CreateDirectory(Data);
+            if(windowsStoreMonitorEnabled){File.WriteAllText(marker,"shown");return;}
             if(File.Exists(priorMarker)){File.WriteAllText(marker,"shown");return;}
             File.WriteAllText(marker,"shown");
             pairingDialog=true;
@@ -599,6 +610,10 @@ internal static class TrayApp {
             File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),next?"on":"off");
             windowsStoreMonitorEnabled=next;
             windowsStoreStatus=next?"Checking selected store":"Off";
+            if(!next) {
+                StoreReviewDialog.CancelAutomatic();
+                backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;storeCheckPending=false;
+            }
             if(relay!=null||next)StartRelay();
             RefreshMainControls();
         } catch { MessageBox(owner,"The setting could not be saved.","EF Limited Presence",0x30); }
@@ -646,7 +661,6 @@ internal static class TrayApp {
     static void RequestStoreCheckNow() {
         if(!windowsStoreMonitorEnabled||!storeRelayPaired||relay==null||applyingUpdate||exiting||storeCheckPending)return;
         try {
-            storeChallengePrompted=false;
             relay.RequestStoreCheckNow();
             storeCheckPending=true;
             windowsStoreStatus="Starting manual store check…";
@@ -656,6 +670,8 @@ internal static class TrayApp {
     static void StartRelay(bool operatorRequested=true) {
         if(testing||exiting||applyingUpdate)return;
         CancelRestart();
+        StoreReviewDialog.CancelAutomatic();
+        backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;
         if(operatorRequested)recovery=new RuntimeRecovery();
         if(personalCheckResult!=null)FinishPersonalCheck("The relay restarted. Try again.");
         storeCheckPending=false;
@@ -747,29 +763,53 @@ internal static class TrayApp {
                 break;
             case "store-scan":
                 var scanState=Get(d,"state") as string;
-                windowsStoreStatus=Clock(Get(d,"at"))+" · "+(Get(d,"message") as string ?? "Store check status updated.");
-                storeCheckPending=scanState=="checking";
-                if(scanState=="verified")storeChallengePrompted=false;
-                if(scanState=="cloudflare-challenge"&&!storeChallengePrompted&&!exiting&&notificationPreferences.StoreCheck) {
+                bool backgroundRequest=Get(d,"background") is bool&&(bool)Get(d,"background");
+                string storeMessage=Get(d,"message") as string ?? "Store check status updated.";
+                if(scanState=="checking") {
+                    storeCheckPending=true;
+                    if(backgroundRequest) {
+                        backgroundStoreCheckActive=true;
+                        windowsStoreStatus="Checking store in background";
+                    } else {
+                        windowsStoreStatus=Clock(Get(d,"at"))+" · "+storeMessage;
+                    }
+                } else {
+                    storeCheckPending=false;
+                    windowsStoreStatus=Clock(Get(d,"at"))+" · "+storeMessage;
+                }
+                if(scanState=="verified") {
+                    bool suppressBackgroundNotice=backgroundStoreCheckActive;
+                    backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;
+                    if(suppressBackgroundNotice)StoreReviewDialog.CancelAutomatic();
+                    if(!suppressBackgroundNotice) {
+                        string fingerprint=scanState+"\n"+storeMessage;
+                        if(fingerprint!=lastStoreNotificationFingerprint) {
+                            lastStoreNotificationFingerprint=fingerprint;
+                            ShowNotification(DesktopNotificationKind.StoreCheck,"Store check",
+                                storeMessage,"Open store",()=>OpenStorefront(Get(d,"storeUrl") as string),"Dismiss",null);
+                        }
+                    }
+                } else if(scanState=="cloudflare-challenge"&&!exiting) {
                     var storeUrl=Get(d,"storeUrl") as string;
-                    storeChallengePrompted=true;
-                    lastStoreNotificationFingerprint="cloudflare-challenge";
-                    RefreshMainControls();
-                    if(storeUrl=="https://store.everfallcommunity.com/category/limited-cars"||storeUrl=="https://everfall.tebex.io/category/limited-cars") {
-                        ShowNotification(DesktopNotificationKind.StoreCheck,"Cloudflare challenge",
-                            "The selected store will open in the in-app browser. Complete any challenge there, then scan using that browser session; verified history was preserved.",
-                            "Review in app",()=>OpenStorefront(storeUrl),"Retry check",()=>RequestStoreCheckNow());
-                    } else ShowNotification(DesktopNotificationKind.StoreCheck,"Store check needs review",
-                        "The result could not be verified. Existing history was preserved.",
-                        "Open app",()=>Show(),"Retry check",()=>RequestStoreCheckNow());
-                } else if(scanState=="verified"||scanState=="unverified"||scanState=="network-error"||
-                    scanState=="partial"||scanState=="rate-limited"||scanState=="upload-error") {
-                    string storeMessage=Get(d,"message") as string ?? "Store check completed.";
-                    string fingerprint=scanState+"\n"+storeMessage;
-                    if(fingerprint!=lastStoreNotificationFingerprint) {
-                        lastStoreNotificationFingerprint=fingerprint;
-                        ShowNotification(DesktopNotificationKind.StoreCheck,"Store check",
-                            storeMessage,"Open store",()=>OpenStorefront(Get(d,"storeUrl") as string),"Dismiss",null);
+                    backgroundStoreCheckActive=true;
+                    if(storeUrl=="https://store.everfallcommunity.com/category/limited-cars"||
+                        storeUrl=="https://everfall.tebex.io/category/limited-cars") {
+                        if(!backgroundStoreBrowserStarted)StartBackgroundStoreReview(storeUrl);
+                    } else BackgroundStoreReviewFailed("The selected store URL could not be verified safely.");
+                } else if(scanState=="unverified"||scanState=="network-error"||scanState=="partial"||
+                    scanState=="rate-limited"||scanState=="upload-error") {
+                    bool suppressBackgroundNotice=backgroundStoreCheckActive;
+                    backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;
+                    if(suppressBackgroundNotice) {
+                        StoreReviewDialog.CancelAutomatic();
+                        BackgroundStoreReviewFailed(storeMessage);
+                    } else {
+                        string fingerprint=scanState+"\n"+storeMessage;
+                        if(fingerprint!=lastStoreNotificationFingerprint) {
+                            lastStoreNotificationFingerprint=fingerprint;
+                            ShowNotification(DesktopNotificationKind.StoreCheck,"Store check",
+                                storeMessage,"Open store",()=>OpenStorefront(Get(d,"storeUrl") as string),"Dismiss",null);
+                        }
                     }
                 }
                 RefreshMainControls();
@@ -793,11 +833,47 @@ internal static class TrayApp {
     }
     static void OpenStorefront(string url) {
         if(url!="https://store.everfallcommunity.com/category/limited-cars"&&url!="https://everfall.tebex.io/category/limited-cars")return;
-        StoreReviewDialog.Show(hwnd,url,Data,json=>{
-            if(relay==null||!storeRelayPaired||exiting)return false;
+        StoreReviewDialog.Show(hwnd,url,Data,SubmitStoreScan);
+    }
+    static bool SubmitStoreScan(string json) {
+        if(relay==null||!storeRelayPaired||exiting)return false;
+        try {
             relay.SubmitStoreScan(json);
+            if(backgroundStoreCheckActive)backgroundStoreBrowserStarted=false;
             return true;
-        });
+        }
+        catch {return false;}
+    }
+    static void StartBackgroundStoreReview(string url) {
+        if(url!="https://store.everfallcommunity.com/category/limited-cars"&&url!="https://everfall.tebex.io/category/limited-cars") {
+            BackgroundStoreReviewFailed("The selected store could not be opened safely.");
+            return;
+        }
+        backgroundStoreUrl=url;backgroundStoreBrowserStarted=true;backgroundStoreCheckActive=true;storeCheckPending=true;
+        windowsStoreStatus="Checking store in background";
+        RefreshMainControls();
+        if(testing)return;
+        StoreReviewDialog.StartAutomatic(hwnd,url,Data,SubmitStoreScan,message=>Post(()=>BackgroundStoreReviewFailed(message)));
+    }
+    static void RetryBackgroundStoreReview(string url) {
+        if(exiting||!windowsStoreMonitorEnabled||!storeRelayPaired||relay==null)return;
+        backgroundStoreUrl=url;backgroundStoreBrowserStarted=true;backgroundStoreCheckActive=true;storeCheckPending=true;
+        windowsStoreStatus="Checking store in background";
+        RefreshMainControls();
+        if(testing)return;
+        StoreReviewDialog.StartAutomatic(hwnd,url,Data,SubmitStoreScan,message=>Post(()=>BackgroundStoreReviewFailed(message)));
+    }
+    static void BackgroundStoreReviewFailed(string message) {
+        if(exiting||!windowsStoreMonitorEnabled)return;
+        backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;storeCheckPending=false;
+        windowsStoreStatus="Background check failed · "+(String.IsNullOrEmpty(message)?"Store verification needs review.":message);
+        string fingerprint="background-review-failed\n"+message;
+        bool changed=fingerprint!=lastStoreNotificationFingerprint;
+        lastStoreNotificationFingerprint=fingerprint;
+        RefreshMainControls();
+        if(changed)ShowNotification(DesktopNotificationKind.StoreCheck,"Store check needs review",
+            "Automatic store verification could not complete. Your verified history was preserved.",
+            "Review in app",()=>OpenStorefront(backgroundStoreUrl),"Retry background",()=>RetryBackgroundStoreReview(backgroundStoreUrl));
     }
     static void SaveDialogPreview(System.Windows.Forms.Form form,string name) {
         using(var bmp=new System.Drawing.Bitmap(form.ClientSize.Width,form.ClientSize.Height)){
@@ -840,6 +916,7 @@ internal static class TrayApp {
         if(!TestRuntimeRecovery())return 25;
         if(!RelayProcess.TestUtf8Output(Root))return 40;
         var fixture=Path.Combine(Root,"preference-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
         string notificationFile=Path.Combine(fixture,"desktop-notifications.preference");
         var notificationDefaults=DesktopNotificationPreferences.Load(notificationFile);
         if(!notificationDefaults.WebsiteRead||!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||
@@ -870,6 +947,8 @@ internal static class TrayApp {
         File.WriteAllText(Path.Combine(oldOn,"presence-pairing.dpapi"),"fixture");
         File.WriteAllText(Path.Combine(oldOn,"personal-drop-activity.enabled"),"enabled");
         if(!ReadPersonalPresence(oldOn))return 37;
+        string freshStore=Path.Combine(fixture,"fresh-store");
+        if(!ReadWindowsStoreMonitor(freshStore)||File.ReadAllText(Path.Combine(freshStore,"windows-store-monitor.preference"))!="on")return 45;
         if(!WindowsReleaseUpdates.SelfTest(Root,Assembly.GetExecutingAssembly().Location))return 26;
         if(!WindowsUpdateInstall.TestTransaction(Root))return 28;
         if(!WindowsUpdateInstall.TestStartupGate(Root))return 29;
@@ -932,10 +1011,12 @@ internal static class TrayApp {
         File.WriteAllText(Path.Combine(fresh,"windows-store-monitor.preference"),"on");
         if(!ReadWindowsStoreMonitor(fresh))return 47;
         windowsStoreMonitorEnabled=true;storeRelayPaired=true;
-        Apply("{\"kind\":\"store-scan\",\"state\":\"checking\",\"at\":1796623000300,\"message\":\"Checking selected store...\"}");
+        Apply("{\"kind\":\"store-scan\",\"state\":\"checking\",\"background\":true,\"at\":1796623000300,\"message\":\"Checking selected store...\"}");
         if(!storeCheckPending||IsWindowEnabled(storeCheckButton))return 48;
         Apply("{\"kind\":\"store-scan\",\"state\":\"cloudflare-challenge\",\"at\":1796623000400,\"message\":\"Cloudflare challenge; verified history was preserved.\",\"storeUrl\":\"https://store.everfallcommunity.com/category/limited-cars\"}");
-        if(storeCheckPending||!windowsStoreStatus.Contains("Cloudflare challenge")||!storeChallengePrompted)return 49;
+        if(!storeCheckPending||!backgroundStoreCheckActive||windowsStoreStatus!="Checking store in background")return 49;
+        Apply("{\"kind\":\"store-scan\",\"state\":\"network-error\",\"at\":1796623000500,\"message\":\"Offline fixture failure.\"}");
+        if(storeCheckPending||backgroundStoreCheckActive||!windowsStoreStatus.Contains("Background check failed"))return 50;
         SavePreview(hwnd,"self-test-main.png");
         bool editorOk=false;
         PersonalActivityDialog.Show(hwnd,fixture,2,done=>done("Fixture confirmed."),form=>{

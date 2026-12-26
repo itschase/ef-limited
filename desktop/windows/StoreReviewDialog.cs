@@ -15,9 +15,43 @@ using Microsoft.Web.WebView2.WinForms;
 internal static class StoreReviewDialog {
     const string WorkerOrigin="https://everfall-limited-watcher.itschase.workers.dev";
     static readonly string[] StoreDomains={"store.everfallcommunity.com","everfall.tebex.io"};
+    static ReviewForm automaticForm;
     internal static void Show(IntPtr owner,string targetUrl,string dataDirectory,Func<string,bool> submit) {
         if(!AllowedCategoryUrl(targetUrl))return;
+        if(automaticForm!=null) {
+            if(automaticForm.Matches(targetUrl)) {
+                automaticForm.ShowForUser(owner);
+                return;
+            }
+            CancelAutomatic();
+        }
         using(var form=new ReviewForm(owner,targetUrl,dataDirectory,submit))form.ShowDialog(new Owner(owner));
+    }
+    internal static void StartAutomatic(IntPtr owner,string targetUrl,string dataDirectory,Func<string,bool> submit,Action<string> failed) {
+        if(!AllowedCategoryUrl(targetUrl)){if(failed!=null)failed("The selected storefront could not be opened safely.");return;}
+        if(automaticForm!=null) {
+            if(automaticForm.Matches(targetUrl)) {
+                if(!automaticForm.IsUserVisible)automaticForm.RetryAutomatically();
+                return;
+            }
+            CancelAutomatic();
+        }
+        var form=new ReviewForm(owner,targetUrl,dataDirectory,submit,true,failed);
+        automaticForm=form;
+        form.FormClosed+=(s,e)=>{if(automaticForm==form)automaticForm=null;};
+        try {
+            IntPtr handle=form.Handle;
+            form.CreateControl();
+            form.InitializeBrowser();
+        } catch {
+            form.ReportAutomaticFailure("The in-app browser could not be started.");
+        }
+    }
+    internal static void CancelAutomatic() {
+        if(automaticForm==null)return;
+        var form=automaticForm;
+        automaticForm=null;
+        form.CancelAutomatic();
     }
     static bool AllowedCategoryUrl(string value) {
         Uri uri;
@@ -30,10 +64,11 @@ internal static class StoreReviewDialog {
         const string url="https://store.everfallcommunity.com/category/limited-cars";
         const string packageUrl="https://store.everfallcommunity.com/package/123";
         bool challengeServed=false,categoryFetched=false,packageFetched=false,verified=false,finished=false,started=false;
+        string failure="";
         using(var form=new Form {ClientSize=new Size(800,500),ShowInTaskbar=false}) {
             var browser=new WebView2 {Dock=DockStyle.Fill};
             form.Controls.Add(browser);
-            using(var timeout=new System.Threading.Timer(_=>{if(!finished)form.BeginInvoke((Action)(()=>form.Close()));},null,15000,System.Threading.Timeout.Infinite)) {
+            using(var timeout=new System.Threading.Timer(_=>{if(!finished){failure="The challenge fixture timed out.";form.BeginInvoke((Action)(()=>form.Close()));}},null,15000,System.Threading.Timeout.Infinite)) {
                 form.Shown+=async (s,e)=>{
                     try {
                         Directory.CreateDirectory(Path.Combine(dataDirectory,"StoreBrowser"));
@@ -54,7 +89,7 @@ internal static class StoreReviewDialog {
                                 return;
                             }
                             if(String.Equals(args.Request.Uri,url,StringComparison.OrdinalIgnoreCase)&&
-                                args.ResourceContext==CoreWebView2WebResourceContext.Fetch) {
+                                args.ResourceContext!=CoreWebView2WebResourceContext.Document) {
                                 categoryFetched=true;
                                 bool cookie=HasFixtureCookie(args.Request);
                                 args.Response=browser.CoreWebView2.Environment.CreateWebResourceResponse(
@@ -75,32 +110,91 @@ internal static class StoreReviewDialog {
                             if(started)return;
                             started=true;
                             try {await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('complete').click()");}
-                            catch {finished=true;form.Close();}
+                            catch(Exception error){failure=error.ToString();finished=true;form.Close();}
                         };
                         browser.CoreWebView2.WebMessageReceived+=(sender,args)=>{
                             try {
                                 var message=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(args.WebMessageAsJson);
                                 if(String.Equals(GetValue(message,"state") as string,"challenge-complete",StringComparison.Ordinal)) {
+                                    failure="Challenge page signaled completion.";
                                     browser.CoreWebView2.ExecuteScriptAsync(ReviewForm.ScanScript(url,new string[0]));
                                     return;
                                 }
+                                failure="state="+Convert.ToString(GetValue(message,"state"))+
+                                    " message="+Convert.ToString(GetValue(message,"message"));
                                 var payload=GetValue(message,"payload") as Dictionary<string,object>;
-                                var listings=GetValue(payload,"listings") as object[];
-                                var listing=listings!=null&&listings.Length==1?listings[0] as Dictionary<string,object>:null;
+                                var listings=GetValue(payload,"listings") as System.Collections.IList;
+                                var listing=listings!=null&&listings.Count==1?listings[0] as Dictionary<string,object>:null;
                                 verified=String.Equals(GetValue(message,"state") as string,"verified",StringComparison.Ordinal)&&
                                     GetValue(payload,"authoritative") is bool&&(bool)GetValue(payload,"authoritative")&&
                                     String.Equals(Convert.ToString(GetValue(listing,"id")),"123",StringComparison.Ordinal);
-                            } catch {verified=false;}
+                            } catch(Exception error){failure=error.ToString();verified=false;}
                             finished=true;form.Close();
                         };
                         browser.CoreWebView2.Navigate(url);
-                    } catch {finished=true;form.Close();}
+                    } catch(Exception error){failure=error.ToString();finished=true;form.Close();}
                 };
                 form.ShowDialog();
             }
             browser.Dispose();
         }
-        return finished&&challengeServed&&categoryFetched&&packageFetched&&verified?0:1;
+        if(!finished||!challengeServed||!categoryFetched||!packageFetched||!verified) {
+            Directory.CreateDirectory(dataDirectory);
+            File.WriteAllText(Path.Combine(dataDirectory,"webview-self-test-failure.txt"),
+                "finished="+finished+" challenge="+challengeServed+" category="+categoryFetched+
+                " package="+packageFetched+" verified="+verified+"\n"+failure);
+            return 1;
+        }
+        return AutomaticSelfTest(dataDirectory);
+    }
+    static int AutomaticSelfTest(string dataDirectory) {
+        const string url="https://store.everfallcommunity.com/category/limited-cars";
+        const string packageUrl="https://store.everfallcommunity.com/package/123";
+        bool categoryFetched=false,packageFetched=false,submitted=false,finished=false;
+        string failure="";
+        Action<CoreWebView2> fixture=core=>{
+            core.AddWebResourceRequestedFilter(url,CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter(packageUrl,CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested+=(sender,args)=>{
+                if(String.Equals(args.Request.Uri,url,StringComparison.OrdinalIgnoreCase)) {
+                    categoryFetched=true;
+                    string category="<html><body><h1>Limited Cars</h1><a href='/package/123'>Fixture car</a><p>"+new string('x',250)+"</p></body></html>";
+                    args.Response=core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(Encoding.UTF8.GetBytes(category),false),200,"Fixture",
+                        "Content-Type: text/html; charset=utf-8\r\n");
+                    return;
+                }
+                if(String.Equals(args.Request.Uri,packageUrl,StringComparison.OrdinalIgnoreCase)) {
+                    packageFetched=true;
+                    const string package="<html><head><title>Fixture vehicle | Everfall</title><meta property='og:title' content='Fixture vehicle'></head><body>Fixture</body></html>";
+                    args.Response=core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(Encoding.UTF8.GetBytes(package),false),200,"Fixture",
+                        "Content-Type: text/html; charset=utf-8\r\n");
+                }
+            };
+        };
+        var form=new ReviewForm(IntPtr.Zero,url,dataDirectory,payload=>{submitted=true;return true;},true,
+            message=>failure=message,fixture);
+        form.FormClosed+=(s,e)=>finished=true;
+        try {
+            IntPtr handle=form.Handle;
+            form.CreateControl();
+            form.InitializeBrowser();
+            var limit=DateTime.UtcNow.AddSeconds(20);
+            while(!finished&&DateTime.UtcNow<limit) {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
+        } finally {
+            if(!finished)form.CancelAutomatic();
+            form.Dispose();
+        }
+        if(finished&&categoryFetched&&packageFetched&&submitted)return 0;
+        Directory.CreateDirectory(dataDirectory);
+        File.WriteAllText(Path.Combine(dataDirectory,"automatic-webview-self-test-failure.txt"),
+            "finished="+finished+" category="+categoryFetched+" package="+packageFetched+
+            " submitted="+submitted+"\n"+failure);
+        return 2;
     }
     static bool HasFixtureCookie(CoreWebView2WebResourceRequest request) {
         try {return request.Headers.GetHeader("Cookie").Contains("fixture_session=accepted");}
@@ -115,21 +209,42 @@ internal static class StoreReviewDialog {
     }
 
     sealed class ReviewForm:Form {
-        readonly string targetUrl,dataDirectory;
-        readonly Func<string,bool> submit;
-        readonly WebView2 browser;
-        readonly Label status;
-        readonly Button scanButton,loadButton,clearButton;
-        readonly LinkLabel runtimeLink;
+        string targetUrl,dataDirectory;
+        Func<string,bool> submit;
+        Action<string> automaticFailure;
+        Action<CoreWebView2> browserFixture;
+        WebView2 browser;
+        Panel toolbar;
+        Label status;
+        Button scanButton,loadButton,clearButton;
+        LinkLabel runtimeLink;
         readonly JavaScriptSerializer json=new JavaScriptSerializer {MaxJsonLength=700000,RecursionLimit=12};
-        bool scanPending,initialized;
+        System.Windows.Forms.Timer automaticTimer;
+        bool scanPending,initialized,initializing,automaticMode,automaticFailureReported,automaticCancelled,closeWhenVerified;
+        int automaticRetries;
 
         internal ReviewForm(IntPtr owner,string target,string data,Func<string,bool> send):base() {
+            Initialize(owner,target,data,send,false,null,null);
+        }
+
+        internal ReviewForm(IntPtr owner,string target,string data,Func<string,bool> send,bool automatic,Action<string> failed):base() {
+            Initialize(owner,target,data,send,automatic,failed,null);
+        }
+
+        internal ReviewForm(IntPtr owner,string target,string data,Func<string,bool> send,bool automatic,Action<string> failed,
+            Action<CoreWebView2> fixture):base() {
+            Initialize(owner,target,data,send,automatic,failed,fixture);
+        }
+
+        void Initialize(IntPtr owner,string target,string data,Func<string,bool> send,bool automatic,Action<string> failed,
+            Action<CoreWebView2> fixture) {
             targetUrl=target;dataDirectory=data;submit=send;
+            automaticMode=automatic;automaticFailure=failed;closeWhenVerified=automatic;browserFixture=fixture;
             Text="Review store challenge";ClientSize=new Size(1100,720);StartPosition=FormStartPosition.CenterParent;
-            ShowInTaskbar=false;Font=new Font("Segoe UI",9);
+            ShowInTaskbar=false;ShowIcon=false;Font=new Font("Segoe UI",9);
+            if(automatic){StartPosition=FormStartPosition.Manual;Location=new Point(-32000,-32000);Opacity=0;FormBorderStyle=FormBorderStyle.None;}
             var content=new Panel {Dock=DockStyle.Fill,BackColor=PresenceTheme.Background};
-            var toolbar=new Panel {Dock=DockStyle.Top,Height=70,BackColor=PresenceTheme.Surface,Padding=new Padding(10,7,10,7)};
+            toolbar=new Panel {Dock=DockStyle.Top,Height=70,BackColor=PresenceTheme.Surface,Padding=new Padding(10,7,10,7),Visible=!automatic};
             var actions=new FlowLayoutPanel {Dock=DockStyle.Left,Width=490,WrapContents=false,BackColor=PresenceTheme.Surface};
             loadButton=new Button {Text="Load selected store",Name="LoadSelectedStore",Width=150,Height=30,Margin=new Padding(0,0,8,0)};
             scanButton=new Button {Text="Scan in this browser",Name="ScanStoreInBrowser",Width=155,Height=30,Enabled=false,Margin=new Padding(0,0,8,0)};
@@ -153,21 +268,38 @@ internal static class StoreReviewDialog {
                 status.Text="Loading the selected store…";
             };
             browser.NavigationCompleted+=(s,e)=> {
+                if(automaticMode) {
+                    if(e.IsSuccess)QueueAutomaticScan(1500);
+                    else RetryAutomaticAfterFailure("The selected store page could not be loaded in the background.");
+                    return;
+                }
                 if(e.IsSuccess){scanButton.Enabled=initialized;status.Text="Review the page, complete any challenge, then scan in this browser.";}
                 else status.Text="The store page could not be loaded inside the app.";
             };
             browser.CoreWebView2InitializationCompleted+=(s,e)=> {
-                if(!e.IsSuccess)ShowRuntimeError();
+                if(!e.IsSuccess){ShowRuntimeError();ReportAutomaticFailure("The in-app browser could not be initialized.");}
             };
             Shown+=(s,e)=>InitializeBrowser();
+            FormClosed+=(s,e)=>StopAutomaticTimer();
             PresenceTheme.Apply(this);
         }
 
-        async void InitializeBrowser() {
+        internal bool Matches(string value) { return String.Equals(targetUrl,value,StringComparison.OrdinalIgnoreCase); }
+        internal bool IsUserVisible { get { return Visible&&!automaticMode; } }
+
+        internal void InitializeBrowser() {
+            if(initialized||initializing||automaticCancelled)return;
+            initializing=true;
+            InitializeBrowserAsync();
+        }
+
+        async void InitializeBrowserAsync() {
             try {
                 Directory.CreateDirectory(Path.Combine(dataDirectory,"StoreBrowser"));
                 var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(dataDirectory,"StoreBrowser"));
                 await browser.EnsureCoreWebView2Async(environment);
+                if(automaticCancelled)return;
+                if(browserFixture!=null)browserFixture(browser.CoreWebView2);
                 browser.CoreWebView2.Settings.AreDevToolsEnabled=false;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled=false;
                 browser.CoreWebView2.NewWindowRequested+=(s,e)=>{e.Handled=true;if(AllowedNavigation(e.Uri))browser.CoreWebView2.Navigate(e.Uri);};
@@ -176,6 +308,9 @@ internal static class StoreReviewDialog {
                 browser.CoreWebView2.Navigate(targetUrl);
             } catch {
                 ShowRuntimeError();
+                ReportAutomaticFailure("The in-app browser could not be initialized. Install or repair the WebView2 Runtime.");
+            } finally {
+                initializing=false;
             }
         }
 
@@ -219,7 +354,7 @@ internal static class StoreReviewDialog {
                 string script=ScanScript(targetUrl,knownIds);
                 await browser.CoreWebView2.ExecuteScriptAsync(script);
             } catch {
-                FinishScan("The in-app browser scan could not be started.");
+                RetryAutomaticAfterFailure("The in-app browser scan could not be started.");
             }
         }
 
@@ -229,6 +364,71 @@ internal static class StoreReviewDialog {
             try {await browser.CoreWebView2.ExecuteScriptAsync("window.__efLimitedScanController&&window.__efLimitedScanController.abort()");}
             catch {}
             FinishScan("The scan was canceled. Existing history was preserved.");
+        }
+
+        internal void ShowForUser(IntPtr owner) {
+            automaticMode=false;automaticFailureReported=false;closeWhenVerified=true;
+            StopAutomaticTimer();
+            toolbar.Visible=true;Opacity=1;FormBorderStyle=FormBorderStyle.Sizable;StartPosition=FormStartPosition.Manual;
+            var area=owner==IntPtr.Zero?Screen.PrimaryScreen.WorkingArea:Screen.FromHandle(owner).WorkingArea;
+            Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
+            if(!Visible)Show(new Owner(owner));
+            WindowState=FormWindowState.Normal;BringToFront();Activate();
+        }
+
+        internal void RetryAutomatically() {
+            if(automaticCancelled)return;
+            automaticMode=true;automaticFailureReported=false;automaticRetries=0;closeWhenVerified=true;
+            StopAutomaticTimer();
+            toolbar.Visible=false;Opacity=0;
+            if(Visible)Hide();
+            if(!initialized){InitializeBrowser();return;}
+            if(scanPending)CancelScan();
+            if(browser.CoreWebView2!=null)browser.CoreWebView2.Navigate(targetUrl);
+        }
+
+        internal void CancelAutomatic() {
+            automaticCancelled=true;
+            StopAutomaticTimer();
+            Close();
+        }
+
+        internal void ReportAutomaticFailure(string message) {
+            if(!automaticMode||automaticFailureReported||automaticCancelled)return;
+            automaticFailureReported=true;
+            if(automaticFailure!=null)automaticFailure(message);
+        }
+
+        void QueueAutomaticScan(int delay) {
+            QueueAutomaticAction(delay,()=>ScanStore());
+        }
+
+        void RetryAutomaticAfterFailure(string message) {
+            FinishScan(message);
+            if(!automaticMode||automaticCancelled)return;
+            if(automaticRetries>=3){ReportAutomaticFailure(message);return;}
+            int delay=2500*(automaticRetries+1);
+            automaticRetries++;
+            QueueAutomaticAction(delay,()=> {
+                if(initialized&&browser.CoreWebView2!=null)browser.CoreWebView2.Navigate(targetUrl);
+                else ReportAutomaticFailure("The in-app browser is no longer available.");
+            });
+        }
+
+        void QueueAutomaticAction(int delay,Action action) {
+            if(!automaticMode||automaticCancelled||automaticFailureReported)return;
+            StopAutomaticTimer();
+            automaticTimer=new System.Windows.Forms.Timer {Interval=delay};
+            automaticTimer.Tick+=(s,e)=>{
+                automaticTimer.Stop();automaticTimer.Dispose();automaticTimer=null;
+                if(automaticMode&&!automaticCancelled&&!automaticFailureReported)action();
+            };
+            automaticTimer.Start();
+        }
+
+        void StopAutomaticTimer() {
+            if(automaticTimer==null)return;
+            automaticTimer.Stop();automaticTimer.Dispose();automaticTimer=null;
         }
 
         void FinishScan(string message) {
@@ -245,7 +445,7 @@ internal static class StoreReviewDialog {
                 var message=json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
                 string state=Get(message,"state") as string;
                 if(state!="verified") {
-                    FinishScan(Get(message,"message") as string??"The page could not be verified; stored history was preserved.");
+                    RetryAutomaticAfterFailure(Get(message,"message") as string??"The page could not be verified; stored history was preserved.");
                     return;
                 }
                 object payload;
@@ -255,8 +455,9 @@ internal static class StoreReviewDialog {
                 status.Text="Verified results are being sent to the Watcher. You can close this window.";
                 scanPending=false;scanButton.Text="Scan in this browser";scanButton.Enabled=false;
                 loadButton.Enabled=false;clearButton.Enabled=true;
+                if(closeWhenVerified)BeginInvoke((Action)(()=>Close()));
             } catch {
-                FinishScan("The browser result could not be safely submitted. Existing history was preserved.");
+                RetryAutomaticAfterFailure("The browser result could not be safely submitted. Existing history was preserved.");
             }
         }
 
@@ -270,6 +471,7 @@ internal static class StoreReviewDialog {
         }
 
         async Task<string[]> LoadKnownIds() {
+            if(browserFixture!=null)return new string[0];
             try {
                 using(var client=new HttpClient()) {
                     client.Timeout=TimeSpan.FromSeconds(8);

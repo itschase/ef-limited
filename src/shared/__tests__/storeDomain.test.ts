@@ -90,3 +90,62 @@ test("Windows challenge checks return status without replaying Worker HTML or fa
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Windows Cloudflare retries check both configured domains ten times before returning the challenge", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = async input => {
+    requested.push(String(input));
+    return new Response('<title>Just a moment...</title><script src="https://challenges.cloudflare.com/turnstile.js"></script>', {
+      status: 403, headers: { "cf-mitigated": "challenge" },
+    });
+  };
+  try {
+    const result = await fetchStoreScanForQueue([], "everfall.tebex.io", {
+      checkBothDomains: true,
+      challengeRetries: 10,
+      challengeRetryDelayMs: 0,
+    });
+    assert.equal(result.authoritative, false);
+    assert.equal(result.cloudflareChallenge, true);
+    assert.equal(result.attempts?.length, 22);
+    assert.deepEqual(requested.slice(0, 4), [
+      "https://everfall.tebex.io/category/limited-cars",
+      "https://store.everfallcommunity.com/category/limited-cars",
+      "https://everfall.tebex.io/category/limited-cars",
+      "https://store.everfallcommunity.com/category/limited-cars",
+    ]);
+    assert.equal(requested.length, 22);
+    assert.equal(requested.filter(url => url.startsWith("https://everfall.tebex.io/")).length, 11);
+    assert.equal(requested.filter(url => url.startsWith("https://store.everfallcommunity.com/")).length, 11);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Windows Cloudflare retries stop as soon as either domain verifies", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = async input => {
+    const url = String(input);
+    requested.push(url);
+    if (url.includes("everfall.tebex.io")) {
+      return new Response('<title>Just a moment...</title><div>challenge-platform</div>', { status: 403 });
+    }
+    return new Response('<h1>Limited Cars</h1>' + " ".repeat(210) + '<a href="/package/123">Car</a>');
+  };
+  try {
+    const result = await fetchStoreScanForQueue([], "everfall.tebex.io", {
+      checkBothDomains: true,
+      challengeRetries: 10,
+      challengeRetryDelayMs: 0,
+    });
+    assert.equal(result.authoritative, true);
+    assert.equal(requested.length, 3);
+    assert.match(requested[0], /everfall\.tebex\.io\/category/);
+    assert.match(requested[1], /store\.everfallcommunity\.com\/category/);
+    assert.match(requested[2], /store\.everfallcommunity\.com\/package\/123/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
