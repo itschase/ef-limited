@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStoreCheckControl, scanWindowsStore } from "./watcher-activity.mjs";
+import { createStoreCheckControl, runWindowsStoreChecks, scanWindowsStore } from "./watcher-activity.mjs";
 
 test("manual store check wakes the five-minute wait and is consumed once", async () => {
   const control = createStoreCheckControl(new AbortController().signal);
@@ -41,4 +41,24 @@ test("Windows store scan does not fetch when local monitoring is off", async () 
   });
   assert.equal(result.state, "disabled");
   assert.equal(result.payload, undefined);
+});
+
+test("runWindowsStoreChecks reports checking state before completing a scan", async () => {
+  const controller = new AbortController();
+  const events = [];
+  const fetcher = async (url, options = {}) => {
+    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "GET") {
+      return new Response(JSON.stringify({ enabled: true, domain: "store.everfallcommunity.com" }), { status: 200 });
+    }
+    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "POST") {
+      controller.abort();
+      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+    }
+    return new Response("<title>Just a moment...</title><div>challenge-platform</div>", {
+      status: 403, headers: { "cf-mitigated": "challenge" },
+    });
+  };
+  await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
+  assert.equal(events[0]?.state, "checking");
+  assert.equal(events[1]?.state, "cloudflare-challenge");
 });
