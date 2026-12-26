@@ -1,5 +1,5 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.16
+Version 1.3.17
 
 The app can check the selected public storefront every five minutes while it
 is open. The first launch asks whether to enable checks on this PC. You can
