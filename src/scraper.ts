@@ -3190,12 +3190,12 @@ export async function fetchStoreScanForQueue(previouslyAvailable: string[], doma
       effectiveDomain = "everfall.tebex.io";
       result = {
         ...fallback,
-        attempts: [...result.attempts, ...fallback.attempts],
+        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
       };
     } else {
       result = {
         ...result,
-        attempts: [...result.attempts, ...fallback.attempts],
+        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
       };
     }
   }
