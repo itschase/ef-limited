@@ -1,5 +1,5 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.21
+Version 1.3.22
 
 The app can check the selected public storefront every five minutes while it
 is open. The first launch asks whether to enable checks on this PC. You can
@@ -20,8 +20,9 @@ sent only to the storefront or Cloudflare, not uploaded to the Watcher.
 **Clear store browser data** removes site storage, cookies, and cache. Only
 verified public listing and availability results are sent to update shared
 history.
-The ZIP also includes **Privacy and terms for WebView 2.md**, which applies only
-to the Windows app and its in-app storefront browser.
+The separate **Privacy and terms for WebView 2.md** document applies only to
+the Windows app and its in-app storefront browser; it is available as a
+separate attachment on the official release.
 
 Open Settings > Desktop notifications to choose whether successful website
 reads, store check results, Discord activity sends, and ready updates appear
