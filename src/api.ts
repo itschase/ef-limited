@@ -86,6 +86,7 @@ import {
   ensureHistoricalKnownListingsPreserved,
   inspectRecoverableDiscordEmbed,
   KNOWN_LIMITED_CARS,
+  fetchStoreScanForQueue,
   manualScanStoreOnly,
   normalizeExternalStoreScan,
   recoverDiscordEmbedTracking,
@@ -587,11 +588,36 @@ export async function handleApiRequest(
       const size = Number(request.headers.get("Content-Length") || 0);
       if (size > 1_000_000) return json({ ok: false, error: "Store scan is too large." }, 413);
       const body = await request.json() as Record<string, unknown>;
+      const manual = body?.manual === true;
+      if (body?.mode === "worker-scan") {
+        if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
+        const [domain, queue] = await Promise.all([getScraplingStoreDomain(env), readReleaseQueueStatus(env)]);
+        const result = await fetchStoreScanForQueue(queue?.availableIds ?? [], domain);
+        const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
+          id: crypto.randomUUID(),
+          observedAt: Date.now(),
+          source: "windows-app",
+          result,
+        });
+        const count = result.listings.length;
+        const message = result.authoritative
+          ? `Verified ${count} store listing${count === 1 ? "" : "s"}.`
+          : (result.notice || "Store verification was blocked; prior history was preserved.");
+        return Response.json({
+          ok: true,
+          mode: "release-queue",
+          authoritative: result.authoritative,
+          listingCount: count,
+          httpStatus: result.httpStatus,
+          cloudflareChallenge: result.cloudflareChallenge,
+          message,
+          ...queued,
+        }, { status: 202, headers: { "Cache-Control": "no-store" } });
+      }
       if (body?.verifiedStoreSync !== true || body.source !== "windows-app") return json({ ok: false, error: "Invalid Windows store scan." }, 400);
       const domain = await getScraplingStoreDomain(env);
       const targetUrl = typeof body.targetUrl === "string" ? new URL(body.targetUrl) : null;
       if (!targetUrl || targetUrl.protocol !== "https:" || targetUrl.hostname !== domain) return json({ ok: false, error: "Scan domain no longer matches the selected store." }, 409);
-      const manual = body.manual === true;
       if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
       const normalized = normalizeExternalStoreScan(body as unknown as Parameters<typeof normalizeExternalStoreScan>[0]);
       const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {

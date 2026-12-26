@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 - Run Windows and automated store scans through the Worker
+
+- Route `EF Limited Presence` store checks through the authenticated Worker scan path (`mode: "worker-scan"`) so desktop scans match the dashboard's **Scan Store** path instead of hitting Cloudflare challenges from Node.js.
+- Fall back to the Worker `/cron` scan in `scrapling_monitor.py` whenever Scrapling receives a non-authoritative or challenged response.
+
 ## 2026-12-25 - Fix Windows release archive paths and update status wrapping
 
 - Ensure `Package-PresenceTray.ps1` writes forward-slash ZIP entry names (`Runtime/...`) so the Windows auto-updater's archive audit and extraction match the expected paths.

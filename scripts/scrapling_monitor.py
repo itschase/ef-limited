@@ -498,6 +498,16 @@ def main() -> int:
             "confirmedSoldOutIds": [],
         }
 
+    if not verified_payload["authoritative"]:
+        fallback_status, fallback_body = post_sync_to_worker({})
+        print(f"Worker fallback scan status={fallback_status}: {fallback_body}")
+        if 200 <= fallback_status < 300:
+            try:
+                if json.loads(fallback_body).get("ok"):
+                    return 0
+            except Exception:
+                pass
+
     verified_payload["scanId"] = str(uuid.uuid4())
     verified_payload["observedAt"] = time.time_ns() // 1_000_000
     worker_status, worker_body = post_sync_to_worker(verified_payload)
