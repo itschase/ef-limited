@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl } from "./watcher-activity.mjs";
+import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 async function readPersonalLayout() {
   const folder = process.env.EF_PRESENCE_STATE_DIR;
@@ -211,7 +211,10 @@ async function main() {
   process.once("SIGINT", () => controller.abort());
   process.once("SIGTERM", () => controller.abort());
   const report = (kind, data = {}) => {
-    if (process.env.EF_PRESENCE_TRAY === "1") console.log(JSON.stringify({ kind, at: Date.now(), ...data }));
+    if (process.env.EF_PRESENCE_TRAY !== "1") return;
+    const details = { ...data };
+    if (kind === "store-scan") delete details.challengePage;
+    console.log(JSON.stringify({ kind, at: Date.now(), ...details }));
   };
   const personal = createPersonalPresenceControl({
     signal: controller.signal, clientId: BOT_ID,
@@ -238,6 +241,17 @@ async function main() {
         if (line === "PERSONAL_ACTIVITY on") personal.setEnabled(true);
         if (line === "PERSONAL_ACTIVITY off") personal.setEnabled(false);
         if (line === "STORE_CHECK_NOW") storeChecks.request();
+        const scan = /^STORE_SCAN_RESULT ([A-Za-z0-9+/]+={0,2})$/.exec(line)?.[1];
+        if (scan && key) {
+          try {
+            const bytes = Buffer.from(scan, "base64");
+            if (bytes.length > 512 * 1024) throw new Error("Browser scan payload too large.");
+            const payload = JSON.parse(bytes.toString("utf8"));
+            submitWindowsBrowserStoreScan(key, payload).then(data => report("store-scan", data));
+          } catch {
+            report("store-scan", { state: "upload-error", message: "The in-app browser scan could not be read." });
+          }
+        }
       } } finally { controller.abort(); }
     })().catch(() => {});
   }

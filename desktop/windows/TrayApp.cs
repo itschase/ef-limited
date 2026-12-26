@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Drawing;
@@ -13,8 +14,8 @@ using Timer = System.Threading.Timer;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.20.0")]
-[assembly: AssemblyFileVersion("1.3.20.0")]
+[assembly: AssemblyVersion("1.3.21.0")]
+[assembly: AssemblyFileVersion("1.3.21.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
@@ -66,13 +67,15 @@ internal static class TrayApp {
     static Version stagedVersion;
     static string stagedUpdate, updateLaunchNonce;
     static int restartGeneration;
-    static readonly JavaScriptSerializer Json=new JavaScriptSerializer { MaxJsonLength=2048,RecursionLimit=8 };
+    static readonly JavaScriptSerializer Json=new JavaScriptSerializer { MaxJsonLength=32768,RecursionLimit=8 };
     [STAThread] public static int Main(string[] args) {
         if(args.Length!=0&&args[0]=="--apply-worker")return WindowsUpdateInstall.RunHelper(args);
         if(args.Length!=0&&args[0]=="--self-test-update-ready")return WindowsUpdateInstall.SelfTestReadyHelper(args);
         if(args.Length==3&&(args[0]=="--tray"||args[0]=="--show")&&args[1]=="--update-ready")updateLaunchNonce=args[2];
         testing=args.Length>0&&args[0]=="--self-test"; startHidden=args.Length>0&&args[0]=="--tray";
         scheduledRestart=args.Length==2&&startHidden&&args[1]=="--scheduled-restart";
+        WebViewRuntimeBootstrap.Initialize(Root);
+        if(args.Length==1&&args[0]=="--self-test-webview")return StoreReviewDialog.SelfTest(Data);
         if(testing) {
             try { return Run(); } catch(Exception e) { File.WriteAllText(Path.Combine(Root,"native-error.txt"),e.ToString()); return 1; }
         }
@@ -265,7 +268,8 @@ internal static class TrayApp {
     }
     static bool ShowNotification(DesktopNotificationKind kind,string title,string message,string primaryText,Action primaryAction,string secondaryText,Action secondaryAction) {
         if(testing||exiting||notificationPreferences==null||!notificationPreferences.Enabled(kind))return false;
-        DesktopNotificationPopup.Show(title,message,primaryText,primaryAction,secondaryText,secondaryAction);
+        DesktopNotificationPopup.Show(title,message,primaryText,primaryAction,secondaryText,secondaryAction,
+            notificationPreferences.DisplaySeconds,notificationPreferences.OpacityPercent);
         return true;
     }
     static IntPtr Dispatch(IntPtr h,uint message,IntPtr w,IntPtr l) {
@@ -685,7 +689,7 @@ internal static class TrayApp {
         var current=new RelayProcess();relay=current;
         try {
             current.Start(Path.Combine(Root,"presence.mjs"),key,paired,personalPresenceEnabled,windowsStoreMonitorEnabled,
-              line=>{if(line.Length<2048&&line.StartsWith("{"))Post(()=>{if(relay==current)Apply(line);});},
+              line=>{if(line.Length<32*1024&&line.StartsWith("{"))Post(()=>{if(relay==current)Apply(line);});},
               code=>Post(()=>{if(relay==current){relay=null;current.Dispose();RelayFailed(code);}}));
         }catch{
             current.Dispose();relay=null;RelayFailed(1);
@@ -753,8 +757,8 @@ internal static class TrayApp {
                     RefreshMainControls();
                     if(storeUrl=="https://store.everfallcommunity.com/category/limited-cars"||storeUrl=="https://everfall.tebex.io/category/limited-cars") {
                         ShowNotification(DesktopNotificationKind.StoreCheck,"Cloudflare challenge",
-                            "The store check was blocked. Review the challenge in your browser; verified history was preserved.",
-                            "Review store",()=>OpenStorefront(storeUrl),"Retry check",()=>RequestStoreCheckNow());
+                            "The selected store will open in the in-app browser. Complete any challenge there, then scan using that browser session; verified history was preserved.",
+                            "Review in app",()=>OpenStorefront(storeUrl),"Retry check",()=>RequestStoreCheckNow());
                     } else ShowNotification(DesktopNotificationKind.StoreCheck,"Store check needs review",
                         "The result could not be verified. Existing history was preserved.",
                         "Open app",()=>Show(),"Retry check",()=>RequestStoreCheckNow());
@@ -789,7 +793,11 @@ internal static class TrayApp {
     }
     static void OpenStorefront(string url) {
         if(url!="https://store.everfallcommunity.com/category/limited-cars"&&url!="https://everfall.tebex.io/category/limited-cars")return;
-        try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}
+        StoreReviewDialog.Show(hwnd,url,Data,json=>{
+            if(relay==null||!storeRelayPaired||exiting)return false;
+            relay.SubmitStoreScan(json);
+            return true;
+        });
     }
     static void SaveDialogPreview(System.Windows.Forms.Form form,string name) {
         using(var bmp=new System.Drawing.Bitmap(form.ClientSize.Width,form.ClientSize.Height)){
@@ -834,10 +842,20 @@ internal static class TrayApp {
         var fixture=Path.Combine(Root,"preference-"+Guid.NewGuid().ToString("N"));
         string notificationFile=Path.Combine(fixture,"desktop-notifications.preference");
         var notificationDefaults=DesktopNotificationPreferences.Load(notificationFile);
-        if(!notificationDefaults.WebsiteRead||!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||!notificationDefaults.UpdateReady)return 57;
+        if(!notificationDefaults.WebsiteRead||!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||
+            !notificationDefaults.UpdateReady||notificationDefaults.DisplaySeconds!=DesktopNotificationPreferences.DefaultDisplaySeconds||
+            notificationDefaults.OpacityPercent!=DesktopNotificationPreferences.DefaultOpacityPercent)return 57;
+        File.WriteAllText(notificationFile,"5");
+        var notificationLegacy=DesktopNotificationPreferences.Load(notificationFile);
+        if(!notificationLegacy.WebsiteRead||notificationLegacy.StoreCheck||!notificationLegacy.ActivitySent||
+            notificationLegacy.UpdateReady||notificationLegacy.DisplaySeconds!=DesktopNotificationPreferences.DefaultDisplaySeconds||
+            notificationLegacy.OpacityPercent!=DesktopNotificationPreferences.DefaultOpacityPercent)return 60;
         notificationDefaults.WebsiteRead=false;notificationDefaults.ActivitySent=false;notificationDefaults.Save(notificationFile);
         var notificationReload=DesktopNotificationPreferences.Load(notificationFile);
         if(notificationReload.WebsiteRead||!notificationReload.StoreCheck||notificationReload.ActivitySent||!notificationReload.UpdateReady)return 58;
+        notificationReload.DisplaySeconds=28;notificationReload.OpacityPercent=65;notificationReload.Save(notificationFile);
+        notificationReload=DesktopNotificationPreferences.Load(notificationFile);
+        if(notificationReload.DisplaySeconds!=28||notificationReload.OpacityPercent!=65)return 59;
         File.Delete(notificationFile);
         string fresh=Path.Combine(fixture,"fresh"), old=Path.Combine(fixture,"old"), oldOn=Path.Combine(fixture,"old-on");
         if(!ReadPersonalPresence(fresh))return 33;

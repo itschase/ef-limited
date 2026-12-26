@@ -3181,10 +3181,13 @@ export async function updateAfterQueuedStoreScan(env: any, soldOutIds: string[])
   });
 }
 
-export async function fetchStoreScanForQueue(previouslyAvailable: string[], domain?: StoreDomain): Promise<StoreFetchResult> {
+export async function fetchStoreScanForQueue(
+  previouslyAvailable: string[], domain?: StoreDomain, options: { skipFallbackOnChallenge?: boolean } = {}
+): Promise<StoreFetchResult> {
   let effectiveDomain: StoreDomain | undefined = domain;
   let result = await fetchStoreListings("cron-fetch", domain);
-  if (!result.authoritative && domain !== "everfall.tebex.io") {
+  if (!result.authoritative && domain !== "everfall.tebex.io" &&
+    !(options.skipFallbackOnChallenge && result.cloudflareChallenge)) {
     const fallback = await fetchStoreListings("cron-fetch", "everfall.tebex.io");
     if (fallback.authoritative) {
       effectiveDomain = "everfall.tebex.io";
@@ -3193,8 +3196,9 @@ export async function fetchStoreScanForQueue(previouslyAvailable: string[], doma
         attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
       };
     } else {
+      const page = !result.cloudflareChallenge && fallback.cloudflareChallenge ? fallback : result;
       result = {
-        ...result,
+        ...page,
         attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
       };
     }

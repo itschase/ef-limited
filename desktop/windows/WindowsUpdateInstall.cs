@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 internal static class WindowsUpdateInstall {
-    static readonly string[] RuntimeFiles={"presence.mjs","watcher-activity.mjs","Watcher-brand.ico"};
+    static readonly string[] RuntimeFiles={"presence.mjs","watcher-activity.mjs","Watcher-brand.ico",
+        "Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll"};
     const string ExeName="EF Limited Presence.exe";
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378";
     internal enum Outcome { Applied, Restored, RecoveryRequired }
@@ -296,7 +297,7 @@ internal static class WindowsUpdateInstall {
             if(WindowsReleaseUpdates.StreamDigest(input)!=digest)throw new InvalidDataException();
             input.Position=0;
             using(var zip=new ZipArchive(input,ZipArchiveMode.Read,false)) {
-                foreach(var name in RuntimeFiles)Extract(zip.GetEntry("Runtime/"+name),Path.Combine(runtime,name),1024*1024);
+                foreach(var name in RuntimeFiles)Extract(zip.GetEntry("Runtime/"+name),Path.Combine(runtime,name),8*1024*1024);
                 Extract(zip.GetEntry(ExeName),newExe,8*1024*1024);
             }
         }

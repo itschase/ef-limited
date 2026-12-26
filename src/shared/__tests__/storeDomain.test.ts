@@ -64,3 +64,29 @@ test("selected domain is used for category, details and sold-out verification", 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Windows challenge checks return status without replaying Worker HTML or falling back domains", async () => {
+  const originalFetch = globalThis.fetch;
+  const html = '<title>Just a moment...</title><script src="https://challenges.cloudflare.com/turnstile.js"></script>';
+  const requested: string[] = [];
+  globalThis.fetch = async input => {
+    requested.push(String(input));
+    return new Response(html, {
+      status: 403,
+      headers: { "cf-mitigated": "challenge", "set-cookie": "cf_chl=review; Path=/; Secure; HttpOnly" },
+    });
+  };
+  try {
+    const review = await fetchStoreListings("cron-fetch", "everfall.tebex.io");
+    assert.equal(review.authoritative, false);
+    assert.equal("challengePage" in review, false);
+    assert.deepEqual(requested, ["https://everfall.tebex.io/category/limited-cars"]);
+    requested.length = 0;
+    const selectedChallenge = await fetchStoreScanForQueue([], "store.everfallcommunity.com", { skipFallbackOnChallenge: true });
+    assert.equal(selectedChallenge.authoritative, false);
+    assert.equal(selectedChallenge.cloudflareChallenge, true);
+    assert.deepEqual(requested, ["https://store.everfallcommunity.com/category/limited-cars"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

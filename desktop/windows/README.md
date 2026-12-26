@@ -11,13 +11,13 @@ EF Limited Presence can show verified limited drops on your personal Discord pro
 
 ## Store checks on this PC
 
-On first launch of the updated app, choose whether this PC should check the selected public store every five minutes while EF Limited Presence is open. The Overview has a dedicated **Store checks** box with separate on/off and **Check store now** controls. The tray menu has the same options. Scans use the domain selected on the Watcher website's Store Monitoring page and report through the existing Worker store history and release queue. The app does not use private Tebex APIs or browser cookies. A Cloudflare challenge, HTTP error, or incomplete package response is reported as blocked and does not replace verified history. Local PC scans can still be challenged.
+On first launch of the updated app, choose whether this PC should check the selected public store every five minutes while EF Limited Presence is open. The Overview has a dedicated **Store checks** box with separate on/off and **Check store now** controls. The tray menu has the same options. Scans use the domain selected on the Watcher website's Store Monitoring page and report through the existing Worker store history and release queue. A Cloudflare challenge, HTTP error, or incomplete package response is reported as blocked and does not replace verified history. Local PC scans can still be challenged.
 
-When Cloudflare blocks a store check, a branded desktop notification offers **Review store** to open the storefront in your browser or **Retry check** to run the check again. The app does not automate or bypass the challenge; complete any review in your browser. Right-click the tray icon for the matching dark-styled app menu.
+When Cloudflare blocks a store check, a branded desktop notification offers **Review store** to open the selected storefront directly in the in-app browser or **Retry check** to run the check again. Cloudflare can then present a fresh challenge to this PC; complete it yourself and choose **Scan in this browser** to verify using the same browser session. The app does not automate or bypass challenges. Its dedicated WebView2 profile keeps store cookies and site data in this PC's local app data; they are sent only to the store or Cloudflare and never uploaded to the Watcher. Choose **Clear store browser data** in the in-app browser to remove cookies, cache, and site storage. Right-click the tray icon for the matching dark-styled app menu.
 
 ## Desktop notifications
 
-Open **Settings → Desktop notifications** to independently enable or disable notices for the first successful Watcher website read after startup or recovery, changed store check results, Discord activity sends (personal and bot relay), and ready application updates. Repeated identical results are grouped to avoid repeated popups. Notifications are displayed as short-lived, branded desktop popups with relevant actions.
+Open **Settings → Desktop notifications** to independently enable or disable notices for the first successful Watcher website read after startup or recovery, changed store check results, Discord activity sends (personal and bot relay), and ready application updates. Repeated identical results are grouped to avoid repeated popups. Set the branded popup's display time from 3 to 60 seconds and its background transparency from 0 to 80 percent. Use the **Review store** and **Retry check** actions when available.
 
 ## Personal Discord drop activity
 
@@ -35,7 +35,7 @@ Use **Elapsed timer** to start the Discord clock at the oldest still-in-stock dr
 
 ## Build and open
 
-Requires Windows with .NET Framework 4.x and Node.js 22+ installed under Program Files. From this repository, run:
+Requires Windows with .NET Framework 4.x, Node.js 22+ under Program Files, and the Microsoft Edge WebView2 Runtime. If the runtime is missing, the in-app browser links to Microsoft's official download page. From this repository, run:
 
 ```powershell
 .\desktop\windows\Build-PresenceTray.ps1 -OutputDirectory 'D:\Platforms\Windows Applications\EF Limited Presence'
@@ -45,7 +45,7 @@ Quit the running tray app before upgrading. Open `EF Limited Presence.exe` from 
 
 ## Package a standalone release
 
-Run `.\desktop\windows\Package-PresenceTray.ps1 -OutputDirectory <directory>` from the checkout. The script uses a fresh staging folder, audits the five allowed ZIP entries, and writes a SHA-256 checksum file beside the archive. Upload only the ZIP and checksum to GitHub Releases; do not upload the staging folder or an already configured installation.
+Run `.\desktop\windows\Package-PresenceTray.ps1 -OutputDirectory <directory>` from the checkout. The script uses a fresh staging folder, audits the expected ZIP entries (including the exact WebView2 runtime files), verifies the one-time manual-upgrade note, and writes a SHA-256 checksum file beside the archive. Upload only the ZIP and checksum to GitHub Releases; do not upload the staging folder or an already configured installation.
 
 ## Using the tray app
 
@@ -59,7 +59,7 @@ The relay resumes its Discord session after a temporary drop. If the child proce
 
 The app automatically checks at launch, including when it reopens after the three-hour restart, and after its daily check. It applies verified updates when no dialog or other installation is in progress. **Check for updates** on the main window does the same immediately. If another dialog is busy, the app waits until you finish. No tray action is required; the updated app reopens automatically.
 
-Only newer stable Windows releases from the official GitHub repository are eligible. The updater verifies the ZIP against its GitHub SHA-256 digest, checks the archive, and keeps a rollback copy. It does not change your credentials or history. If verification fails, the current version keeps running. Installed binaries that still use the old repository API URL may reject GitHub’s rename redirect. In that case, download the official ZIP manually, quit the running app, and keep the existing `Data` directory when upgrading. The published 1.3.12 build uses the permanent GitHub repository ID without relaxing download checks.
+Only newer stable Windows releases from the official GitHub repository are eligible. The updater verifies the ZIP against its GitHub SHA-256 digest, checks the archive, and keeps a rollback copy. It does not change your credentials or history. If verification fails, the current version keeps running. Because 1.3.21 adds WebView2 files to the verified package, users upgrading from 1.3.20 must install the official ZIP manually once; later releases update automatically. Keep the existing `Data` directory. Installed binaries that still use the old repository API URL may reject GitHub's rename redirect; download the official ZIP manually in that case as well. The published 1.3.12 build uses the permanent GitHub repository ID without relaxing download checks.
 
 ## Pair this website
 
