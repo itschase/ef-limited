@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25 - Fix Windows release archive paths and update status wrapping
+
+- Ensure `Package-PresenceTray.ps1` writes forward-slash ZIP entry names (`Runtime/...`) so the Windows auto-updater's archive audit and extraction match the expected paths.
+- Expand the Windows updates card height so multi-line update status and error messages wrap cleanly without clipping.
+
 ## 2026-12-25 - Windows app layout, store status, and dialog polish
 
 - Expand the EF Limited Presence overview window height so the bottom **View history** and **Hide to tray** buttons are never clipped, and give the Store checks status area two-line wrapping for longer challenge/verification messages.
