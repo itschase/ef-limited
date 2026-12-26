@@ -15,6 +15,9 @@ if ($readmeText -notmatch '(?is)upgrading\s+from\s+1\.3\.20\s+must\s+install\s+t
     throw 'Release notes must document the one-time manual ZIP upgrade from 1.3.20.'
 }
 Copy-Item -LiteralPath $readme -Destination (Join-Path $stage 'Read me.txt')
+$privacyTerms=Join-Path $PSScriptRoot '..\..\privacy and terms for WebView 2.md'
+if (!(Test-Path -LiteralPath $privacyTerms -PathType Leaf)) { throw 'Windows app Privacy and Terms document is missing.' }
+Copy-Item -LiteralPath $privacyTerms -Destination (Join-Path $stage 'Privacy and terms for WebView 2.md')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
@@ -24,7 +27,7 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$entryName,[IO.Compression.CompressionLevel]::Optimal)
     }
 } finally { $archive.Dispose() }
-$expected=@('EF Limited Presence.exe','Read me.txt','Runtime/Watcher-brand.ico','Runtime/presence.mjs','Runtime/watcher-activity.mjs',
+$expected=@('EF Limited Presence.exe','Read me.txt','Privacy and terms for WebView 2.md','Runtime/Watcher-brand.ico','Runtime/presence.mjs','Runtime/watcher-activity.mjs',
     'Runtime/Microsoft.Web.WebView2.Core.dll','Runtime/Microsoft.Web.WebView2.WinForms.dll','Runtime/WebView2Loader.dll')
 $expectedWebViewFiles=@('Runtime/Microsoft.Web.WebView2.Core.dll','Runtime/Microsoft.Web.WebView2.WinForms.dll','Runtime/WebView2Loader.dll')
 $archive=[IO.Compression.ZipFile]::OpenRead($zip)

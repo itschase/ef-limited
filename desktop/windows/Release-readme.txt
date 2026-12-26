@@ -20,6 +20,8 @@ sent only to the storefront or Cloudflare, not uploaded to the Watcher.
 **Clear store browser data** removes site storage, cookies, and cache. Only
 verified public listing and availability results are sent to update shared
 history.
+The ZIP also includes **Privacy and terms for WebView 2.md**, which applies only
+to the Windows app and its in-app storefront browser.
 
 Open Settings > Desktop notifications to choose whether successful website
 reads, store check results, Discord activity sends, and ready updates appear
