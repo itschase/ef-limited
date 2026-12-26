@@ -1,5 +1,20 @@
 [
   {
+    "version": "2026.12.26.4",
+    "title": "Quieter Windows store checks",
+    "summary": "Windows store checks now retry automatically and keep successful recovery out of your way.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Fresh installations enable store checks by default, without changing existing choices.",
+      "The app retries both storefront addresses before attempting a quiet in-app scan.",
+      "If a challenge still needs your attention, a notification opens the same in-app browser for review."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.26.3",
     "title": "Fix Windows in-app store review",
     "summary": "The in-app store review now opens reliably after installing the Windows app from its official download.",

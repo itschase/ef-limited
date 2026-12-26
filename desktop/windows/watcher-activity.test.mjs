@@ -61,6 +61,7 @@ test("runWindowsStoreChecks triggers Worker-backed scan and reports verified sta
   await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
   assert.deepEqual(bodies, [{ mode: "worker-scan" }]);
   assert.equal(events[0]?.state, "checking");
+  assert.equal(events[0]?.background, true);
   assert.equal(events[1]?.state, "verified");
   assert.equal(events[1]?.message, "Verified 0 store listings.");
 });

@@ -143,7 +143,8 @@ export function createStoreCheckControl(signal) {
 export async function runWindowsStoreChecks(signal, secret, report, fetcher = fetch, controls = createStoreCheckControl(signal)) {
   while (!signal.aborted) {
     const manual = controls.take();
-    report({ kind: "store-scan", state: "checking", message: manual ? "Checking selected store..." : "Checking selected store...", at: Date.now() });
+    report({ kind: "store-scan", state: "checking", background: !manual,
+      message: manual ? "Checking selected store..." : "Checking selected store...", at: Date.now() });
     try {
       const configResponse = await fetchWindowsStoreRequest(secret, "GET", "/api/bot/windows-store-scan", fetcher);
       if (!configResponse.ok) throw new Error("Store monitor settings unavailable.");

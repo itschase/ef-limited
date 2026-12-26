@@ -3182,26 +3182,43 @@ export async function updateAfterQueuedStoreScan(env: any, soldOutIds: string[])
 }
 
 export async function fetchStoreScanForQueue(
-  previouslyAvailable: string[], domain?: StoreDomain, options: { skipFallbackOnChallenge?: boolean } = {}
+  previouslyAvailable: string[], domain?: StoreDomain, options: {
+    skipFallbackOnChallenge?: boolean;
+    checkBothDomains?: boolean;
+    challengeRetries?: number;
+    challengeRetryDelayMs?: number;
+  } = {}
 ): Promise<StoreFetchResult> {
-  let effectiveDomain: StoreDomain | undefined = domain;
-  let result = await fetchStoreListings("cron-fetch", domain);
-  if (!result.authoritative && domain !== "everfall.tebex.io" &&
-    !(options.skipFallbackOnChallenge && result.cloudflareChallenge)) {
-    const fallback = await fetchStoreListings("cron-fetch", "everfall.tebex.io");
-    if (fallback.authoritative) {
-      effectiveDomain = "everfall.tebex.io";
-      result = {
-        ...fallback,
-        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
-      };
-    } else {
-      const page = !result.cloudflareChallenge && fallback.cloudflareChallenge ? fallback : result;
-      result = {
-        ...page,
-        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
-      };
+  const scanDomains = async () => {
+    let effectiveDomain: StoreDomain | undefined = domain;
+    let result = await fetchStoreListings("cron-fetch", domain);
+    const shouldFallback = !result.authoritative && (options.checkBothDomains ||
+      (domain !== "everfall.tebex.io" && !(options.skipFallbackOnChallenge && result.cloudflareChallenge)));
+    if (shouldFallback) {
+      const fallbackDomain: StoreDomain | undefined = domain === "everfall.tebex.io"
+        ? (options.checkBothDomains ? "store.everfallcommunity.com" : undefined)
+        : "everfall.tebex.io";
+      if (fallbackDomain) {
+        const fallback = await fetchStoreListings("cron-fetch", fallbackDomain);
+        if (fallback.authoritative) {
+          effectiveDomain = fallbackDomain;
+          result = { ...fallback, attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])] };
+        } else {
+          const page = !result.cloudflareChallenge && fallback.cloudflareChallenge ? fallback : result;
+          result = { ...page, attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])] };
+        }
+      }
     }
+    return { result, effectiveDomain };
+  };
+  let { result, effectiveDomain } = await scanDomains();
+  const retryCount = Math.max(0, Math.min(10, Math.floor(options.challengeRetries ?? 0)));
+  const retryDelay = Math.max(0, Math.min(5_000, Math.floor(options.challengeRetryDelayMs ?? 500)));
+  for (let retry = 0; result.cloudflareChallenge && retry < retryCount; retry++) {
+    if (retryDelay) await new Promise(resolve => setTimeout(resolve, retryDelay));
+    const next = await scanDomains();
+    result = { ...next.result, attempts: [...(result.attempts ?? []), ...(next.result.attempts ?? [])] };
+    effectiveDomain = next.effectiveDomain;
   }
   if (!result.authoritative) return result;
   const active = new Set(result.listings.map(listing => listing.id));

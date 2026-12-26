@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26 - Quiet Windows store retries and background review
+
+- Enable store checks by default on fresh Windows installations while preserving every existing preference.
+- Retry both allowed storefront domains ten times after a Cloudflare challenge before returning the blocked result; keep the signed Worker scan limit and browser-scan limit unchanged.
+- Run the in-app WebView2 scan invisibly after the retry sequence, close it after successful submission, and show a branded review notification only if automatic verification fails. Do not automate CAPTCHA input. Update the Windows app to 1.3.23.
+
 ## 2026-12-26 - Fix in-app Cloudflare review on downloaded installs
 
 - Load the bundled WebView2 managed assemblies from bytes and restrict resolution to the app's two known WebView2 assemblies. This avoids .NET Framework blocking the assemblies when Windows marks files extracted from the downloaded ZIP as coming from the Internet.
@@ -621,6 +627,16 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.4 | 2026-12-26 | Quieter Windows store checks
+
+Windows store checks now retry automatically and keep successful recovery out of your way.
+
+### Improvements
+
+- Fresh installations enable store checks by default, without changing existing choices.
+- The app retries both storefront addresses before attempting a quiet in-app scan.
+- If a challenge still needs your attention, a notification opens the same in-app browser for review.
 
 ## 2026.12.26.3 | 2026-12-26 | Fix Windows in-app store review
 

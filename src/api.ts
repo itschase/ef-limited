@@ -592,7 +592,11 @@ export async function handleApiRequest(
       if (body?.mode === "worker-scan") {
         if (!(await claimWindowsStoreScan(env, manual))) return json({ ok: false, error: manual ? "A manual Windows app check was accepted in the last minute." : "A Windows app check was accepted in the last five minutes." }, 429);
         const [domain, queue] = await Promise.all([getScraplingStoreDomain(env), readReleaseQueueStatus(env)]);
-        const result = await fetchStoreScanForQueue(queue?.availableIds ?? [], domain, { skipFallbackOnChallenge: true });
+        const result = await fetchStoreScanForQueue(queue?.availableIds ?? [], domain, {
+          checkBothDomains: true,
+          challengeRetries: 10,
+          challengeRetryDelayMs: 500,
+        });
         const queued = await releaseQueueRequest<Record<string, unknown>>(env, "/scan", {
           id: crypto.randomUUID(),
           observedAt: Date.now(),
