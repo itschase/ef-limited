@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStoreCheckControl, runWindowsStoreChecks, scanWindowsStore, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createStoreCheckControl, readLocalStoreState, runWindowsStoreChecks, scanWindowsStore, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 test("manual store check wakes the five-minute wait and is consumed once", async () => {
   const control = createStoreCheckControl(new AbortController().signal);
@@ -11,11 +14,17 @@ test("manual store check wakes the five-minute wait and is consumed once", async
   assert.equal(control.take(), false);
 });
 
-test("Windows store scan returns listing metadata only after category and package verification", async () => {
-  const fetcher = async url => url.includes("/category/")
-    ? new Response('<html><h1>Limited Cars</h1><p>' + "x".repeat(250) + '</p><a href="/package/12345">Car</a></html>', { status: 200 })
-    : new Response('<meta property="og:title" content="Example Car | Everfall"><meta property="og:description" content="A limited car"><meta property="og:image" content="https://images.example/car.png">', { status: 200 });
-  const result = await scanWindowsStore("a".repeat(64), { enabled: true, domain: "store.everfallcommunity.com" }, fetcher, 1_800_000_000_000);
+test("Windows store scan verifies listings and sold-out IDs using only storefront requests", async () => {
+  const requested = [];
+  const fetcher = async url => {
+    requested.push(new URL(url).hostname);
+    if (url.includes("/category/")) {
+      return new Response('<html><h1>Limited Cars</h1><p>' + "x".repeat(250) + '</p><a href="/package/12345">Car</a></html>', { status: 200 });
+    }
+    if (url.endsWith("/package/67890")) return new Response("", { status: 404 });
+    return new Response('<meta property="og:title" content="Example Car | Everfall"><meta property="og:description" content="A limited car"><meta property="og:image" content="https://images.example/car.png">', { status: 200 });
+  };
+  const result = await scanWindowsStore({ enabled: true, domain: "store.everfallcommunity.com" }, fetcher, 1_800_000_000_000, ["67890"]);
   assert.equal(result.state, "verified");
   assert.equal(result.payload.authoritative, true);
   assert.equal(result.payload.source, "windows-app");
@@ -23,79 +32,99 @@ test("Windows store scan returns listing metadata only after category and packag
     id: "12345", name: "Example Car", description: "A limited car", url: "https://store.everfallcommunity.com/package/12345",
     images: ["https://images.example/car.png"],
   });
+  assert.deepEqual(result.payload.confirmedSoldOutIds, ["67890"]);
+  assert.ok(requested.every(host => host === "store.everfallcommunity.com"));
 });
 
-test("Windows store scan records a challenge as non-authoritative", async () => {
+test("Windows store scan records challenges as non-authoritative", async () => {
   const fetcher = async () => new Response("<title>Just a moment...</title><div>challenge-platform</div>", {
     status: 403, headers: { "cf-mitigated": "challenge" },
   });
-  const result = await scanWindowsStore("a".repeat(64), { enabled: true, domain: "everfall.tebex.io" }, fetcher, 1_800_000_000_000);
+  const result = await scanWindowsStore({ enabled: true, domain: "everfall.tebex.io" }, fetcher, 1_800_000_000_000);
   assert.equal(result.state, "cloudflare-challenge");
   assert.equal(result.payload.authoritative, false);
   assert.equal(result.payload.cloudflareChallenge, true);
 });
 
+test("zero listings require an explicit empty-category marker", async () => {
+  const page = body => async () => new Response(`<html><title>Limited Cars | Everfall</title><body>${body}${"x".repeat(250)}</body></html>`, { status: 200 });
+  assert.equal((await scanWindowsStore({ enabled: true, domain: "store.everfallcommunity.com" }, page("No packages to display in this category"))).state, "verified");
+  assert.equal((await scanWindowsStore({ enabled: true, domain: "store.everfallcommunity.com" }, page("Store category"))).state, "unverified");
+});
+
 test("Windows store scan does not fetch when local monitoring is off", async () => {
-  const result = await scanWindowsStore("a".repeat(64), { enabled: false, domain: "store.everfallcommunity.com" }, async () => {
+  const result = await scanWindowsStore({ enabled: false, domain: "store.everfallcommunity.com" }, async () => {
     throw new Error("must not fetch while disabled");
   });
   assert.equal(result.state, "disabled");
   assert.equal(result.payload, undefined);
 });
 
-test("runWindowsStoreChecks triggers Worker-backed scan and reports verified status", async () => {
+test("runWindowsStoreChecks scans locally and persists only verified state", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ef-store-state-"));
   const controller = new AbortController();
   const events = [];
-  const bodies = [];
-  const fetcher = async (url, options = {}) => {
-    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "GET") {
-      return new Response(JSON.stringify({ enabled: true, domain: "everfall.tebex.io" }), { status: 200 });
+  const fetcher = async url => {
+    assert.notEqual(new URL(url).hostname, "everfall-limited-watcher.itschase.workers.dev");
+    if (url.includes("/category/")) {
+      return new Response('<html><h1>Limited Cars</h1><p>' + "x".repeat(250) + '</p><a href="/package/12345">Car</a></html>', { status: 200 });
     }
-    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "POST") {
-      bodies.push(JSON.parse(options.body));
-      controller.abort();
-      return new Response(JSON.stringify({ ok: true, authoritative: true, listingCount: 0, message: "Verified 0 store listings." }), { status: 202 });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
+    return new Response('<meta property="og:title" content="Example Car | Everfall">', { status: 200 });
   };
-  await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
-  assert.deepEqual(bodies, [{ mode: "worker-scan" }]);
-  assert.equal(events[0]?.state, "checking");
-  assert.equal(events[0]?.background, true);
-  assert.equal(events[1]?.state, "verified");
-  assert.equal(events[1]?.message, "Verified 0 store listings.");
+  try {
+    await runWindowsStoreChecks(controller.signal, event => {
+      events.push(event);
+      if (event.state === "verified") controller.abort();
+    }, fetcher, undefined, directory);
+    assert.equal(events[0]?.state, "checking");
+    assert.equal(events[0]?.background, true);
+    assert.equal(events[1]?.state, "verified");
+    assert.match(events[1]?.message, /saved results on this PC/);
+    assert.deepEqual((await readLocalStoreState(directory)).ids, ["12345"]);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, "windows-store-state.json"), "utf8")).ids, ["12345"]);
+  } finally {
+    controller.abort();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
-test("runWindowsStoreChecks reports the selected storefront for a fresh in-app challenge request", async () => {
+test("browser verification is saved locally without uploading results", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ef-browser-state-"));
+  try {
+    const result = await submitWindowsBrowserStoreScan(directory, {
+      verifiedStoreSync: true, source: "windows-app", authoritative: true,
+      targetUrl: "https://everfall.tebex.io/category/limited-cars", observedAt: 1_800_000_000_000,
+      listings: [{ id: "123", name: "Fixture" }], confirmedSoldOutIds: [],
+    });
+    assert.equal(result.state, "verified");
+    assert.match(result.message, /saved results on this PC/);
+    assert.deepEqual((await readLocalStoreState(directory)).ids, ["123"]);
+    const rejected = await submitWindowsBrowserStoreScan(directory, {
+      verifiedStoreSync: true, source: "windows-app", authoritative: false,
+      targetUrl: "https://everfall.tebex.io/category/limited-cars", listings: [], confirmedSoldOutIds: [],
+    });
+    assert.equal(rejected.state, "upload-error");
+    assert.deepEqual((await readLocalStoreState(directory)).ids, ["123"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a challenge retries both domains ten more times before requesting the in-app browser", async () => {
   const controller = new AbortController();
   const events = [];
-  const fetcher = async (url, options = {}) => {
-    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "GET") {
-      return new Response(JSON.stringify({ enabled: true, domain: "everfall.tebex.io" }), { status: 200 });
-    }
-    if (url.endsWith("/api/bot/windows-store-scan") && options.method === "POST") {
-      controller.abort();
-      return new Response(JSON.stringify({ ok: true, cloudflareChallenge: true, message: "Challenge blocked." }), { status: 202 });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
+  const calls = new Map();
+  const fetcher = async url => {
+    const host = new URL(url).hostname;
+    calls.set(host, (calls.get(host) ?? 0) + 1);
+    return new Response("<title>Just a moment</title>", { status: 403, headers: { "cf-mitigated": "challenge" } });
   };
-  await runWindowsStoreChecks(controller.signal, "a".repeat(64), event => events.push(event), fetcher);
-  assert.equal(events[1]?.state, "cloudflare-challenge");
-  assert.equal(events[1]?.storeUrl, "https://everfall.tebex.io/category/limited-cars");
-  assert.equal("challengePage" in events[1], false);
-});
-
-test("in-app browser results use the signed browser-scan route", async () => {
-  const payload = { verifiedStoreSync: true, source: "windows-app", authoritative: true, targetUrl: "https://everfall.tebex.io/category/limited-cars" };
-  let request;
-  const result = await submitWindowsBrowserStoreScan("a".repeat(64), payload, async (url, options) => {
-    request = { url, options };
-    return new Response(JSON.stringify({ ok: true, authoritative: true, listingCount: 2 }), { status: 202 });
-  }, 1_800_000_000_000);
-  assert.equal(request.url, "https://everfall-limited-watcher.itschase.workers.dev/api/bot/windows-store-scan");
-  assert.equal(request.options.method, "POST");
-  assert.deepEqual(JSON.parse(request.options.body), { ...payload, mode: "browser-scan", manual: true });
-  assert.match(request.options.headers.Authorization, /^PresenceRelayV2 \d+\.[a-f0-9]{64}$/);
-  assert.equal(result.state, "verified");
-  assert.equal(result.message, "Verified 2 store listings in the in-app browser.");
+  await runWindowsStoreChecks(controller.signal, event => {
+    events.push(event);
+    if (event.state === "cloudflare-challenge") controller.abort();
+  }, fetcher);
+  assert.equal(calls.get("store.everfallcommunity.com"), 11);
+  assert.equal(calls.get("everfall.tebex.io"), 11);
+  assert.equal(events.at(-1)?.state, "cloudflare-challenge");
+  assert.match(events.at(-1)?.message, /10 retry rounds/);
 });

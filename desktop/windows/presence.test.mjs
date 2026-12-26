@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { personalDropActivity, personalSoldOutActivity, SOLD_OUT_HOLD_MS, readPersonalDropSnapshot, readPersonalDropCount, openPersonalDiscordPipe, runPersonalDropPresence, createPersonalCheckQueue, createPersonalPresenceControl } from "./watcher-activity.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -66,23 +69,9 @@ test("never uses non-Discord resume URLs", () => {
   }
 });
 
-import { createHmac } from "node:crypto";
-import { createActivityFeed, readWebsitePresence, POLL_MS, checkWebsitePairing } from "./watcher-activity.mjs";
+import { createActivityFeed, POLL_MS } from "./watcher-activity.mjs";
 const original = {status:"dnd",activities:[{name:"Store scan: Scrapling", type:3,state:"Last check Dec 7, 01:31:22 AM EST"}],since:null,afk:false};
-test("uses scoped proof and preserves exact website text without sending bot token", async () => {
-  const stamp=1796620000000;
-  const token="secret-fixture-token";
-  const returned=await readWebsitePresence(token, async (url,options)=>{
-    assert.equal(new URL(url).pathname,"/api/bot/discord-activity");
-    const scoped="ef-limited-presence:v2:GET:/api/bot/discord-activity:1796620000";
-    assert.equal(options.headers.Authorization,"PresenceRelayV2 1796620000."+createHmac("sha256",token).update(scoped).digest("hex"));
-    assert.doesNotMatch(JSON.stringify(options),/secret-fixture-token/);
-    assert.equal(options.redirect,"error");
-    return Response.json({ok:true,presence:original});
-  },stamp);
-  assert.deepEqual(returned,original);
-});
-test("new payload is relayed unchanged; identical reads don't trigger Discord sends", async () => {
+test("local activity changes trigger Discord sends without remote activity reads", async () => {
   let site=original;
   const feed=createActivityFeed({reader:async()=>site});
   await feed.refresh();
@@ -96,9 +85,7 @@ test("new payload is relayed unchanged; identical reads don't trigger Discord se
   assert.deepEqual(t.frames[1].d,site);
   t.abort.abort(); await t.result;
 });
-test("rejects unauthorized and invalid packets; clears stale activity on persistent outage", async () => {
-  await assert.rejects(readWebsitePresence("fixture",async()=>new Response(null,{status:401})),/proof/);
-  await assert.rejects(readWebsitePresence("fixture",async()=>Response.json({ok:true,presence:{...original,activities:[{name:"x",type:12}]}})));
+test("local activity feed hides stale activity after persistent read failure", async () => {
   let fail=false;
   const feed=createActivityFeed({reader:async()=>{if(fail)throw new Error();return original;}});
   await feed.refresh(); fail=true; await feed.refresh();
@@ -108,34 +95,27 @@ test("rejects unauthorized and invalid packets; clears stale activity on persist
   fail=false; await feed.refresh(); assert.deepEqual(feed.snapshot(),original);
 });
 
-test("checks a separate website key with a signed HEAD without reading activity", async () => {
-  const key = "a".repeat(64);
-  const stamp = 1796620000000;
-  await checkWebsitePairing(key, async (url, options) => {
-    assert.equal(new URL(url).hostname, "everfall-limited-watcher.itschase.workers.dev");
-    assert.equal(options.method, "HEAD");
-    assert.equal(options.redirect, "error");
-    assert.equal(options.headers.Authorization, "PresenceRelayV2 1796620000." +
-      createHmac("sha256", key).update("ef-limited-presence:v2:HEAD:/api/bot/discord-activity:1796620000").digest("hex"));
-    assert.ok(!JSON.stringify(options).includes(key));
-    return new Response(null, { status: 204 });
-  }, stamp);
-  await assert.rejects(checkWebsitePairing("wrong", async () => assert.fail("invalid key made a request")));
-  await assert.rejects(checkWebsitePairing(key, async () => new Response(null, { status: 401 })), /Website rejected/);
-});
+async function withLocalStoreState(state, action) {
+  const directory = await mkdtemp(join(tmpdir(), "ef-personal-state-"));
+  try {
+    if (state !== null) await writeFile(join(directory, "windows-store-state.json"), JSON.stringify(state));
+    return await action(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
 
-test("personal counts use only verified stock, and ignore duplicate package IDs", async () => {
-  const response = data => async (u, options) => {
-    assert.match(u, /\/api\/public\/current-vehicle-ids\?dropTiming=1$/);
-    assert.equal(options.redirect, "error");
-    assert.equal(options.headers.Authorization, undefined);
-    return Response.json(data);
-  };
-  assert.equal(await readPersonalDropCount(response({ verified: true, checkedAt: 50, ids: ["23", "23", "60"] })), 2);
-  assert.equal(await readPersonalDropCount(response({ verified: true, checkedAt: 60, ids: [] })), 0);
-  assert.equal(await readPersonalDropCount(response({ verified: false, checkedAt: 61, ids: [] })), null);
-  assert.equal(await readPersonalDropCount(response({ verified: true, ids: [] })), null);
-  assert.equal(await readPersonalDropCount(response({ verified: true, checkedAt: 62, ids: ["bad"] })), null);
+test("personal counts use only fresh, verified local stock and ignore duplicate IDs", async () => {
+  const checkedAt = Date.now() - 1000;
+  await withLocalStoreState({ verified: true, checkedAt, ids: ["23", "23", "60"] }, async directory => {
+    assert.equal(await readPersonalDropCount(directory), 2);
+  });
+  await withLocalStoreState({ verified: false, checkedAt, ids: [] }, async directory => {
+    assert.equal(await readPersonalDropCount(directory), null);
+  });
+  await withLocalStoreState({ verified: true, checkedAt: Date.now() - 20 * 60_000, ids: ["23"] }, async directory => {
+    assert.equal(await readPersonalDropCount(directory), null);
+  });
 });
 
 test("verified drops count down and clear only this app's activity, without reacting to a failed check", async () => {
@@ -153,12 +133,12 @@ test("verified drops count down and clear only this app's activity, without reac
   assert.deepEqual(sent, [
     { type: 3, details: "\u{1F525} 2 NEW LIMITEDS", state: "store.everfallcommunity.com", status_display_type: 2,
       buttons: [
-        { label: "EF Limited Watcher", url: "https://everfall-limited-watcher.itschase.workers.dev/" },
+        { label: "EF Limited Watcher", url: "https://github.com/itschase/ef-limited" },
         { label: "Everfall Store", url: "https://store.everfallcommunity.com/category/limited-cars" },
       ] },
     { type: 3, details: "\u{1F525} 1 NEW LIMITED", state: "store.everfallcommunity.com", status_display_type: 2,
       buttons: [
-        { label: "EF Limited Watcher", url: "https://everfall-limited-watcher.itschase.workers.dev/" },
+        { label: "EF Limited Watcher", url: "https://github.com/itschase/ef-limited" },
         { label: "Everfall Store", url: "https://store.everfallcommunity.com/category/limited-cars" },
       ] },
     null,
@@ -236,7 +216,7 @@ test("personal layout renders live quantity, bare domains and only validated HTT
   const layout = { type: 2, details: "{quantity} in stock at {store}", state: "{website}",
     watcherButton: false, storeButton: true, storeLabel: "Browse active drops", storeUrl: "https://store.everfallcommunity.com/category/limited-cars" };
   assert.deepEqual(personalDropActivity(2, layout), {
-    type: 2, details: "2 in stock at store.everfallcommunity.com", state: "everfall-limited-watcher.itschase.workers.dev",
+    type: 2, details: "2 in stock at store.everfallcommunity.com", state: "github.com/itschase/ef-limited",
     status_display_type: 2, buttons: [{ label: layout.storeLabel, url: layout.storeUrl }],
   });
   assert.equal(personalDropActivity(0, layout), null);
@@ -273,8 +253,9 @@ test("first detected and last checked are independent Discord timers and date va
   assert.equal(personalDropActivity(2, layout, { checkedAt:timing.checkedAt }).timestamps, undefined);
   assert.equal(personalDropActivity(2, { ...layout, timer:"none" }, timing).timestamps, undefined);
   assert.equal(personalDropActivity(0, layout, timing), null);
-  const decoded = await readPersonalDropSnapshot(async () => Response.json({ verified:true, checkedAt:timing.checkedAt,
-    firstDetectedAt:timing.checkedAt + 1000, ids:["101"] }));
+  const decoded = await withLocalStoreState({ verified:true, checkedAt:timing.checkedAt,
+    firstDetectedAt:timing.checkedAt + 1000, ids:["101"] },
+    directory => readPersonalDropSnapshot(directory, timing.checkedAt + 1));
   assert.deepEqual(decoded, { count:1, checkedAt:timing.checkedAt, firstDetectedAt:null });
 });
 
@@ -292,14 +273,16 @@ test("saved stock labels switch between singular and plural without rewriting ot
 test("the sold-out card lasts five hours, using the last confirmed batch count", async () => {
   const at = 1797040000000;
   const soldOut = { at, count: 2 };
-  const snapshot = await readPersonalDropSnapshot(async () => Response.json({ verified:true, checkedAt:at, ids:[], soldOut }));
+  const snapshot = await withLocalStoreState({ verified:true, checkedAt:at, ids:[], soldOut },
+    directory => readPersonalDropSnapshot(directory, at + 1));
   assert.deepEqual(snapshot?.soldOut, soldOut);
   const activity = personalSoldOutActivity(soldOut, null, at + SOLD_OUT_HOLD_MS - 1);
   assert.equal(activity.details, "Limiteds Sold Out!");
   assert.equal(activity.state, "Get notified when the next limiteds release!");
   assert.equal(personalSoldOutActivity({ at, count:1 }, null, at).details, "Limited Sold Out!");
   assert.equal(personalSoldOutActivity(soldOut, null, at + SOLD_OUT_HOLD_MS), null);
-  const old = await readPersonalDropSnapshot(async () => Response.json({ verified:true, checkedAt:at, ids:["1"], soldOut }));
+  const old = await withLocalStoreState({ verified:true, checkedAt:at, ids:["1"], soldOut },
+    directory => readPersonalDropSnapshot(directory, at + 1));
   assert.equal(old.soldOut, undefined);
 });
 

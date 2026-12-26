@@ -4,14 +4,16 @@
 
 ## Privacy
 
-When you choose to review a storefront challenge or run a browser scan, EF Limited Presence opens the selected storefront in Microsoft Edge WebView2. WebView2 may store storefront cookies, site storage, and cached files in the application's local `Data\StoreBrowser` profile on your PC. This browser data can remain on the PC between app sessions until you clear it or remove the application's local data.
+The app checks the two supported Everfall/Tebex storefronts directly from this PC. Verified listing IDs, check times, and the last confirmed stock state are saved locally in the application's `Data` folder. They are not uploaded to Everfall Limited Watcher or a Cloudflare Worker.
 
-WebView2 communicates directly with the selected storefront and Cloudflare as needed for the browser session. EF Limited Presence does not upload browser cookies, site storage, or challenge-page HTML to Everfall Limited Watcher. After a successful scan, the app sends verified public listing and availability results to Everfall Limited Watcher to update shared history. The storefront and Cloudflare process requests they receive under their own privacy practices.
+When a storefront blocks an automatic check, EF Limited Presence can open that storefront in Microsoft Edge WebView2 for background verification or your review. WebView2 may store storefront cookies, site storage, and cached files in the application's local `Data\StoreBrowser` profile. The app does not upload browser cookies, site storage, challenge-page HTML, or verified scan results to Everfall Limited Watcher. Store requests and WebView2 traffic go directly to the storefront and Cloudflare.
 
-Use **Clear store browser data** in the in-app browser to clear WebView2 site data, cookies, and disk cache.
+The Discord bot token is encrypted for your Windows account with DPAPI and sent directly to Discord to connect the bot. When enabled, personal Discord activity is sent to Discord using its desktop IPC interface; bot activity is sent over the Discord Gateway. The app also checks public GitHub Releases for Windows updates and downloads verified release assets directly from GitHub. Notification preferences and custom activity layouts are stored locally.
+
+Use **Clear store browser data** in the in-app browser to clear WebView2 site data, cookies, and disk cache. Removing the application's `Data` folder also removes the local stock snapshot, preferences, and encrypted credentials.
 
 ## Terms
 
-The in-app browser lets you interact with a storefront challenge and, if desired, run a browser scan. It does not bypass or guarantee completion of Cloudflare or other storefront access controls. Use of the storefront and Cloudflare through WebView2 remains subject to their applicable terms and policies.
+The app checks public storefront pages and may open them in WebView2 so you can complete a challenge. It does not bypass or guarantee completion of Cloudflare or other storefront access controls. Use of the storefront and Cloudflare through the app remains subject to their applicable terms and policies.
 
 Verified scan results are informational. They do not reserve stock or guarantee that a listing is current or available for purchase. Confirm availability and purchase terms directly with the storefront.

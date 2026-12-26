@@ -33,7 +33,7 @@ internal static class PersonalActivityDialog {
         public string storeUrl {get;set;}
     }
     static Layout Default(){return new Layout{type=3,details=DefaultDetails,state=DefaultState,timer="none",soldOutHours=5,watcherButton=true,storeButton=true,
-        watcherLabel="EF Limited Watcher",watcherUrl="https://everfall-limited-watcher.itschase.workers.dev/",
+        watcherLabel="EF Limited Watcher",watcherUrl="https://github.com/itschase/ef-limited",
         storeLabel="Everfall Store",storeUrl="https://store.everfallcommunity.com/category/limited-cars"};}
     static Layout DefaultSoldOut(Layout legacy=null) {
         var value=Default();
@@ -59,7 +59,7 @@ internal static class PersonalActivityDialog {
                 case "count":return count.ToString(CultureInfo.InvariantCulture);
                 case "fire":return "\U0001F525";
                 case "store":return "store.everfallcommunity.com";
-                case "website":return "everfall-limited-watcher.itschase.workers.dev";
+                case "website":return "github.com/itschase/ef-limited";
                 case "watcher":return "EF Limited Watcher";
                 case "first_detected":return FormatTime(first,"date");
                 case "first_detected_time":return FormatTime(first,"clock");
@@ -92,8 +92,16 @@ internal static class PersonalActivityDialog {
         try {
             if(!File.Exists(path)||new FileInfo(path).Length>8192)return Default();
             var value=Json.Deserialize<Layout>(File.ReadAllText(path,Utf8));
-            return Valid(value)?value:Default();
+            return Valid(value)?MigrateLegacyLinks(value):Default();
         } catch {return Default();}
+    }
+    static Layout MigrateLegacyLinks(Layout value) {
+        const string oldUrl="https://everfall-limited-watcher.itschase.workers.dev/";
+        const string projectUrl="https://github.com/itschase/ef-limited";
+        if(String.Equals(value.watcherUrl,oldUrl,StringComparison.OrdinalIgnoreCase))value.watcherUrl=projectUrl;
+        if(value.soldOut!=null&&String.Equals(value.soldOut.watcherUrl,oldUrl,StringComparison.OrdinalIgnoreCase))
+            value.soldOut.watcherUrl=projectUrl;
+        return value;
     }
     static void Save(string path,Layout value) {
         if(!Valid(value)||(value.soldOut!=null&&!Valid(value.soldOut)))throw new InvalidDataException();

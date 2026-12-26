@@ -1,54 +1,78 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join as joinPath } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createConnection } from "node:net";
 
-export const RELAY_URL = "https://everfall-limited-watcher.itschase.workers.dev/api/bot/discord-activity";
 export const POLL_MS = 120_000;
 const STORE_SCAN_MS = 300_000;
 const HIDDEN = { status: "invisible", activities: [], since: null, afk: false };
+const STORE_STATE_FILE = "windows-store-state.json";
+const STORE_DOMAINS = ["store.everfallcommunity.com", "everfall.tebex.io"];
+const EMPTY_CATEGORY = /no packages to display in this category|no packages in this category|this category is empty|no products in this category/i;
 
-export class PairingRejected extends Error {}
-
-async function fetchPresence(secret, method, v2, fetcher, now) {
-  const path = "/api/bot/discord-activity";
-  const scope = `ef-limited-presence:${v2 ? "v2" : "v1"}:${method}:${path}`;
-  const timestamp = Math.floor(now / 1000);
-  const proof = createHmac("sha256", secret).update(scope + ":" + timestamp).digest("hex");
-  const response = await fetcher(RELAY_URL, {
-    method, redirect: "error", signal: AbortSignal.timeout(8000),
-    headers: { Accept: "application/json", Authorization: (v2 ? "PresenceRelayV2 " : "PresenceRelay ") + timestamp + "." + proof },
-  });
-  if (response.status === 401) throw new PairingRejected("Website rejected the presence proof. Verify the service key and Windows clock.");
-  return response;
+function validStoreIds(ids) {
+  return Array.isArray(ids) && ids.length <= 1000 &&
+    ids.every(id => typeof id === "string" && /^[0-9]{1,20}$/.test(id));
 }
 
-async function fetchWindowsStoreRequest(secret, method, path, fetcher = fetch, body = undefined, now = Date.now()) {
-  const issued = Math.floor(now / 1000);
-  const scope = `ef-limited-presence:v2:${method}:${path}`;
-  const proof = createHmac("sha256", secret).update(scope + ":" + issued).digest("hex");
-  return fetcher("https://everfall-limited-watcher.itschase.workers.dev" + path, {
-    method, redirect: "error", signal: AbortSignal.timeout(30_000),
-    headers: { Accept: "application/json", Authorization: `PresenceRelayV2 ${issued}.${proof}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-}
-
-export async function submitWindowsBrowserStoreScan(secret, payload, fetcher = fetch, now = Date.now()) {
+export async function readLocalStoreState(stateDirectory) {
+  if (typeof stateDirectory !== "string" || !stateDirectory) return null;
   try {
-    const response = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher,
-      { ...payload, mode: "browser-scan", manual: true }, now);
-    const detail = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { state: response.status === 429 ? "rate-limited" : "upload-error",
-        message: detail.error || "The browser scan could not be saved.", at: now };
-    }
-    return { state: "verified", message: detail.authoritative
-      ? `Verified ${Number(detail.listingCount) || 0} store listings in the in-app browser.`
-      : "The in-app browser scan was accepted.", at: now,
-      storeUrl: typeof payload.targetUrl === "string" ? payload.targetUrl : undefined };
+    const file = joinPath(stateDirectory, STORE_STATE_FILE);
+    const text = await readFile(file, "utf8");
+    if (Buffer.byteLength(text, "utf8") > 1024 * 1024) return null;
+    const state = JSON.parse(text);
+    if (state?.verified !== true || !Number.isSafeInteger(state.checkedAt) || state.checkedAt <= 0 ||
+        !validStoreIds(state.ids)) return null;
+    return state;
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function saveLocalStoreState(stateDirectory, payload, previous = null, now = Date.now()) {
+  if (typeof stateDirectory !== "string" || !stateDirectory) throw new Error("Local store state directory is unavailable.");
+  if (payload?.verifiedStoreSync !== true || payload?.source !== "windows-app" ||
+      payload?.authoritative !== true || !STORE_DOMAINS.includes(new URL(payload.targetUrl).hostname) ||
+      !Array.isArray(payload.listings) || payload.listings.length > 200 ||
+      !payload.listings.every(item => item && typeof item.id === "string" && /^[0-9]{1,20}$/.test(item.id)) ||
+      !Array.isArray(payload.confirmedSoldOutIds) || payload.confirmedSoldOutIds.length > 1000 ||
+      !payload.confirmedSoldOutIds.every(id => typeof id === "string" && /^[0-9]{1,20}$/.test(id))) {
+    throw new Error("The store scan was not a verified Windows browser result.");
+  }
+  const ids = [...new Set(payload.listings.map(item => item.id))];
+  const checkedAt = Number.isSafeInteger(payload.observedAt) && payload.observedAt > 0 ? payload.observedAt : now;
+  const state = {
+    verified: true,
+    checkedAt,
+    ids,
+    firstDetectedAt: ids.length ? (previous?.ids?.length ? previous.firstDetectedAt ?? previous.checkedAt : checkedAt) : null,
+    soldOut: ids.length === 0 && previous?.ids?.length
+      ? { at: checkedAt, count: previous.ids.length }
+      : null,
+  };
+  await mkdir(stateDirectory, { recursive: true });
+  const file = joinPath(stateDirectory, STORE_STATE_FILE);
+  const temporary = file + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(temporary, JSON.stringify(state), { encoding: "utf8", flag: "wx" });
+    await rename(temporary, file);
+  } finally {
+    await unlink(temporary).catch(error => { if (error?.code !== "ENOENT") throw error; });
+  }
+  return state;
+}
+
+export async function submitWindowsBrowserStoreScan(stateDirectory, payload, now = Date.now()) {
+  try {
+    const previous = await readLocalStoreState(stateDirectory);
+    const saved = await saveLocalStoreState(stateDirectory, payload, previous, now);
+    return { state: "verified", message: `Verified ${saved.ids.length} store listing${saved.ids.length === 1 ? "" : "s"} and saved results on this PC.`,
+      at: saved.checkedAt, storeUrl: payload.targetUrl };
   } catch {
-    return { state: "upload-error", message: "The in-app browser scan could not reach the service.", at: now };
+    return { state: "upload-error", message: "The in-app browser result could not be saved on this PC.", at: now };
   }
 }
 
@@ -64,9 +88,9 @@ function tagContent(html, selector) {
     ?? html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`, "i"))?.[1] ?? "";
 }
 
-export async function scanWindowsStore(secret, config, fetcher = fetch, now = Date.now()) {
+export async function scanWindowsStore(config, fetcher = fetch, now = Date.now(), knownIds = []) {
   const domain = config?.domain;
-  if (config?.enabled === false || !["store.everfallcommunity.com", "everfall.tebex.io"].includes(domain)) return { state: "disabled", message: "Store checks are turned off or the selected domain is unavailable." };
+  if (config?.enabled === false || !STORE_DOMAINS.includes(domain)) return { state: "disabled", message: "Store checks are turned off or the selected domain is unavailable." };
   const targetUrl = `https://${domain}/category/limited-cars`;
   const started = Date.now();
   let response, html;
@@ -81,8 +105,9 @@ export async function scanWindowsStore(secret, config, fetcher = fetch, now = Da
     targetUrl, httpStatus: response.status, cloudflareChallenge: challenge, responseLength: html.length, durationMs: Date.now() - started,
     runner: "EF Limited Presence (Windows)", attempts, listings: [], confirmedSoldOutIds: [] };
   if (!response.ok || challenge) return { state: challenge ? "cloudflare-challenge" : `http-${response.status}`, message: challenge ? "Cloudflare challenge; verified history was preserved." : `Store returned HTTP ${response.status}; verified history was preserved.`, payload: { ...basePayload, authoritative: false, notice: challenge ? "Windows app received a Cloudflare challenge." : `Windows app received HTTP ${response.status}.` } };
-  const ids = [...new Set([...html.matchAll(/href=["'](?:https?:\/\/[a-z0-9.-]+)?\/package\/(\d+)/gi)].map(match => match[1]))];
-  const isCategory = html.length > 200 && (ids.length > 0 || /no packages to display in this category/i.test(html)) && (/limited\s+cars|tebex|everfall/i.test(html) || ids.length > 0);
+  const ids = [...new Set([...html.matchAll(/href\s*=\s*["'](?:https?:\/\/[a-z0-9.-]+)?\/package\/(\d+)(?:[/?#][^"']*)?["']/gi)].map(match => match[1]))];
+  const isCategory = html.length > 200 && (/limited\s+cars/i.test(html) || ids.length > 0) &&
+    (/tebex|everfall/i.test(html) || ids.length > 0) && (ids.length > 0 || EMPTY_CATEGORY.test(decodeHtml(html)));
   if (!isCategory) return { state: "unverified", message: "Store page did not match the expected category; prior history was preserved.", payload: { ...basePayload, authoritative: false, notice: "Windows app could not confirm Limited Cars category markup." } };
   const listings = [];
   for (const id of ids) {
@@ -102,9 +127,7 @@ export async function scanWindowsStore(secret, config, fetcher = fetch, now = Da
   }
   const confirmedSoldOutIds = [];
   try {
-    const knownResponse = await fetcher("https://everfall-limited-watcher.itschase.workers.dev/api/public/current-vehicle-ids", { signal: AbortSignal.timeout(10_000), headers: { Accept: "application/json" } });
-    const known = knownResponse.ok ? await knownResponse.json() : null;
-    for (const id of Array.isArray(known?.ids) ? known.ids.filter(value => /^\d+$/.test(String(value))) : []) {
+    for (const id of validStoreIds(knownIds) ? knownIds : []) {
       if (ids.includes(String(id))) continue;
       const url = `https://${domain}/package/${id}`;
       try {
@@ -140,53 +163,48 @@ export function createStoreCheckControl(signal) {
   };
 }
 
-export async function runWindowsStoreChecks(signal, secret, report, fetcher = fetch, controls = createStoreCheckControl(signal)) {
+export async function runWindowsStoreChecks(signal, report, fetcher = fetch, controls = createStoreCheckControl(signal), stateDirectory) {
   while (!signal.aborted) {
     const manual = controls.take();
     report({ kind: "store-scan", state: "checking", background: !manual,
-      message: manual ? "Checking selected store..." : "Checking selected store...", at: Date.now() });
+      message: manual ? "Checking both storefronts..." : "Checking store in background...", at: Date.now() });
     try {
-      const configResponse = await fetchWindowsStoreRequest(secret, "GET", "/api/bot/windows-store-scan", fetcher);
-      if (!configResponse.ok) throw new Error("Store monitor settings unavailable.");
-      const config = await configResponse.json();
-      if (config.enabled) {
-        const upload = await fetchWindowsStoreRequest(secret, "POST", "/api/bot/windows-store-scan", fetcher, { mode: "worker-scan", ...(manual ? { manual: true } : {}) });
-        const detail = await upload.json().catch(() => ({}));
-        if (!upload.ok) {
-          report({ kind: "store-scan", state: upload.status === 429 ? "rate-limited" : "upload-error", message: detail.error || "The scan could not be saved.", at: Date.now(), domain: config.domain });
-        } else {
-          const state = detail.authoritative ? "verified" : (detail.cloudflareChallenge ? "cloudflare-challenge" : "unverified");
-          const message = detail.message || (detail.authoritative ? "Verified store listings." : "Store verification was blocked; prior history was preserved.");
-          const storeUrl = ["store.everfallcommunity.com", "everfall.tebex.io"].includes(config.domain) ? `https://${config.domain}/category/limited-cars` : undefined;
-          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain,
-            ...(storeUrl ? { storeUrl } : {}) });
+      const previous = await readLocalStoreState(stateDirectory);
+      let finalResult = null, challengeUrl = null, challengeDetected = false;
+      for (let retry = 0; retry <= 10 && !signal.aborted; retry++) {
+        let roundHadChallenge = false;
+        for (const domain of STORE_DOMAINS) {
+          const result = await scanWindowsStore({ enabled: true, domain }, fetcher, Date.now(), previous?.ids ?? []);
+          if (result.state === "verified") {
+            const state = await saveLocalStoreState(stateDirectory, result.payload, previous);
+            finalResult = { state: "verified",
+              message: `Verified ${state.ids.length} store listing${state.ids.length === 1 ? "" : "s"} and saved results on this PC.`,
+              storeUrl: result.payload.targetUrl };
+            break;
+          }
+          if (result.state === "cloudflare-challenge") {
+            challengeDetected = true;
+            roundHadChallenge = true;
+            challengeUrl ??= result.payload?.targetUrl;
+          } else {
+            finalResult = { state: ["partial", "network-error"].includes(result.state) ? result.state : "unverified",
+              message: result.message, storeUrl: result.payload?.targetUrl };
+          }
         }
-      } else report({ kind: "store-scan", state: "disabled", message: "Store checks are paused. Turn them on in the app and try again.", at: Date.now(), domain: config.domain });
-    } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
+        if (finalResult?.state === "verified" || !roundHadChallenge || retry === 10) break;
+        await sleep(500, undefined, { signal }).catch(() => {});
+      }
+      if (finalResult?.state === "verified") report({ kind: "store-scan", ...finalResult, at: Date.now() });
+      else if (challengeDetected) report({ kind: "store-scan", state: "cloudflare-challenge",
+        message: "Storefront verification still failed after 10 retry rounds per domain; opening the in-app browser.",
+        at: Date.now(), storeUrl: challengeUrl });
+      else if (finalResult) report({ kind: "store-scan", ...finalResult, at: Date.now() });
+      else report({ kind: "store-scan", state: "network-error", message: "Neither storefront could be reached.", at: Date.now() });
+    } catch (error) {
+      report({ kind: "store-scan", state: "network-error", message: error?.message || "Local store state could not be read or saved.", at: Date.now() });
+    }
     try { await controls.wait(STORE_SCAN_MS); } catch { break; }
   }
-}
-
-export async function checkWebsitePairing(key, fetcher = fetch, now = Date.now()) {
-  if (!/^[0-9a-f]{64}$/.test(key)) throw new PairingRejected("Invalid service key format.");
-  const response = await fetchPresence(key, "HEAD", true, fetcher, now);
-  if (response.status !== 204) throw new Error("Website pairing is temporarily unavailable.");
-}
-
-export async function readWebsitePresence(secret, fetcher = fetch, now = Date.now(), onRead = () => {}, v2 = true) {
-  const response = await fetchPresence(secret, "GET", v2, fetcher, now);
-  if (!response.ok || !(response.headers.get("content-type") ?? "").includes("application/json")) throw new Error("Website activity temporarily unavailable.");
-  const body = await response.json();
-  const p = body?.presence;
-  if (body?.ok !== true || !["online","idle","dnd","invisible"].includes(p?.status) ||
-      p.since !== null || p.afk !== false || !Array.isArray(p.activities) || p.activities.length > 1 ||
-      !p.activities.every(a => a && typeof a.name === "string" && a.name.length > 0 && a.name.length <= 128 &&
-        Number.isInteger(a.type) && a.type >= 0 && a.type <= 5 &&
-        (a.state === undefined || (typeof a.state === "string" && a.state.length <= 128)) &&
-        (a.url === undefined || (typeof a.url === "string" && a.url.startsWith("https://"))) &&
-        Object.keys(a).every(k => ["name","type","state","url"].includes(k)))) throw new Error("Website activity response was invalid.");
-  onRead(Number.isSafeInteger(body.lastCheckedAt) ? body.lastCheckedAt : null);
-  return { status: p.status, activities: p.activities, since: p.since, afk: p.afk };
 }
 
 export function createActivityFeed({ reader, notify = () => {} } = {}) {
@@ -199,18 +217,18 @@ export function createActivityFeed({ reader, notify = () => {} } = {}) {
       let next;
       try {
         next = await reader();
-        if (failures) notify("Website activity connection restored.");
+        if (failures) notify("Local activity updates restored.");
         failures = 0;
       } catch (e) {
         failures += 1;
-        if (failures === 1) notify("Website activity couldn't be read. Retrying.");
-        if (failures === 2) notify("Website still unavailable; hiding activity rather than showing stale text.");
+        if (failures === 1) notify("Local activity couldn't be read. Retrying.");
+        if (failures === 2) notify("Local activity is unavailable; hiding stale text.");
         next = failures < 2 ? payload : HIDDEN;
       }
       const nextKey = JSON.stringify(next);
       if (nextKey !== key) {
         key = nextKey; payload = next;
-        if (!failures) notify("Website activity updated.");
+        if (!failures) notify("Local activity updated.");
         for (const listener of listeners) listener(next);
       }
       return failures ? Math.min(600_000, POLL_MS * 2 ** Math.min(failures, 3)) : POLL_MS;
@@ -226,7 +244,6 @@ export async function syncActivity(feed, signal) {
   }
 }
 
-const STOCK_URL = "https://everfall-limited-watcher.itschase.workers.dev/api/public/current-vehicle-ids";
 const RPC_PAYLOAD_LIMIT = 64 * 1024;
 const PERSONAL_STALE_MS = 15 * 60_000;
 const PERSONAL_RECOVERY_DELAYS = [5_000, 15_000, 30_000];
@@ -234,15 +251,9 @@ export const SOLD_OUT_HOLD_MS = 5 * 60 * 60_000;
 export const soldOutDurationMs = layout => Number.isFinite(layout?.soldOutHours) && layout.soldOutHours >= 0 && layout.soldOutHours <= 8760
   ? Math.round(layout.soldOutHours * 3600_000) : SOLD_OUT_HOLD_MS;
 
-export async function readPersonalDropSnapshot(fetcher = fetch, signal) {
-  const timeout = AbortSignal.timeout(8000);
-  const response = await fetcher(STOCK_URL + "?dropTiming=1", { headers: { Accept: "application/json" },
-    redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (!response.ok || !(response.headers.get("content-type") ?? "").includes("application/json")) return null;
-  const data = await response.json();
-  if (data?.verified !== true || !Number.isSafeInteger(data.checkedAt) || data.checkedAt <= 0 ||
-      !Array.isArray(data.ids) || data.ids.length > 1000 ||
-      !data.ids.every(id => typeof id === "string" && /^[0-9]{1,20}$/.test(id))) return null;
+export async function readPersonalDropSnapshot(stateDirectory = process.env.EF_PRESENCE_STATE_DIR, now = Date.now()) {
+  const data = await readLocalStoreState(stateDirectory);
+  if (!data || now - data.checkedAt > PERSONAL_STALE_MS || data.checkedAt > now + 60_000) return null;
   const count = new Set(data.ids).size;
   const firstDetectedAt = Number.isSafeInteger(data.firstDetectedAt) && data.firstDetectedAt > 0 &&
     data.firstDetectedAt <= data.checkedAt && count > 0 ? data.firstDetectedAt : null;
@@ -252,13 +263,13 @@ export async function readPersonalDropSnapshot(fetcher = fetch, signal) {
   return { count, checkedAt: data.checkedAt, firstDetectedAt, ...(soldOut ? { soldOut } : {}) };
 }
 
-export async function readPersonalDropCount(fetcher = fetch, signal) {
-  return (await readPersonalDropSnapshot(fetcher, signal))?.count ?? null;
+export async function readPersonalDropCount(stateDirectory = process.env.EF_PRESENCE_STATE_DIR, now = Date.now()) {
+  return (await readPersonalDropSnapshot(stateDirectory, now))?.count ?? null;
 }
 
 const PERSONAL_LAYOUT = Object.freeze({
   type: 3, details: "{fire} {count} NEW {limited_word}", state: "{store}",
-  watcherButton: true, watcherLabel: "EF Limited Watcher", watcherUrl: "https://everfall-limited-watcher.itschase.workers.dev/",
+  watcherButton: true, watcherLabel: "EF Limited Watcher", watcherUrl: "https://github.com/itschase/ef-limited",
   storeButton: true, storeLabel: "Everfall Store", storeUrl: "https://store.everfallcommunity.com/category/limited-cars",
 });
 
@@ -282,7 +293,7 @@ function expandPersonalTemplate(template, count, timing = {}) {
   const variables = { count, quantity: count, limited_word: count === 1 ? "LIMITED" : "LIMITEDS",
     sold_out_word: count === 1 ? "Limited" : "Limiteds", sold_out_lower: count === 1 ? "limited" : "limiteds",
     release_verb: count === 1 ? "releases" : "release", fire: "\u{1F525}", store: "store.everfallcommunity.com",
-    website: "everfall-limited-watcher.itschase.workers.dev", watcher: "EF Limited Watcher" };
+    website: "github.com/itschase/ef-limited", watcher: "EF Limited Watcher" };
   return template.replace(/(\{(?:count|quantity)\}[ \t]+NEW[ \t]+)LIMITEDS?\b/g, "$1{limited_word}").replace(PERSONAL_TOKENS, (_, key) => {
     if (key.startsWith("first_") || key.startsWith("last_")) {
       const source = key.startsWith("first_") ? timing.firstDetectedAt : timing.checkedAt;
@@ -490,7 +501,7 @@ export function createPersonalPresenceControl({
 }
 
 export async function runPersonalDropPresence(signal, clientId, {
-  reader = () => readPersonalDropSnapshot(fetch, signal),
+  reader = () => readPersonalDropSnapshot(process.env.EF_PRESENCE_STATE_DIR),
   layout = async () => null,
   connector = () => connectPersonalDiscord(clientId, signal),
   checks = null,

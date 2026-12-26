@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { createActivityFeed, readWebsitePresence, syncActivity, checkWebsitePairing, PairingRejected, POLL_MS, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
+import { createActivityFeed, syncActivity, readPersonalDropSnapshot, runPersonalDropPresence, createPersonalPresenceControl, runWindowsStoreChecks, createStoreCheckControl, submitWindowsBrowserStoreScan } from "./watcher-activity.mjs";
 
 async function readPersonalLayout() {
   const folder = process.env.EF_PRESENCE_STATE_DIR;
@@ -15,7 +15,15 @@ async function readPersonalLayout() {
     if (size <= 0 || size > 8192) return null;
     const buffer = Buffer.alloc(8193);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    return bytesRead <= 8192 ? JSON.parse(buffer.toString("utf8", 0, bytesRead)) : null;
+    if (bytesRead > 8192) return null;
+    const layout = JSON.parse(buffer.toString("utf8", 0, bytesRead));
+    const updateLegacyLink = value => value?.watcherUrl === "https://everfall-limited-watcher.itschase.workers.dev/"
+      ? { ...value, watcherUrl: "https://github.com/itschase/ef-limited" } : value;
+    if (layout && typeof layout === "object") {
+      const migrated = updateLegacyLink(layout);
+      return migrated.soldOut ? { ...migrated, soldOut: updateLegacyLink(migrated.soldOut) } : migrated;
+    }
+    return layout;
   } finally { await handle.close(); }
 }
 
@@ -177,13 +185,13 @@ async function main() {
     terminal = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
     commands = terminal[Symbol.asyncIterator]();
     const fields = [];
-    while (fields.length <= 2) {
+    while (fields.length <= 1) {
       const next = await commands.next();
       if (next.done || next.value.length > 200) { terminal.close(); return 2; }
       if (next.value === "END_CREDENTIALS") break;
       fields.push(next.value);
     }
-    if (fields.length > 2) { terminal.close(); return 2; }
+    if (fields.length > 1) { terminal.close(); return 2; }
     input = fields.join("\n");
   } else {
     for await (const chunk of process.stdin.setEncoding("utf8")) {
@@ -191,22 +199,10 @@ async function main() {
       if (input.length > 512) return 2;
     }
   }
-  const [token, key, ...extra] = input.trim().split(/\r?\n/);
-  if (extra.length || (key !== undefined && !/^[0-9a-f]{64}$/.test(key))) { terminal?.close(); return 2; }
+  const [token, ...extra] = input.trim().split(/\r?\n/);
+  if (extra.length) { terminal?.close(); return 2; }
   if (!/^[A-Za-z0-9._-]{30,200}$/.test(token)) { console.error("Enter the EF Limited bot token, without a Bot prefix."); terminal?.close(); return 2; }
   if (process.argv.includes("--check-token")) return check(token);
-  if (process.argv.includes("--check-pairing")) {
-    try { await checkWebsitePairing(key ?? ""); }
-    catch (e) { return e instanceof PairingRejected ? 3 : 4; }
-    return check(token);
-  }
-  if (process.argv.includes("--check-activity-feed")) {
-    try {
-      const p = await readWebsitePresence(key ?? token, fetch, Date.now(), undefined, key !== undefined);
-      console.log(JSON.stringify({ ok: true, status: p.status, activity: p.activities[0] ?? null }));
-      return 0;
-    } catch (e) { console.error(e.message); return 1; }
-  }
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());
   process.once("SIGTERM", () => controller.abort());
@@ -229,8 +225,9 @@ async function main() {
   const storeController = new AbortController();
   const storeChecks = createStoreCheckControl(storeController.signal);
   controller.signal.addEventListener("abort", () => storeController.abort(), { once: true });
-  if (key && process.env.EF_PRESENCE_STORE_MONITOR === "1") {
-    runWindowsStoreChecks(storeController.signal, key, data => report("store-scan", data), fetch, storeChecks).catch(() =>
+  const stateDirectory = process.env.EF_PRESENCE_STATE_DIR;
+  if (process.env.EF_PRESENCE_STORE_MONITOR === "1" || process.env.EF_PRESENCE_PERSONAL === "1") {
+    runWindowsStoreChecks(storeController.signal, data => report("store-scan", data), fetch, storeChecks, stateDirectory).catch(() =>
       report("store-scan", { state: "network-error", message: "Store checks stopped unexpectedly." }));
   }
   if (commands) {
@@ -242,14 +239,14 @@ async function main() {
         if (line === "PERSONAL_ACTIVITY off") personal.setEnabled(false);
         if (line === "STORE_CHECK_NOW") storeChecks.request();
         const scan = /^STORE_SCAN_RESULT ([A-Za-z0-9+/]+={0,2})$/.exec(line)?.[1];
-        if (scan && key) {
+        if (scan) {
           try {
             const bytes = Buffer.from(scan, "base64");
             if (bytes.length > 512 * 1024) throw new Error("Browser scan payload too large.");
             const payload = JSON.parse(bytes.toString("utf8"));
-            submitWindowsBrowserStoreScan(key, payload).then(data => report("store-scan", data));
+            submitWindowsBrowserStoreScan(stateDirectory, payload).then(data => report("store-scan", data));
           } catch {
-            report("store-scan", { state: "upload-error", message: "The in-app browser scan could not be read." });
+            report("store-scan", { state: "upload-error", message: "The in-app browser result could not be read." });
           }
         }
       } } finally { controller.abort(); }
@@ -257,18 +254,6 @@ async function main() {
   }
   let syncing;
   try {
-    // An upgraded installation never falls back to signing with the bot token.
-    if (key) {
-      for (let attempts = 0; !controller.signal.aborted; attempts++) {
-        try { await checkWebsitePairing(key); report("paired"); break; }
-        catch (error) {
-          if (error instanceof PairingRejected) { report("pairing-rejected"); terminal?.close(); return 3; }
-          report("website-error");
-          try { await sleep(Math.min(600_000, POLL_MS * (2 ** Math.min(attempts, 3))), undefined, { signal: controller.signal }); }
-          catch { terminal?.close(); return 0; }
-        }
-      }
-    }
     const onPresence = (payload) => {
       report("sent", { status: payload.status, activity: payload.activities[0] ?? null });
       try { writeFileSync(process.env.EF_PRESENCE_STATE_DIR ? joinPath(process.env.EF_PRESENCE_STATE_DIR, "last-presence-send.json") : new URL("./last-presence-send.json", import.meta.url), JSON.stringify({
@@ -276,10 +261,13 @@ async function main() {
       })); } catch {}
     };
     const activityFeed = createActivityFeed({ reader: async () => {
-      try { return await readWebsitePresence(key ?? token, fetch, Date.now(), lastCheck => report("website", { lastCheck }), key !== undefined); }
-      catch (error) { report(error instanceof PairingRejected ? "pairing-rejected" : "website-error"); throw error; }
+      const snapshot = await readPersonalDropSnapshot(stateDirectory);
+      const state = snapshot?.count > 0
+        ? `${snapshot.count} active limited ${snapshot.count === 1 ? "vehicle" : "vehicles"}`
+        : snapshot ? "No active limited vehicles" : "Store status unavailable";
+      return { status: "online", activities: [{ name: "Everfall Limiteds", type: 3, state }], since: null, afk: false };
     }, notify: console.log });
-    syncing = syncActivity(activityFeed, controller.signal).catch(() => console.error("Website activity updates stopped."));
+    syncing = syncActivity(activityFeed, controller.signal).catch(() => console.error("Local activity updates stopped."));
     let resume = null, attempts = 0;
     while (!controller.signal.aborted) {
       report("connecting");

@@ -2,13 +2,13 @@ param([Parameter(Mandatory=$true)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $out=New-Item -Path $OutputDirectory -ItemType Directory -Force
 if ($out.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Choose a normal output directory, not a reparse point.' }
-$zip=Join-Path $out.FullName 'EF-Limited-Presence-1.3.23-windows-x64.zip'
+$zip=Join-Path $out.FullName 'EF-Limited-Presence-1.3.24-windows-x64.zip'
 if (Test-Path -LiteralPath $zip) { throw "Release ZIP already exists: $zip" }
 $stage=Join-Path $out.FullName ("stage-" + [guid]::NewGuid().ToString("N"))
 $buildOutput=@(& (Join-Path $PSScriptRoot 'Build-PresenceTray.ps1') -OutputDirectory $stage)
 $exe=[string]($buildOutput | Select-Object -Last 1)
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows desktop build did not produce an executable.' }
-if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne '1.3.23.0') { throw 'Windows binary version mismatch.' }
+if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne '1.3.24.0') { throw 'Windows binary version mismatch.' }
 $readme=Join-Path $PSScriptRoot 'Release-readme.txt'
 $readmeText=Get-Content -LiteralPath $readme -Raw
 if ($readmeText -notmatch '(?is)upgrading\s+from\s+1\.3\.20\s+must\s+install\s+this\s+official\s+ZIP\s+manually\s+once') {

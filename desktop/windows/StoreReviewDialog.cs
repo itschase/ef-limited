@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -13,7 +12,6 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 internal static class StoreReviewDialog {
-    const string WorkerOrigin="https://everfall-limited-watcher.itschase.workers.dev";
     static readonly string[] StoreDomains={"store.everfallcommunity.com","everfall.tebex.io"};
     static ReviewForm automaticForm;
     internal static void Show(IntPtr owner,string targetUrl,string dataDirectory,Func<string,bool> submit) {
@@ -349,7 +347,7 @@ internal static class StoreReviewDialog {
             scanButton.Enabled=true;
             status.Text="Checking the store through this browser session…";
             try {
-                string[] knownIds=await LoadKnownIds();
+                string[] knownIds=LoadKnownIds();
                 if(!scanPending)return;
                 string script=ScanScript(targetUrl,knownIds);
                 await browser.CoreWebView2.ExecuteScriptAsync(script);
@@ -452,7 +450,7 @@ internal static class StoreReviewDialog {
                 if(message==null||!message.TryGetValue("payload",out payload)||!IsValidPayload(payload))throw new InvalidDataException();
                 string serialized=json.Serialize(payload);
                 if(serialized.Length>512*1024||submit==null||!submit(serialized))throw new InvalidOperationException();
-                status.Text="Verified results are being sent to the Watcher. You can close this window.";
+                status.Text="Verified results are being saved on this PC. You can close this window.";
                 scanPending=false;scanButton.Text="Scan in this browser";scanButton.Enabled=false;
                 loadButton.Enabled=false;clearButton.Enabled=true;
                 if(closeWhenVerified)BeginInvoke((Action)(()=>Close()));
@@ -467,27 +465,27 @@ internal static class StoreReviewDialog {
             if(payload==null||!(verified is bool&&(bool)verified)||
                 !String.Equals(Get(payload,"source") as string,"windows-app",StringComparison.Ordinal)||
                 !(authoritative is bool&&(bool)authoritative))return false;
-            return AllowedCategoryUrl(Get(payload,"targetUrl") as string);
+            var listings=Get(payload,"listings") as System.Collections.IList;
+            var soldOut=Get(payload,"confirmedSoldOutIds") as System.Collections.IList;
+            return AllowedCategoryUrl(Get(payload,"targetUrl") as string)&&listings!=null&&listings.Count<=200&&
+                soldOut!=null&&soldOut.Count<=1000;
         }
 
-        async Task<string[]> LoadKnownIds() {
+        string[] LoadKnownIds() {
             if(browserFixture!=null)return new string[0];
             try {
-                using(var client=new HttpClient()) {
-                    client.Timeout=TimeSpan.FromSeconds(8);
-                    client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-                    string response=await client.GetStringAsync(WorkerOrigin+"/api/public/current-vehicle-ids");
-                    var data=json.Deserialize<Dictionary<string,object>>(response);
-                    var ids=Get(data,"ids") as object[];
-                    if(ids==null)return new string[0];
-                    var result=new List<string>();
-                    foreach(var item in ids) {
-                        string id=Convert.ToString(item);
-                        if(Regex.IsMatch(id??"",@"\A\d+\z")&&!result.Contains(id))result.Add(id);
-                        if(result.Count>=1000)break;
-                    }
-                    return result.ToArray();
+                string path=Path.Combine(dataDirectory,"windows-store-state.json");
+                if(!File.Exists(path)||new FileInfo(path).Length>1024*1024)return new string[0];
+                var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path,Encoding.UTF8));
+                var ids=Get(data,"ids") as System.Collections.IList;
+                if(ids==null)return new string[0];
+                var result=new List<string>();
+                foreach(var item in ids) {
+                    string id=Convert.ToString(item);
+                    if(Regex.IsMatch(id??"",@"\A\d{1,20}\z")&&!result.Contains(id))result.Add(id);
+                    if(result.Count>=1000)break;
                 }
+                return result.ToArray();
             } catch {return new string[0];}
         }
 
@@ -508,8 +506,8 @@ attempt(targetUrl,category.status,html,blocked?'Cloudflare challenge':('HTTP '+c
 if(blocked){post('challenge','The store returned a challenge in this browser. Complete it, then scan again.');return;}
 if(new URL(category.url).origin!==new URL(targetUrl).origin){post('unverified','The store redirected outside the selected domain; verified history was preserved.');return;}
 if(!category.ok){post('unverified','The store returned HTTP '+category.status+'; verified history was preserved.');return;}
-const doc=new DOMParser().parseFromString(html,'text/html'),ids=Array.from(new Set(Array.from(doc.querySelectorAll('a[href]')).map(a=>{try{const u=new URL(a.href,location.origin),m=/^\/package\/(\d+)/.exec(u.pathname);return u.origin===location.origin&&m?m[1]:null}catch{return null}}).filter(Boolean)));
-if(html.length<200||(!ids.length&&!/no packages to display in this category/i.test(doc.body?.innerText||''))||(!/limited\s+cars|tebex|everfall/i.test(html)&&!ids.length)){post('unverified','The page did not match the selected Limited Cars category.');return;}
+const doc=new DOMParser().parseFromString(html,'text/html'),ids=Array.from(new Set(Array.from(doc.querySelectorAll('a[href]')).map(a=>{try{const u=new URL(a.href,location.origin),m=/^\/package\/(\d+)/.exec(u.pathname);return u.origin===location.origin&&m?m[1]:null}catch{return null}}).filter(Boolean))),empty=/no packages to display in this category|no packages in this category|this category is empty|no products in this category/i.test(doc.body?.innerText||'');
+if(html.length<200||(!ids.length&&!empty)||(!/limited\s+cars|tebex|everfall/i.test(html)&&!ids.length)){post('unverified','The page did not match the selected Limited Cars category or confirm that it is empty.');return;}
 if(ids.length>200){post('unverified','Too many listings were returned to safely verify in one scan.');return;}
 for(const id of ids){
 const url='https://'+domain+'/package/'+id,response=await fetch(url,requestOptions),text=await response.text(),blocked=challenge(text,response);

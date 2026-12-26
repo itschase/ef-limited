@@ -44,6 +44,7 @@ internal sealed class RelayProcess : IDisposable
             if (fields.Length != (paired ? 2 : 1) ||
                 !System.Text.RegularExpressions.Regex.IsMatch(fields[0], @"\A[A-Za-z0-9._-]{30,200}\z") ||
                 (paired && !(allowUnpaired && fields[1] == PairingDialog.Unpaired) &&
+                 fields[1] != PairingDialog.LocalOnly &&
                  !System.Text.RegularExpressions.Regex.IsMatch(fields[1], @"\A[0-9a-f]{64}\z"))) throw new InvalidDataException();
             use(line);
         } finally {
@@ -104,7 +105,10 @@ internal sealed class RelayProcess : IDisposable
             Child.BeginOutputReadLine(); Child.BeginErrorReadLine();
             UseSecret(credentialPath, b=> {
                 var pipe=Child.StandardInput.BaseStream;
-                pipe.Write(b,0,b.Length);
+                int tokenLength=Array.IndexOf(b,(byte)'\n');
+                if(tokenLength<1)throw new InvalidDataException();
+                pipe.Write(b,0,tokenLength);
+                pipe.WriteByte((byte)'\n');
                 var end=System.Text.Encoding.ASCII.GetBytes("END_CREDENTIALS\n");
                 pipe.Write(end,0,end.Length);
                 pipe.Flush();
