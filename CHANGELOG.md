@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 - Fallback storefront verification and manual browser prompt
+
+- Update `fetchStoreScanForQueue` on the Worker to fall back to `everfall.tebex.io` when the selected domain returns a non-authoritative or challenged response, matching **Scan Store**.
+- When both primary and fallback store checks are blocked by Cloudflare, prompt the user in `EF Limited Presence` with the option to open the storefront in their browser manually.
+
 ## 2026-12-26 - Run Windows and automated store scans through the Worker
 
 - Route `EF Limited Presence` store checks through the authenticated Worker scan path (`mode: "worker-scan"`) so desktop scans match the dashboard's **Scan Store** path instead of hitting Cloudflare challenges from Node.js.

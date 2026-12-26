@@ -138,7 +138,8 @@ export async function runWindowsStoreChecks(signal, secret, report, fetcher = fe
         } else {
           const state = detail.authoritative ? "verified" : (detail.cloudflareChallenge ? "cloudflare-challenge" : "unverified");
           const message = detail.message || (detail.authoritative ? "Verified store listings." : "Store verification was blocked; prior history was preserved.");
-          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain });
+          const storeUrl = ["store.everfallcommunity.com", "everfall.tebex.io"].includes(config.domain) ? `https://${config.domain}/category/limited-cars` : undefined;
+          report({ kind: "store-scan", state, message, at: Date.now(), domain: config.domain, ...(storeUrl ? { storeUrl } : {}) });
         }
       } else report({ kind: "store-scan", state: "disabled", message: "Store checks are paused. Turn them on in the app and try again.", at: Date.now(), domain: config.domain });
     } catch { report({ kind: "store-scan", state: "network-error", message: "Store monitor could not be reached; retrying in five minutes.", at: Date.now() }); }
