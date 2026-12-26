@@ -112,14 +112,14 @@ internal static class PairingDialog {
         bool paired=status=="Paired on this PC";
         bool busy=false, rotate=false, resetDone=false;
         var bg=PresenceTheme.Background;var ink=PresenceTheme.Text;var muted=PresenceTheme.Muted;
-        using(var form=new Form{Text="EF Limited Presence settings",ClientSize=new Size(532,302),FormBorderStyle=FormBorderStyle.FixedDialog,
+        using(var form=new Form{Text="EF Limited Presence settings",ClientSize=new Size(532,322),FormBorderStyle=FormBorderStyle.FixedDialog,
             MinimizeBox=false,MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false,BackColor=bg,ForeColor=ink,Font=new Font("Segoe UI",10)})
         using(var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16),ColumnCount=1,RowCount=7}) {
             form.Controls.Add(layout);layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,32));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.Controls.Add(new Label{Text="Discord connection",AutoSize=true,Font=new Font("Segoe UI Semibold",13)},0,0);
             layout.Controls.Add(new Label{Text=status+"  |  Version "+WindowsUpdateInstall.AppVersion()+"\nPairing credentials stay encrypted on this PC.",Dock=DockStyle.Fill,ForeColor=muted},0,1);
@@ -132,11 +132,18 @@ internal static class PairingDialog {
             form.CancelButton=close;
             var feedback=new Label{Text=paired?"A connection check does not change your saved setup.":"Pair a separate gateway key to finish setup.",Dock=DockStyle.Fill,AccessibleName="Connection check result",ForeColor=muted};
             layout.Controls.Add(feedback,0,3);
+            var updateActions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};
             var updateButton=new Button{Name="CheckUpdates",Text="Check for updates",Width=145,Height=29,Enabled=checkUpdates!=null};
+            var notificationButton=new Button{Name="OpenNotificationSettings",Text="Desktop notifications",Width=164,Height=29};
+            updateActions.Controls.AddRange(new Control[]{updateButton,notificationButton});
             var updateStatus=new Label{Name="UpdateStatus",Text="Updates install automatically when the app can reopen safely.",Dock=DockStyle.Fill,AccessibleName="Windows update status",ForeColor=muted};
             layout.Controls.Add(new Label{Text="Windows updates",AutoSize=true,Font=new Font("Segoe UI Semibold",11)},0,4);
-            layout.Controls.Add(updateButton,0,5);
+            layout.Controls.Add(updateActions,0,5);
             layout.Controls.Add(updateStatus,0,6);
+            notificationButton.Click+=(s,e)=>{
+                string notificationPath=Path.Combine(Path.GetDirectoryName(pairedFile),"desktop-notifications.preference");
+                DesktopNotificationSettings.Show(form.Handle,notificationPath,DesktopNotificationPreferences.Load(notificationPath));
+            };
             updateButton.Click+=(s,e)=>{
                 if(checkUpdates==null)return;
                 updateButton.Enabled=false;updateStatus.Text="Checking GitHub Releases...";

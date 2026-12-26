@@ -1,5 +1,5 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.19
+Version 1.3.20
 
 The app can check the selected public storefront every five minutes while it
 is open. The first launch asks whether to enable checks on this PC. You can
@@ -9,7 +9,13 @@ challenges and other incomplete responses are reported
 as blocked and never replace verified store history.
 The Overview has its own Store checks box with On/Off and Check store now
 controls. A manual check uses the selected storefront and reports its result
-in that box.
+in that box. When Cloudflare blocks a check, use the desktop notification
+buttons to open the storefront for manual review or retry. The app does not
+bypass Cloudflare challenges.
+
+Open Settings > Desktop notifications to choose whether successful website
+reads, store check results, Discord activity sends, and ready updates appear
+on this PC. The taskbar menu and popups use the app's dark style.
 
 PERSONAL DISCORD ACTIVITY
 Personal Discord drop activity is on for fresh installations. Existing settings

@@ -1,5 +1,20 @@
 [
   {
+    "version": "2026.12.26.1",
+    "title": "Windows checks are easier to review",
+    "summary": "EF Limited Presence now brings useful check results to your desktop without interrupting your work.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Choose which website reads, store results, Discord activity sends, and ready app updates can notify you.",
+      "If a store check cannot verify the storefront, open it to review the latest information or retry the check. Verified history remains protected.",
+      "The tray menu and desktop popups now match the app's dark style."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.25.2",
     "title": "Store checks are ready when you opt in",
     "summary": "Turn store checks on in EF Limited Presence and it will start checking right away. There is no second administrator switch.",
