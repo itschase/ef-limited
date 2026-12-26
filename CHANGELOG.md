@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26 - Branded Windows notifications and challenge review
+
+- Add configurable desktop notifications for successful website reads, changed store check results, Discord activity sends, and verified Windows updates.
+- Replace the modal Cloudflare challenge prompt with a branded popup offering storefront review and retry actions. Keep challenge handling user-driven and preserve verified history.
+- Restyle the taskbar tray context menu to match the app and add notification preferences to Settings. Update the Windows app to 1.3.20.
+
 ## 2026-12-26 - Fallback storefront verification and manual browser prompt
 
 - Update `fetchStoreScanForQueue` on the Worker to fall back to `everfall.tebex.io` when the selected domain returns a non-authoritative or challenged response, matching **Scan Store**.
@@ -603,6 +609,16 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.1 | 2026-12-26 | Windows checks are easier to review
+
+EF Limited Presence now brings useful check results to your desktop without interrupting your work.
+
+### Improvements
+
+- Choose which website reads, store results, Discord activity sends, and ready app updates can notify you.
+- If a store check cannot verify the storefront, open it to review the latest information or retry the check. Verified history remains protected.
+- The tray menu and desktop popups now match the app's dark style.
 
 ## 2026.12.25.2 | 2026-12-25 | Store checks are ready when you opt in
 

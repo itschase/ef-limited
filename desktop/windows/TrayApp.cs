@@ -6,17 +6,20 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Drawing;
+using System.Windows.Forms;
+using Timer = System.Threading.Timer;
 
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.19.0")]
-[assembly: AssemblyFileVersion("1.3.19.0")]
+[assembly: AssemblyVersion("1.3.20.0")]
+[assembly: AssemblyFileVersion("1.3.20.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
     const uint Tray=0x8051, Event=0x8052, Close=0x10, Destroy=2, Paint=15, Command=0x111, Draw=0x2B, Size=5;
-    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319, MainStoreToggle=320, MainStoreCheck=321;
+    const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319, MainStoreToggle=320, MainStoreCheck=321, NotificationSettings=322;
     const int ChromeHeight=41;
     const int Chrome=0x151311, Accent=0x9DDE9E, Bg=0x0B0909, Card=0x1B1818, Edge=0x2A2727, Ink=0xFAFAFA, Muted=0xAAA1A1, Green=0xACEF86, Amber=0x47E0FD;
     static IntPtr hwnd, icon, smallIcon, small, body, title, strong, settings, faceBg, personalToggleButton, personalCheckButton, storeToggleButton, storeCheckButton, updateButton, chromeMinimizeButton, chromeCloseButton;
@@ -30,11 +33,14 @@ internal static class TrayApp {
     static readonly string Root=WindowsUpdateInstall.ActiveRuntime(AppDomain.CurrentDomain.BaseDirectory);
     static readonly string Data=Path.GetFullPath(Path.Combine(Root,"..","Data"));
     static readonly string PairFile=Path.Combine(Data,"presence-pairing.dpapi");
+    static readonly string NotificationFile=Path.Combine(Data,"desktop-notifications.preference");
     static bool personalPresenceEnabled;
     static bool windowsStoreMonitorEnabled;
     static bool storeRelayPaired;
     static bool storeCheckPending;
     static bool storeChallengePrompted;
+    static DesktopNotificationPreferences notificationPreferences;
+    static ContextMenuStrip trayMenu;
     static string windowsStoreStatus="Off";
     static readonly string LegacyFile=Path.Combine(Data,"bot-token.dpapi");
     static readonly Handler Callback=Dispatch;
@@ -44,6 +50,8 @@ internal static class TrayApp {
     static Timer restartTimer, updateTimer, launchUpdateTimer, refreshAppTimer, personalCheckTimeout;
     static Action<string> personalCheckResult;
     static string personalCheckId, personalActivityState="Waiting for the first confirmed check.", updateState="";
+    static string lastStoreNotificationFingerprint="",lastPersonalNotificationFingerprint="",lastUpdateNotificationVersion="";
+    static long updateNotificationHoldUntil;
     static int personalLastCount;
     static long? personalFirstDetected,personalLastChecked;
     static Action<Action<string,bool>> testUpdateCheck;
@@ -107,6 +115,8 @@ internal static class TrayApp {
         SendMessage(hwnd,0x80,new IntPtr(1),icon);
         int dark=1; try{DwmSetWindowAttribute(hwnd,20,ref dark,4);}catch{}
         if(!testing) Notify(0);
+        notificationPreferences=testing?DesktopNotificationPreferences.Defaults():
+            DesktopNotificationPreferences.Load(Path.Combine(Data,"desktop-notifications.preference"));
         if(!testing){personalPresenceEnabled=ReadPersonalPresence(Data);windowsStoreMonitorEnabled=ReadWindowsStoreMonitor(Data);if(windowsStoreMonitorEnabled)windowsStoreStatus="Waiting for first check";}
         history=new PresenceHistory(Path.Combine(Data,testing?"self-test-history.txt":"presence-history.txt"));
         settings=Button("Settings",Setup,396,36,116);
@@ -172,7 +182,7 @@ internal static class TrayApp {
     static void Show() { ShowWindow(hwnd,9);ShowWindow(hwnd,5);SetForegroundWindow(hwnd); }
     static void Minimize() { ShowWindow(hwnd,0); }
     static void AskQuit() {
-        if(MessageBox(hwnd,"Stop relaying Discord presence? Store checks and release alerts will keep running.","Quit EF Limited Presence",0x124)==6) {
+        if(PresenceTheme.Confirm(hwnd,"Quit EF Limited Presence","Stop relaying Discord presence? Store checks and release alerts will keep running.","Quit")) {
             exiting=true; DestroyWindow(hwnd);
         }
     }
@@ -181,27 +191,39 @@ internal static class TrayApp {
         return Shell_NotifyIcon(mode,ref n);
     }
     static void Menu() {
-        IntPtr menu=CreatePopupMenu();
-        AppendMenu(menu,0,(UIntPtr)Open,"Open EF Limited Presence");AppendMenu(menu,0,(UIntPtr)OpenWeb,"Open Watcher website");
-        AppendMenu(menu,0,(UIntPtr)Setup,"Settings");
-        AppendMenu(menu,CanRestart()?0u:1u,(UIntPtr)Restart,"Restart relay");
-        AppendMenu(menu,personalPresenceEnabled?0x8u:0u,(UIntPtr)PersonalPresence,"Personal Discord drop activity");
-        AppendMenu(menu,windowsStoreMonitorEnabled?0x8u:0u,(UIntPtr)WindowsStoreMonitor,"Store checks on this PC (5 min)");
-        AppendMenu(menu,windowsStoreMonitorEnabled&&storeRelayPaired&&relay!=null&&!storeCheckPending?0u:1u,(UIntPtr)MainStoreCheck,"Check store now");
-        AppendMenu(menu,personalPresenceEnabled&&personalCheckResult==null?0u:1u,(UIntPtr)CheckPersonal,"Check personal drop activity now");
-        AppendMenu(menu,checkingUpdates?1u:0u,(UIntPtr)CheckUpdate,"Check for Windows updates");
+        if(trayMenu!=null)trayMenu.Close();
+        var menu=new ContextMenuStrip {
+            BackColor=Color.FromArgb(9,9,11),ForeColor=Color.FromArgb(250,250,250),
+            Font=new Font("Segoe UI",10),Renderer=new PresenceMenuRenderer(),
+            ShowImageMargin=false,ShowCheckMargin=true,Padding=new Padding(4)
+        };
+        trayMenu=menu;
+        menu.Items.Add(MenuItem("Open EF Limited Presence",Open));
+        menu.Items.Add(MenuItem("Open Watcher website",OpenWeb));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(MenuItem("Settings",Setup));
+        menu.Items.Add(MenuItem("Desktop notifications",NotificationSettings));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(MenuItem("Restart relay",Restart,CanRestart()));
+        menu.Items.Add(MenuItem("Personal Discord drop activity",PersonalPresence,true,personalPresenceEnabled));
+        menu.Items.Add(MenuItem("Store checks on this PC (5 min)",WindowsStoreMonitor,true,windowsStoreMonitorEnabled));
+        menu.Items.Add(MenuItem("Check store now",MainStoreCheck,windowsStoreMonitorEnabled&&storeRelayPaired&&relay!=null&&!storeCheckPending));
+        menu.Items.Add(MenuItem("Check personal drop activity now",CheckPersonal,personalPresenceEnabled&&personalCheckResult==null));
+        menu.Items.Add(MenuItem("Check for Windows updates",CheckUpdate,!checkingUpdates));
         if(stagedUpdate!=null) {
-            AppendMenu(menu,applyingUpdate?1u:0u,(UIntPtr)ApplyUpdate,"Apply verified update");
-            AppendMenu(menu,0,(UIntPtr)OpenUpdate,"Open verified update folder");
+            menu.Items.Add(MenuItem("Apply verified update",ApplyUpdate,!applyingUpdate));
+            menu.Items.Add(MenuItem("Open verified update folder",OpenUpdate));
         }
-        AppendMenu(menu,0x800,UIntPtr.Zero,null);AppendMenu(menu,0,(UIntPtr)Quit,"Quit EF Limited Presence");
-        Point p;GetCursorPos(out p);SetForegroundWindow(hwnd);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(MenuItem("Quit EF Limited Presence",Quit));
         trayMenuOpen=true;
-        try {
-            int picked=TrackPopupMenu(menu,0x102,(int)p.x,(int)p.y,0,hwnd,IntPtr.Zero);
-            if(picked>0)Act(picked);
-        } finally { trayMenuOpen=false;DestroyMenu(menu); }
-        PostMessage(hwnd,0,IntPtr.Zero,IntPtr.Zero);
+        menu.Closed+=(s,e)=>{trayMenuOpen=false;trayMenu=null;menu.Dispose();};
+        menu.Show(Cursor.Position);
+    }
+    static ToolStripMenuItem MenuItem(string text,int id,bool enabled=true,bool isChecked=false) {
+        var item=new ToolStripMenuItem(text){Enabled=enabled,CheckOnClick=false,Checked=isChecked,CheckState=isChecked?CheckState.Checked:CheckState.Unchecked};
+        item.Click+=(s,e)=>Act(id);
+        return item;
     }
     static void Act(int id) {
         switch(id){
@@ -209,6 +231,7 @@ internal static class TrayApp {
             case ChromeMinimize:case ChromeClose:case Hide:Minimize();break;
             case HistoryView:ShowHistory();break;
             case Setup:OpenSettings();break;
+            case NotificationSettings:OpenNotificationSettings();break;
             case Restart:if(CanRestart())StartRelay();break;
             case CheckUpdate:CheckForUpdates(true);break;
             case MainUpdate:CheckForUpdates(false,(message,apply)=>{updateState=apply?"Installing verified update and reopening...":message;RefreshMainControls();});break;
@@ -231,6 +254,19 @@ internal static class TrayApp {
                 try{Process.Start(new ProcessStartInfo(Site){UseShellExecute=true});}
                 catch{Redraw();}break;
         }
+    }
+    static void OpenNotificationSettings() {
+        if(testing||exiting||applyingUpdate||pairingDialog)return;
+        pairingDialog=true;
+        try {
+            string path=Path.Combine(Data,"desktop-notifications.preference");
+            notificationPreferences=DesktopNotificationSettings.Show(hwnd,path,notificationPreferences);
+        } finally {pairingDialog=false;}
+    }
+    static bool ShowNotification(DesktopNotificationKind kind,string title,string message,string primaryText,Action primaryAction,string secondaryText,Action secondaryAction) {
+        if(testing||exiting||notificationPreferences==null||!notificationPreferences.Enabled(kind))return false;
+        DesktopNotificationPopup.Show(title,message,primaryText,primaryAction,secondaryText,secondaryAction);
+        return true;
     }
     static IntPtr Dispatch(IntPtr h,uint message,IntPtr w,IntPtr l) {
         if(taskbar!=0&&message==taskbar&&!testing){Notify(0);return IntPtr.Zero;}
@@ -345,6 +381,7 @@ internal static class TrayApp {
                 Log(unpaired?"pairing-reset":"settings-changed");
                 StartRelay();Show();
             }
+            notificationPreferences=DesktopNotificationPreferences.Load(NotificationFile);
         } finally {pairingDialog=false;}
     }
     static void ShowHistory() {
@@ -383,6 +420,7 @@ internal static class TrayApp {
     static void CheckLaunchUpdate() {
         if(!CanStartForegroundMaintenance())return;
         if(launchUpdatePending) {
+            if(updateNotificationHoldUntil>MonotonicMs())return;
             launchUpdatePending=false;
             bool manual=manualUpdatePending;
             manualUpdatePending=false;
@@ -458,6 +496,7 @@ internal static class TrayApp {
                 if(ready) {
                     launchUpdatePending=true;
                     manualUpdatePending=interactive||done!=null;
+                    updateNotificationHoldUntil=0;
                 }
                 if(startup && result.Retryable && startupUpdateRetries<2) {
                     retryUpdateAt=MonotonicMs()+(startupUpdateRetries++==0?15000:60000);
@@ -467,6 +506,14 @@ internal static class TrayApp {
                     updateState=ready?"Installing verified update and reopening...":result.Message;
                 }
                 RefreshMainControls();
+                if(ready&&lastUpdateNotificationVersion!=stagedVersion.ToString()) {
+                    lastUpdateNotificationVersion=stagedVersion.ToString();
+                    bool shown=ShowNotification(DesktopNotificationKind.UpdateReady,"Application update ready",
+                        "Version "+stagedVersion+" is verified and ready to install.","Install now",
+                        ()=>{updateNotificationHoldUntil=0;BeginApplyUpdate(false);},"Keep open",
+                        ()=>{updateNotificationHoldUntil=MonotonicMs()+60000;Show();});
+                    if(shown)updateNotificationHoldUntil=MonotonicMs()+15000;
+                }
                 if(done!=null)done(ready?"Verified update ready. The app will install it and reopen automatically.":result.Message,ready);
                 else if(interactive&&!ready)MessageBox(hwnd,result.Message,"EF Limited Presence updates",0x40);
                 if(ready)Post(CheckLaunchUpdate);
@@ -528,7 +575,7 @@ internal static class TrayApp {
             File.WriteAllText(marker,"shown");
             pairingDialog=true;
             try {
-                if(MessageBox(hwnd,"EF Limited Presence can check the selected store every five minutes while this app is open, then send the result to Everfall Limited Watcher. Cloudflare may still block a check.\n\nTurn on store checks on this PC?", "Store checks in EF Limited Presence", 0x24)==6) {
+                if(PresenceTheme.Confirm(hwnd,"Store checks","EF Limited Presence can check the selected store every five minutes while this app is open and report results to the Watcher. Cloudflare may still block a check.","Enable")) {
                     windowsStoreMonitorEnabled=true;
                     File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"on");
                     windowsStoreStatus="Preparing first store check";
@@ -542,7 +589,7 @@ internal static class TrayApp {
     static void ToggleWindowsStoreMonitor(IntPtr owner) {
         if(testing||exiting||applyingUpdate)return;
         bool next=!windowsStoreMonitorEnabled;
-        if(next && MessageBox(owner,"Check the currently selected store every five minutes while EF Limited Presence is open. The scan is sent to Everfall Limited Watcher, using the storefront selected in Store Monitoring. A Cloudflare challenge can still block the scan.\n\nEnable store checks on this PC?","Store checks",0x24)!=6)return;
+        if(next && !PresenceTheme.Confirm(owner,"Store checks","Check the storefront selected in Store Monitoring every five minutes while EF Limited Presence is open. Cloudflare may still block a check.","Enable"))return;
         try {
             Directory.CreateDirectory(Data);
             File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),next?"on":"off");
@@ -660,8 +707,11 @@ internal static class TrayApp {
             case "pairing-rejected":
                 WebsiteStatus("rejected","pairing-lost");website="Website pairing needs attention";RevealIssue(recovery.WebsiteFailed(true));break;
             case "website":
+                bool firstWebsiteRead=websiteState!="connected";
                 recovery.WebsiteRead();WebsiteStatus("connected","website-ok");read=true;website=Clock(Get(d,"at"));checkedAt=Clock(Get(d,"lastCheck"));
-                        break;
+                if(firstWebsiteRead)ShowNotification(DesktopNotificationKind.WebsiteRead,"Watcher website read",
+                    "The Watcher website was read successfully.","Open app",()=>Show(),"Dismiss",null);
+                break;
             case "website-error":WebsiteStatus("unavailable","website-error");website="Unavailable; retrying";RevealIssue(recovery.WebsiteFailed(false));break;
             case "personal-drop":
                 if(!personalPresenceEnabled)break;
@@ -680,8 +730,14 @@ internal static class TrayApp {
                     personalState=="unverified"?"The store did not confirm stock. Keeping the last confirmed result for now.":
                     personalState=="discord-unavailable"?"Discord did not accept the activity. Check that Discord Desktop is open and activity sharing is on.":null;
                 if(message!=null){
+                    string personalFingerprint=personalState+"\n"+message;
+                    bool changed=personalFingerprint!=lastPersonalNotificationFingerprint;
+                    lastPersonalNotificationFingerprint=personalFingerprint;
                     personalActivityState=message;
                     RefreshMainControls();
+                    if(changed&&(personalState=="active"||personalState=="sold-out"||personalState=="discord-unavailable"))
+                        ShowNotification(DesktopNotificationKind.ActivitySent,"Personal Discord activity",
+                            message,"Open app",()=>Show(),"Dismiss",null);
                     if(personalCheckId!=null&&personalCheckId==(Get(d,"request") as string))FinishPersonalCheck(message);
                 }
                 break;
@@ -690,17 +746,26 @@ internal static class TrayApp {
                 windowsStoreStatus=Clock(Get(d,"at"))+" · "+(Get(d,"message") as string ?? "Store check status updated.");
                 storeCheckPending=scanState=="checking";
                 if(scanState=="verified")storeChallengePrompted=false;
-                else if(scanState=="cloudflare-challenge"&&!storeChallengePrompted&&!testing&&!exiting&&!pairingDialog&&!applyingUpdate) {
+                if(scanState=="cloudflare-challenge"&&!storeChallengePrompted&&!exiting&&notificationPreferences.StoreCheck) {
                     var storeUrl=Get(d,"storeUrl") as string;
+                    storeChallengePrompted=true;
+                    lastStoreNotificationFingerprint="cloudflare-challenge";
+                    RefreshMainControls();
                     if(storeUrl=="https://store.everfallcommunity.com/category/limited-cars"||storeUrl=="https://everfall.tebex.io/category/limited-cars") {
-                        storeChallengePrompted=true;
-                        RefreshMainControls();
-                        pairingDialog=true;
-                        try {
-                            if(MessageBox(hwnd,"Both the primary and fallback store checks were blocked by Cloudflare.\n\nOpen the storefront in your browser so you can view or complete the check manually?","Store check blocked by Cloudflare",0x24)==6) {
-                                try{Process.Start(new ProcessStartInfo(storeUrl){UseShellExecute=true});}catch{}
-                            }
-                        } finally { pairingDialog=false; }
+                        ShowNotification(DesktopNotificationKind.StoreCheck,"Cloudflare challenge",
+                            "The store check was blocked. Review the challenge in your browser; verified history was preserved.",
+                            "Review store",()=>OpenStorefront(storeUrl),"Retry check",()=>RequestStoreCheckNow());
+                    } else ShowNotification(DesktopNotificationKind.StoreCheck,"Store check needs review",
+                        "The result could not be verified. Existing history was preserved.",
+                        "Open app",()=>Show(),"Retry check",()=>RequestStoreCheckNow());
+                } else if(scanState=="verified"||scanState=="unverified"||scanState=="network-error"||
+                    scanState=="partial"||scanState=="rate-limited"||scanState=="upload-error") {
+                    string storeMessage=Get(d,"message") as string ?? "Store check completed.";
+                    string fingerprint=scanState+"\n"+storeMessage;
+                    if(fingerprint!=lastStoreNotificationFingerprint) {
+                        lastStoreNotificationFingerprint=fingerprint;
+                        ShowNotification(DesktopNotificationKind.StoreCheck,"Store check",
+                            storeMessage,"Open store",()=>OpenStorefront(Get(d,"storeUrl") as string),"Dismiss",null);
                     }
                 }
                 RefreshMainControls();
@@ -712,11 +777,19 @@ internal static class TrayApp {
                 if(read) {
                     sent=Clock(Get(d,"at"));
                     string fingerprint=(Get(d,"status") as string??"")+"\n"+activity+"\n"+detail;
-                    if(fingerprint!=lastSentActivity){lastSentActivity=fingerprint;Log("activity");}
+                    if(fingerprint!=lastSentActivity){
+                        lastSentActivity=fingerprint;Log("activity");
+                        if(a!=null)ShowNotification(DesktopNotificationKind.ActivitySent,"Discord activity sent",
+                            activity+(String.IsNullOrEmpty(detail)?"":"\n"+detail),"Open app",()=>Show(),"Dismiss",null);
+                    }
                 }
                 break;
         }
         Redraw();
+    }
+    static void OpenStorefront(string url) {
+        if(url!="https://store.everfallcommunity.com/category/limited-cars"&&url!="https://everfall.tebex.io/category/limited-cars")return;
+        try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}
     }
     static void SaveDialogPreview(System.Windows.Forms.Form form,string name) {
         using(var bmp=new System.Drawing.Bitmap(form.ClientSize.Width,form.ClientSize.Height)){
@@ -759,6 +832,13 @@ internal static class TrayApp {
         if(!TestRuntimeRecovery())return 25;
         if(!RelayProcess.TestUtf8Output(Root))return 40;
         var fixture=Path.Combine(Root,"preference-"+Guid.NewGuid().ToString("N"));
+        string notificationFile=Path.Combine(fixture,"desktop-notifications.preference");
+        var notificationDefaults=DesktopNotificationPreferences.Load(notificationFile);
+        if(!notificationDefaults.WebsiteRead||!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||!notificationDefaults.UpdateReady)return 57;
+        notificationDefaults.WebsiteRead=false;notificationDefaults.ActivitySent=false;notificationDefaults.Save(notificationFile);
+        var notificationReload=DesktopNotificationPreferences.Load(notificationFile);
+        if(notificationReload.WebsiteRead||!notificationReload.StoreCheck||notificationReload.ActivitySent||!notificationReload.UpdateReady)return 58;
+        File.Delete(notificationFile);
         string fresh=Path.Combine(fixture,"fresh"), old=Path.Combine(fixture,"old"), oldOn=Path.Combine(fixture,"old-on");
         if(!ReadPersonalPresence(fresh))return 33;
         File.WriteAllText(Path.Combine(fresh,"presence-pairing.dpapi"),"fixture");
@@ -836,8 +916,8 @@ internal static class TrayApp {
         windowsStoreMonitorEnabled=true;storeRelayPaired=true;
         Apply("{\"kind\":\"store-scan\",\"state\":\"checking\",\"at\":1796623000300,\"message\":\"Checking selected store...\"}");
         if(!storeCheckPending||IsWindowEnabled(storeCheckButton))return 48;
-        Apply("{\"kind\":\"store-scan\",\"state\":\"cloudflare-challenge\",\"at\":1796623000400,\"message\":\"Cloudflare challenge; verified history was preserved.\"}");
-        if(storeCheckPending||!windowsStoreStatus.Contains("Cloudflare challenge"))return 49;
+        Apply("{\"kind\":\"store-scan\",\"state\":\"cloudflare-challenge\",\"at\":1796623000400,\"message\":\"Cloudflare challenge; verified history was preserved.\",\"storeUrl\":\"https://store.everfallcommunity.com/category/limited-cars\"}");
+        if(storeCheckPending||!windowsStoreStatus.Contains("Cloudflare challenge")||!storeChallengePrompted)return 49;
         SavePreview(hwnd,"self-test-main.png");
         bool editorOk=false;
         PersonalActivityDialog.Show(hwnd,fixture,2,done=>done("Fixture confirmed."),form=>{
