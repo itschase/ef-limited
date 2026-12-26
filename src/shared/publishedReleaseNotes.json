@@ -1,5 +1,18 @@
 [
   {
+    "version": "2026.12.26.3",
+    "title": "Fix Windows in-app store review",
+    "summary": "The in-app store review now opens reliably after installing the Windows app from its official download.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [],
+    "fixes": [
+      "Open the in-app storefront review reliably after installing the Windows app from its official download."
+    ]
+  },
+  {
     "version": "2026.12.26.2",
     "title": "Review store challenges in the app",
     "summary": "Store checks can now be reviewed in EF Limited Presence, without switching to a separate browser.",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 - Fix in-app Cloudflare review on downloaded installs
+
+- Load the bundled WebView2 managed assemblies from bytes and restrict resolution to the app's two known WebView2 assemblies. This avoids .NET Framework blocking the assemblies when Windows marks files extracted from the downloaded ZIP as coming from the Internet.
+- Keep the Windows app's Privacy and Terms document separate from the update ZIP so the existing updater archive format remains compatible. Update the Windows app to 1.3.22.
+
 ## 2026-12-26 - In-app storefront challenge recovery and notification controls
 
 - Open the selected storefront directly in WebView2 so Cloudflare presents a fresh challenge to the user's device, then scan from that same browser session.
@@ -616,6 +621,14 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.3 | 2026-12-26 | Fix Windows in-app store review
+
+The in-app store review now opens reliably after installing the Windows app from its official download.
+
+### Fixes
+
+- Open the in-app storefront review reliably after installing the Windows app from its official download.
 
 ## 2026.12.26.2 | 2026-12-26 | Review store challenges in the app
 
