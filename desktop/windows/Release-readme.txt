@@ -1,40 +1,33 @@
 EF LIMITED PRESENCE FOR WINDOWS
-Version 1.3.23
+Version 1.3.24
 
-Fresh installations check the selected public storefront every five minutes
-while the app is open. Existing store-check preferences are preserved, and
-you can change the choice from the tray menu. No second administrator switch
-is required; the app uses the domain selected in Store Monitoring.
-When Cloudflare blocks a check, the app retries both storefront domains up to
-ten additional times before trying the same category in a hidden in-app
-WebView2 session. That session scans automatically and closes after verified
-results are submitted. If Cloudflare still needs your input, a desktop
-notification offers to open that same browser session for review. The app
-does not automate CAPTCHA input or bypass challenges. Incomplete responses
-never replace verified store history.
+Store checks run directly from this PC against both supported storefront
+domains every five minutes while the app is open. Existing store-check
+preferences are preserved. Verified listing IDs and check times are saved
+locally in Data\windows-store-state.json. The Windows app does not use the
+Everfall Limited Watcher Worker, and scan results are not uploaded.
+When Cloudflare blocks a check, the app retries both domains up to ten
+additional times before opening a hidden in-app WebView2 session. That session
+scans automatically and closes after verified results are saved locally. If
+Cloudflare still needs your input, a desktop notification offers to open that
+same browser session for review. The app does not automate CAPTCHA input or
+bypass challenges. Incomplete responses never replace verified store state.
 The Overview has its own Store checks box with On/Off and Check store now
-controls. A manual check uses the selected storefront and reports its result
-in that box. When Cloudflare blocks a check, **Review in app** opens the selected
-storefront directly in the app's in-app browser so Cloudflare can present a
-fresh challenge to this PC. Complete any challenge yourself, then choose
-**Scan in this browser** to verify the selected storefront using that same
-browser session. If needed, **Load selected store** makes a fresh storefront
-request in the same browser. The app does not bypass Cloudflare challenges.
-Browser cookies and site storage stay in this PC's WebView2 profile and are
-sent only to the storefront or Cloudflare, not uploaded to the Watcher.
-**Clear store browser data** removes site storage, cookies, and cache. Only
-verified public listing and availability results are sent to update shared
-history.
+controls. When Cloudflare blocks a check, **Review in app** opens the storefront
+in the app's browser so Cloudflare can present its challenge to this PC.
+Complete any challenge yourself, then choose **Scan in this browser** to
+verify using that same session. **Clear store browser data** removes local
+WebView2 site data, cookies, and cache.
 The separate **Privacy and terms for WebView 2.md** document applies only to
 the Windows app and its in-app storefront browser; it is available as a
 separate attachment on the official release.
 
-Open Settings > Desktop notifications to choose whether successful website
-reads, store check results, Discord activity sends, and ready updates appear
-on this PC. Background recovery is quiet on success and notifies you only if
-it cannot complete automatically. Set popup display time from 3 to 60 seconds
-and background transparency from 0 to 80 percent. The taskbar menu and desktop
-popups use the app's dark style.
+Open Settings > Desktop notifications to choose whether store check results,
+Discord activity sends, and ready updates appear on this PC. Background
+recovery is quiet on success and notifies you only if it cannot complete
+automatically. Set popup display time from 3 to 60 seconds and background
+transparency from 0 to 80 percent. The taskbar menu and desktop popups use the
+app's dark style.
 
 The in-app storefront browser uses Microsoft Edge WebView2 and keeps its
 storefront cookies and site storage in this PC's local app data. They are sent
@@ -44,7 +37,7 @@ cookies, and cache.
 
 PERSONAL DISCORD ACTIVITY
 Personal Discord drop activity is on for fresh installations. Existing settings
-carry over. It shows the current verified count and links to EF Limited Watcher
+carry over. It shows the current locally verified count and links to the project
 and Everfall Store with Discord Desktop open and activity sharing enabled.
 The count decreases as vehicles sell out.
 After the final verified sellout, the sold-out layout stays for five hours
@@ -69,28 +62,17 @@ INSTALL
    replacing.
 
 SETUP
-1. On first launch, guided setup opens. If upgrading from a legacy config,
-   choose Finish setup. Enter the existing EF Limited Discord bot token, or leave the
-   field blank if this PC already has the correct one stored. The token only
-   goes to Discord.
-2. Generate a Gateway token. In Cloudflare, open the everfall-limited-watcher
-   Worker > Settings > Variables and Secrets. Add GATEWAY_TOKEN as a
-   Secret (not a plain variable). Apply the setting. Do not reuse the bot token
-   or a key from another app. Do not paste either credential into chat or GitHub.
-3. Click Verify and save. The app saves the verified pairing encrypted for
-   your Windows account. Check that Website read shows a valid timestamp.
-4. After moving every older EF presence app to the new pairing, set the
-   non-secret EF_PRESENCE_RELAY_LEGACY=false on the Worker.
+1. On first launch, guided setup opens. Enter the EF Limited Discord bot
+   token, or leave the field blank if this PC already has it saved.
+2. Click Verify and save. The app verifies the bot directly with Discord and
+   encrypts the token for your Windows account. No gateway key, Worker setting,
+   website pairing, or Watcher account is required.
 
-After pairing, use Settings to check the connection, rotate the gateway key,
-or reset local pairing. The main window shows connection, website activity
-and recent history. History saves the latest 60 changes without raw data.
-For rotation, choose Rotate gateway key and generate a replacement. To avoid a gap,
-temporarily set GATEWAY_TOKEN_PREVIOUS (Secret) to the old key while
-applying the new key. Remove the previous key after verification. For a
-compromised key, skip overlap and rotate immediately. Reset pairing removes
-only the website key on this PC, stops the relay, and keeps the encrypted
-Discord token. Pair again to resume. Reset does not change Cloudflare.
+When upgrading, the app migrates the saved token locally and removes the
+obsolete gateway key. Use Settings to check the Discord connection, update the
+bot token, or clear saved credentials. The main window shows connection, local
+store snapshot, and recent history. History saves the latest 60 changes
+without raw data.
 
 The app can launch hidden at sign-in via a Windows startup shortcut with
 --tray. Closing the window hides the app. Quit from its tray menu to stop

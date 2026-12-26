@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -14,11 +15,11 @@ using Timer = System.Threading.Timer;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.23.0")]
-[assembly: AssemblyFileVersion("1.3.23.0")]
+[assembly: AssemblyVersion("1.3.24.0")]
+[assembly: AssemblyFileVersion("1.3.24.0")]
 
 internal static class TrayApp {
-    const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
+    const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://github.com/itschase/ef-limited";
     const uint Tray=0x8051, Event=0x8052, Close=0x10, Destroy=2, Paint=15, Command=0x111, Draw=0x2B, Size=5;
     const int OpenWeb=301, HistoryView=302, Hide=303, Open=304, Quit=305, Setup=306, Restart=307, CheckUpdate=308, OpenUpdate=309, ApplyUpdate=310, PersonalPresence=311, CheckPersonal=312, MainUpdate=313, MainPersonalCheck=314, MainPersonalToggle=315, EditPersonal=316, ChromeMinimize=317, ChromeClose=318, WindowsStoreMonitor=319, MainStoreToggle=320, MainStoreCheck=321, NotificationSettings=322;
     const int ChromeHeight=41;
@@ -28,9 +29,9 @@ internal static class TrayApp {
     static uint taskbar;
     static volatile bool exiting;
     static bool testing, active, read, startHidden, needsSetup=true;
-    static string websiteState="", lastSentActivity="";
     static PresenceHistory history;
-    static string connection="Connecting to Discord", activity="Waiting for the website", detail="", checkedAt="—", website="—", sent="—";
+    static string connection="Connecting to Discord", activity="Waiting for local store scan", detail="", checkedAt="—", storeDataAt="—", sent="—";
+    static string lastSentActivity="";
     static readonly string Root=WindowsUpdateInstall.ActiveRuntime(AppDomain.CurrentDomain.BaseDirectory);
     static readonly string Data=Path.GetFullPath(Path.Combine(Root,"..","Data"));
     static readonly string PairFile=Path.Combine(Data,"presence-pairing.dpapi");
@@ -140,7 +141,10 @@ internal static class TrayApp {
         if(!startHidden)Show();
         if(updateLaunchNonce!=null){WindowsUpdateInstall.SignalLaunched(updateLaunchNonce);updateLaunchNonce=null;}
         if(!startHidden)OfferWindowsStoreMonitor();
-        needsSetup=PairingDialog.NeedsSetup(PairFile,LegacyFile);
+        bool credentialMigrationFailed=false;
+        try {PairingDialog.MigrateToLocal(PairFile,LegacyFile);}
+        catch {credentialMigrationFailed=true;}
+        needsSetup=credentialMigrationFailed||PairingDialog.NeedsSetup(PairFile,LegacyFile);
         if(!BeginStartupUpdate(!needsSetup))StartRelay();
         if(!startHidden && !File.Exists(PairFile) && !File.Exists(LegacyFile)) Post(OpenSetup);
         updateTimer=new Timer(_=>Post(()=>CheckForUpdates(false)),null,TimeSpan.FromDays(1),TimeSpan.FromDays(1));
@@ -203,7 +207,7 @@ internal static class TrayApp {
         };
         trayMenu=menu;
         menu.Items.Add(MenuItem("Open EF Limited Presence",Open));
-        menu.Items.Add(MenuItem("Open Watcher website",OpenWeb));
+        menu.Items.Add(MenuItem("Open project page",OpenWeb));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(MenuItem("Settings",Setup));
         menu.Items.Add(MenuItem("Desktop notifications",NotificationSettings));
@@ -330,7 +334,7 @@ internal static class TrayApp {
         Text(dc,"Current activity",R(38,130,455,19),small,Muted);
         Text(dc,activity,R(38,151,455,29),strong,Ink);
         Text(dc,detail,R(38,184,455,22),body,Muted);
-        MiniMetric(dc,"Website read",website,24);MiniMetric(dc,"Store check",checkedAt,190);MiniMetric(dc,"Bot activity sent",sent,356);
+        MiniMetric(dc,"Local store data",storeDataAt,24);MiniMetric(dc,"Store check",checkedAt,190);MiniMetric(dc,"Bot activity sent",sent,356);
         var personalCard=R(24,275,488,127);Fill(dc,personalCard,Card);usingBrush(Edge,b=>FrameRect(dc,ref personalCard,b));
         Text(dc,"Personal Discord activity",R(38,285,316,26),strong,Ink);
         string personalStatus=!personalPresenceEnabled?"Off. Your Discord custom status is unchanged.":
@@ -379,12 +383,12 @@ internal static class TrayApp {
     }
     static void OpenSettings() {
         if(pairingDialog||testing||exiting||applyingUpdate)return;
-        if(needsSetup&&!File.Exists(PairFile)){OpenSetup();return;}
+        if(needsSetup){OpenSetup();return;}
         pairingDialog=true;
         try {
             if(PairingDialog.ShowSettings(hwnd,Path.Combine(Root,"presence.mjs"),PairFile,LegacyFile,null,done=>CheckForUpdates(false,done))) {
-                bool unpaired=PairingDialog.IsUnpaired(PairFile);
-                Log(unpaired?"pairing-reset":"settings-changed");
+                bool cleared=!File.Exists(PairFile)&&!File.Exists(LegacyFile);
+                Log(cleared?"credentials-cleared":"settings-changed");
                 StartRelay();Show();
             }
             notificationPreferences=DesktopNotificationPreferences.Load(NotificationFile);
@@ -398,9 +402,6 @@ internal static class TrayApp {
     }
     static void Log(string kind) {
         if(history!=null)history.Record(kind,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-    }
-    static void WebsiteStatus(string next,string historyKind) {
-        if(websiteState!=next){websiteState=next;Log(historyKind);}
     }
     static bool BeginStartupUpdate(bool fullyPaired) {
         Version version;
@@ -540,12 +541,11 @@ internal static class TrayApp {
     }
     static void RelayFailed(int code) {
         if(testing||exiting)return;
-        bool terminal=code==2||code==3,show;
+        bool terminal=code==2,show;
         int? delay=recovery.ChildStopped(terminal,MonotonicMs(),out show);
         CancelRestart();
         Log("stopped");
-        if(code==3)SetConnection("Website pairing needs attention",false);
-        else if(code==2)SetConnection("Discord connection needs attention",false);
+        if(code==2)SetConnection("Discord connection needs attention",false);
         else SetConnection(delay.HasValue?"Relay stopped; restarting":"Relay stopped; restart from tray",false);
         RevealIssue(show);
         if(delay.HasValue) {
@@ -590,7 +590,7 @@ internal static class TrayApp {
             File.WriteAllText(marker,"shown");
             pairingDialog=true;
             try {
-                if(PresenceTheme.Confirm(hwnd,"Store checks","EF Limited Presence can check the selected store every five minutes while this app is open and report results to the Watcher. Cloudflare may still block a check.","Enable")) {
+                if(PresenceTheme.Confirm(hwnd,"Store checks","EF Limited Presence can check both storefronts every five minutes while this app is open. Verified results stay on this PC. Cloudflare may still block a check.","Enable")) {
                     windowsStoreMonitorEnabled=true;
                     File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),"on");
                     windowsStoreStatus="Preparing first store check";
@@ -604,12 +604,12 @@ internal static class TrayApp {
     static void ToggleWindowsStoreMonitor(IntPtr owner) {
         if(testing||exiting||applyingUpdate)return;
         bool next=!windowsStoreMonitorEnabled;
-        if(next && !PresenceTheme.Confirm(owner,"Store checks","Check the storefront selected in Store Monitoring every five minutes while EF Limited Presence is open. Cloudflare may still block a check.","Enable"))return;
+        if(next && !PresenceTheme.Confirm(owner,"Store checks","Check both storefront domains every five minutes while EF Limited Presence is open. Cloudflare may still block a check.","Enable"))return;
         try {
             Directory.CreateDirectory(Data);
             File.WriteAllText(Path.Combine(Data,"windows-store-monitor.preference"),next?"on":"off");
             windowsStoreMonitorEnabled=next;
-            windowsStoreStatus=next?"Checking selected store":"Off";
+            windowsStoreStatus=next?"Checking both storefronts":"Off";
             if(!next) {
                 StoreReviewDialog.CancelAutomatic();
                 backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;storeCheckPending=false;
@@ -678,13 +678,15 @@ internal static class TrayApp {
         personalActivityState="Waiting for the first confirmed check.";
         RefreshMainControls();
         if(relay!=null){relay.Dispose();relay=null;}
+        try {PairingDialog.MigrateToLocal(PairFile,LegacyFile);}
+        catch {SetConnection("Saved setup unreadable",false);Redraw();return;}
         bool paired=File.Exists(PairFile);
         storeRelayPaired=paired;
         needsSetup=PairingDialog.NeedsSetup(PairFile,LegacyFile);
         SetWindowText(settings, needsSetup?"Finish setup":"Settings");
         InvalidateRect(settings,IntPtr.Zero,false);
-        websiteState="";lastSentActivity="";read=false;
-        activity="Waiting for the website";detail="";checkedAt=website=sent="-";
+        read=false;
+        activity="Waiting for local store scan";detail="";checkedAt=storeDataAt=sent="-";
         string key=paired?PairFile:LegacyFile;
         if(paired) {
             try {
@@ -723,16 +725,6 @@ internal static class TrayApp {
             case "connecting":SetConnection("Connecting to Discord",false);break;
             case "connected":SetConnection("Discord connected",true);recovery.DiscordConnected(MonotonicMs());Log("connected");break;
             case "retrying":SetConnection("Reconnecting to Discord",false);Log("reconnect");RevealIssue(recovery.DiscordRetrying());break;
-            case "paired":break;
-            case "pairing-rejected":
-                WebsiteStatus("rejected","pairing-lost");website="Website pairing needs attention";RevealIssue(recovery.WebsiteFailed(true));break;
-            case "website":
-                bool firstWebsiteRead=websiteState!="connected";
-                recovery.WebsiteRead();WebsiteStatus("connected","website-ok");read=true;website=Clock(Get(d,"at"));checkedAt=Clock(Get(d,"lastCheck"));
-                if(firstWebsiteRead)ShowNotification(DesktopNotificationKind.WebsiteRead,"Watcher website read",
-                    "The Watcher website was read successfully.","Open app",()=>Show(),"Dismiss",null);
-                break;
-            case "website-error":WebsiteStatus("unavailable","website-error");website="Unavailable; retrying";RevealIssue(recovery.WebsiteFailed(false));break;
             case "personal-drop":
                 if(!personalPresenceEnabled)break;
                 var personalState=Get(d,"state") as string;
@@ -780,6 +772,7 @@ internal static class TrayApp {
                 if(scanState=="verified") {
                     bool suppressBackgroundNotice=backgroundStoreCheckActive;
                     backgroundStoreCheckActive=false;backgroundStoreBrowserStarted=false;
+                    read=true;storeDataAt=Clock(Get(d,"at"));checkedAt=storeDataAt;
                     if(suppressBackgroundNotice)StoreReviewDialog.CancelAutomatic();
                     if(!suppressBackgroundNotice) {
                         string fingerprint=scanState+"\n"+storeMessage;
@@ -816,7 +809,7 @@ internal static class TrayApp {
                 break;
             case "sent":
                 var a=Get(d,"activity") as Dictionary<string,object>;
-                activity=a!=null?(Get(a,"name") as string??"Activity unavailable"):(read?"No activity published":"Waiting for the website");
+                activity=a!=null?(Get(a,"name") as string??"Activity unavailable"):(read?"No activity published":"Waiting for local store scan");
                 detail=a!=null?(Get(a,"state") as string??""):"";
                 if(read) {
                     sent=Clock(Get(d,"at"));
@@ -919,17 +912,17 @@ internal static class TrayApp {
         Directory.CreateDirectory(fixture);
         string notificationFile=Path.Combine(fixture,"desktop-notifications.preference");
         var notificationDefaults=DesktopNotificationPreferences.Load(notificationFile);
-        if(!notificationDefaults.WebsiteRead||!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||
+        if(!notificationDefaults.StoreCheck||!notificationDefaults.ActivitySent||
             !notificationDefaults.UpdateReady||notificationDefaults.DisplaySeconds!=DesktopNotificationPreferences.DefaultDisplaySeconds||
             notificationDefaults.OpacityPercent!=DesktopNotificationPreferences.DefaultOpacityPercent)return 57;
         File.WriteAllText(notificationFile,"5");
         var notificationLegacy=DesktopNotificationPreferences.Load(notificationFile);
-        if(!notificationLegacy.WebsiteRead||notificationLegacy.StoreCheck||!notificationLegacy.ActivitySent||
+        if(notificationLegacy.StoreCheck||!notificationLegacy.ActivitySent||
             notificationLegacy.UpdateReady||notificationLegacy.DisplaySeconds!=DesktopNotificationPreferences.DefaultDisplaySeconds||
             notificationLegacy.OpacityPercent!=DesktopNotificationPreferences.DefaultOpacityPercent)return 60;
-        notificationDefaults.WebsiteRead=false;notificationDefaults.ActivitySent=false;notificationDefaults.Save(notificationFile);
+        notificationDefaults.ActivitySent=false;notificationDefaults.Save(notificationFile);
         var notificationReload=DesktopNotificationPreferences.Load(notificationFile);
-        if(notificationReload.WebsiteRead||!notificationReload.StoreCheck||notificationReload.ActivitySent||!notificationReload.UpdateReady)return 58;
+        if(!notificationReload.StoreCheck||notificationReload.ActivitySent||!notificationReload.UpdateReady)return 58;
         notificationReload.DisplaySeconds=28;notificationReload.OpacityPercent=65;notificationReload.Save(notificationFile);
         notificationReload=DesktopNotificationPreferences.Load(notificationFile);
         if(notificationReload.DisplaySeconds!=28||notificationReload.OpacityPercent!=65)return 59;
@@ -953,15 +946,13 @@ internal static class TrayApp {
         if(!WindowsUpdateInstall.TestTransaction(Root))return 28;
         if(!WindowsUpdateInstall.TestStartupGate(Root))return 29;
         if(!WindowsUpdateInstall.TestProcessHandshake(Root))return 30;
-        string generated=PairingDialog.GenerateKey();
-        if(generated.Length!=64 || generated==PairingDialog.GenerateKey())return 17;
         string testPath=Path.Combine(Root, "self-test-pairing.dpapi");
         string testToken="offline-test-token-only-00000000000000";
         try {
-            PairingDialog.Save(testPath,testToken,generated);
+            PairingDialog.Save(testPath,testToken);
             bool decoded=false;
-            RelayProcess.UseSecret(testPath,b=>decoded=System.Text.Encoding.ASCII.GetString(b)==testToken+"\n"+generated+"\n",true);
-            if(!decoded || File.ReadAllText(testPath).Contains(generated))return 18;
+            RelayProcess.UseSecret(testPath,b=>decoded=System.Text.Encoding.ASCII.GetString(b)==testToken+"\n"+PairingDialog.LocalOnly+"\n",true);
+            if(!decoded || File.ReadAllText(testPath).Contains(testToken))return 18;
             if(PairingDialog.IsUnpaired(testPath))return 19;
             PairingDialog.Open(hwnd,"offline-fixture",testPath+".new-install",testPath+".unused",false,
                 form=>{SaveDialogPreview(form,"self-test-setup.png");form.Close();});
@@ -982,7 +973,7 @@ internal static class TrayApp {
                 if(!clickedUpdate)form.Close();
             },done=>done("Fixture verified.",true));
             if(!clickedUpdate)return 38;
-            PairingDialog.Save(testPath,testToken,PairingDialog.Unpaired);
+            PairingDialog.SaveUnpaired(testPath,testToken);
             if(!PairingDialog.IsUnpaired(testPath))return 20;
             bool blocked=false;
             try {RelayProcess.UseSecret(testPath,b=>{},true);} catch(InvalidDataException) {blocked=true;}
@@ -991,8 +982,22 @@ internal static class TrayApp {
             RelayProcess.UseSecret(testPath,b=>decoded=System.Text.Encoding.ASCII.GetString(b).StartsWith(testToken+"\n"),true,true);
             if(!decoded)return 22;
         }finally{if(File.Exists(testPath))File.Delete(testPath);}
+        string oldPairPath=Path.Combine(Root,"self-test-old-pairing.dpapi"),oldKey=new string('a',64);
+        byte[] oldCredential=Encoding.Unicode.GetBytes(testToken+"\n"+oldKey),protectedCredential=null;
+        try {
+            protectedCredential=ProtectedData.Protect(oldCredential,null,DataProtectionScope.CurrentUser);
+            File.WriteAllText(oldPairPath,BitConverter.ToString(protectedCredential).Replace("-",""),Encoding.ASCII);
+            if(!PairingDialog.MigrateToLocal(oldPairPath,Path.Combine(Root,"missing-legacy-token")))return 61;
+            bool migratedDecoded=false;
+            RelayProcess.UseSecret(oldPairPath,b=>migratedDecoded=Encoding.ASCII.GetString(b)==testToken+"\n"+PairingDialog.LocalOnly+"\n",true);
+            if(!migratedDecoded||File.ReadAllText(oldPairPath).Contains(oldKey))return 62;
+        }finally{
+            if(File.Exists(oldPairPath))File.Delete(oldPairPath);
+            Array.Clear(oldCredential,0,oldCredential.Length);
+            if(protectedCredential!=null)Array.Clear(protectedCredential,0,protectedCredential.Length);
+        }
         Show();
-        Apply("{\"kind\":\"website\",\"at\":1796623000123,\"lastCheck\":1796622894000}");
+        Apply("{\"kind\":\"store-scan\",\"state\":\"verified\",\"at\":1796623000123,\"message\":\"Verified 1 store listing.\"}");
         Apply("{\"kind\":\"connected\"}");
         Apply("{\"kind\":\"sent\",\"at\":1796623000234,\"activity\":{\"name\":\"Last check Dec 7, 12:34:15 AM EST\",\"state\":\"Watching Everfall Store\"}}");
         if(!active||!activity.StartsWith("Last check")||sent=="—")return 10;
@@ -1071,7 +1076,6 @@ internal static class TrayApp {
         });
         if(!historyChrome)return 45;
         int visibleEvents=history.Recent().Length;
-        Apply("{\"kind\":\"website\",\"at\":1796623000223,\"lastCheck\":1796622894000}");
         if(history.Recent().Length!=visibleEvents)return 23;
         for(int i=0;i<120;i++)history.Record(i%2==0?"reconnect":"connected",1796623000400L+i);
         history.Record("do-not-store-private-text",1796623000555L);

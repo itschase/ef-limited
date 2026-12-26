@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-26 - Keep Windows store verification on this PC
+
+- Remove Windows app requests to the Watcher Worker for store scans, saved IDs, pairing, and bot activity reads; scan both storefront domains and persist only verified stock state locally.
+- Migrate the encrypted Discord bot token and discard obsolete gateway keys; connect directly to Discord and keep scan results off the Watcher service.
+- Require an explicit empty-category marker before treating a zero-listing response as authoritative. Retry each domain ten times after a challenge, then use the hidden WebView2 review path.
+- Update the Windows app to 1.3.24 and document the Windows-only data flow without modifying website legal pages.
+
 ## 2026-12-26 - Quiet Windows store retries and background review
 
 - Enable store checks by default on fresh Windows installations while preserving every existing preference.
@@ -627,6 +634,16 @@
 Only releases inside the markers below are automatically published to signed-in members with the application deployment. Keep this copy focused on user benefits; internal engineering notes belong above. Each version is unique and uses the heading format shown below. Website editor overrides (including withdrawn drafts) take precedence for the same version.
 
 <!-- website-releases:start -->
+
+## 2026.12.26.5 | 2026-12-26 | Windows store checks stay local
+
+EF Limited Presence now verifies store availability directly on your PC, without sending scan results to the Watcher service.
+
+### Improvements
+
+- Check both storefront addresses locally and keep the latest verified stock snapshot on this PC.
+- Retry storefront access checks automatically, then open the in-app browser only when verification still needs help.
+- Treat an empty store as verified only when the page clearly confirms there are no packages.
 
 ## 2026.12.26.4 | 2026-12-26 | Quieter Windows store checks
 

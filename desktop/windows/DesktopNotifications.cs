@@ -4,7 +4,6 @@ using System.IO;
 using System.Windows.Forms;
 
 internal enum DesktopNotificationKind {
-    WebsiteRead,
     StoreCheck,
     ActivitySent,
     UpdateReady
@@ -13,7 +12,6 @@ internal enum DesktopNotificationKind {
 internal sealed class DesktopNotificationPreferences {
     internal const int DefaultDisplaySeconds=15;
     internal const int DefaultOpacityPercent=90;
-    internal bool WebsiteRead;
     internal bool StoreCheck;
     internal bool ActivitySent;
     internal bool UpdateReady;
@@ -21,7 +19,7 @@ internal sealed class DesktopNotificationPreferences {
     internal int OpacityPercent=DefaultOpacityPercent;
 
     internal static DesktopNotificationPreferences Defaults() {
-        return new DesktopNotificationPreferences { WebsiteRead=true, StoreCheck=true, ActivitySent=true, UpdateReady=true };
+        return new DesktopNotificationPreferences { StoreCheck=true, ActivitySent=true, UpdateReady=true };
     }
 
     internal static DesktopNotificationPreferences Load(string path) {
@@ -34,7 +32,7 @@ internal sealed class DesktopNotificationPreferences {
             (fields.Length==2))
             throw new InvalidDataException("Desktop notification preferences are invalid.");
         return new DesktopNotificationPreferences {
-            WebsiteRead=(value&1)!=0, StoreCheck=(value&2)!=0,
+            StoreCheck=(value&2)!=0,
             ActivitySent=(value&4)!=0, UpdateReady=(value&8)!=0,
             DisplaySeconds=displaySeconds,OpacityPercent=opacityPercent
         };
@@ -42,7 +40,6 @@ internal sealed class DesktopNotificationPreferences {
 
     internal bool Enabled(DesktopNotificationKind kind) {
         switch(kind) {
-            case DesktopNotificationKind.WebsiteRead:return WebsiteRead;
             case DesktopNotificationKind.StoreCheck:return StoreCheck;
             case DesktopNotificationKind.ActivitySent:return ActivitySent;
             case DesktopNotificationKind.UpdateReady:return UpdateReady;
@@ -54,7 +51,7 @@ internal sealed class DesktopNotificationPreferences {
         if(DisplaySeconds<3||DisplaySeconds>60||OpacityPercent<20||OpacityPercent>100)
             throw new InvalidDataException("Desktop notification display preferences are invalid.");
         Directory.CreateDirectory(Path.GetDirectoryName(path));
-        int value=(WebsiteRead?1:0)|(StoreCheck?2:0)|(ActivitySent?4:0)|(UpdateReady?8:0);
+        int value=(StoreCheck?2:0)|(ActivitySent?4:0)|(UpdateReady?8:0);
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
             File.WriteAllText(temp,value+"\n"+DisplaySeconds+"\n"+OpacityPercent);
@@ -70,39 +67,36 @@ internal static class DesktopNotificationSettings {
     internal static DesktopNotificationPreferences Show(IntPtr parent,string path,DesktopNotificationPreferences current) {
         var saved=current;
         using(var form=new Form {
-            Text="Desktop notifications",ClientSize=new Size(460,350),StartPosition=FormStartPosition.CenterParent,
+            Text="Desktop notifications",ClientSize=new Size(460,310),StartPosition=FormStartPosition.CenterParent,
             ShowInTaskbar=false,Font=new Font("Segoe UI",10)
         }) {
             var heading=new Label {Text="Choose which updates appear on this PC.",Location=new Point(20,17),Size=new Size(410,25),
                 Font=new Font("Segoe UI Semibold",12)};
-            var website=new CheckBox {Name="NotifyWebsiteRead",Text="Watcher website read",Checked=current.WebsiteRead,
-                Location=new Point(22,60),Size=new Size(390,28),AccessibleName="Notify when the Watcher website is read",
-                BackColor=PresenceTheme.Background,ForeColor=PresenceTheme.Text,UseVisualStyleBackColor=false};
             var store=new CheckBox {Name="NotifyStoreCheck",Text="Store check results",Checked=current.StoreCheck,
-                Location=new Point(22,99),Size=new Size(390,28),AccessibleName="Notify when a store check completes",
+                Location=new Point(22,60),Size=new Size(390,28),AccessibleName="Notify when a store check completes",
                 BackColor=PresenceTheme.Background,ForeColor=PresenceTheme.Text,UseVisualStyleBackColor=false};
             var activity=new CheckBox {Name="NotifyActivitySent",Text="Discord activity sent",Checked=current.ActivitySent,
-                Location=new Point(22,138),Size=new Size(390,28),AccessibleName="Notify when either Discord activity is sent",
+                Location=new Point(22,99),Size=new Size(390,28),AccessibleName="Notify when either Discord activity is sent",
                 BackColor=PresenceTheme.Background,ForeColor=PresenceTheme.Text,UseVisualStyleBackColor=false};
             var updates=new CheckBox {Name="NotifyUpdateReady",Text="Application updates ready",Checked=current.UpdateReady,
-                Location=new Point(22,177),Size=new Size(390,28),AccessibleName="Notify when an application update is ready",
+                Location=new Point(22,138),Size=new Size(390,28),AccessibleName="Notify when an application update is ready",
                 BackColor=PresenceTheme.Background,ForeColor=PresenceTheme.Text,UseVisualStyleBackColor=false};
-            var durationLabel=new Label {Text="Display time (seconds)",Location=new Point(22,216),Size=new Size(215,25)};
+            var durationLabel=new Label {Text="Display time (seconds)",Location=new Point(22,177),Size=new Size(215,25)};
             var duration=new NumericUpDown {Name="NotificationDisplaySeconds",Minimum=3,Maximum=60,Value=current.DisplaySeconds,
-                Location=new Point(300,213),Size=new Size(112,27),AccessibleName="Notification display time in seconds"};
-            var transparencyLabel=new Label {Text="Background transparency (%)",Location=new Point(22,254),Size=new Size(240,25)};
+                Location=new Point(300,174),Size=new Size(112,27),AccessibleName="Notification display time in seconds"};
+            var transparencyLabel=new Label {Text="Background transparency (%)",Location=new Point(22,215),Size=new Size(240,25)};
             var transparency=new NumericUpDown {Name="NotificationTransparency",Minimum=0,Maximum=80,Value=100-current.OpacityPercent,
-                Location=new Point(300,251),Size=new Size(112,27),AccessibleName="Notification background transparency percentage"};
-            var feedback=new Label {Name="NotificationSettingsStatus",Text="Changes are saved on this PC.",Location=new Point(20,288),
+                Location=new Point(300,212),Size=new Size(112,27),AccessibleName="Notification background transparency percentage"};
+            var feedback=new Label {Name="NotificationSettingsStatus",Text="Changes are saved on this PC.",Location=new Point(20,249),
                 Size=new Size(410,24),ForeColor=PresenceTheme.Muted};
-            var cancel=new Button {Text="Cancel",Location=new Point(270,319),Size=new Size(78,30),DialogResult=DialogResult.Cancel};
-            var save=new Button {Name="SaveNotifications",Text="Save",Location=new Point(356,319),Size=new Size(80,30)};
-            form.Controls.AddRange(new Control[]{heading,website,store,activity,updates,durationLabel,duration,
+            var cancel=new Button {Text="Cancel",Location=new Point(270,270),Size=new Size(78,30),DialogResult=DialogResult.Cancel};
+            var save=new Button {Name="SaveNotifications",Text="Save",Location=new Point(356,270),Size=new Size(80,30)};
+            form.Controls.AddRange(new Control[]{heading,store,activity,updates,durationLabel,duration,
                 transparencyLabel,transparency,feedback,cancel,save});
             form.CancelButton=cancel;
             save.Click+=(s,e)=>{
                 var next=new DesktopNotificationPreferences {
-                    WebsiteRead=website.Checked,StoreCheck=store.Checked,ActivitySent=activity.Checked,UpdateReady=updates.Checked,
+                    StoreCheck=store.Checked,ActivitySent=activity.Checked,UpdateReady=updates.Checked,
                     DisplaySeconds=(int)duration.Value,OpacityPercent=100-(int)transparency.Value
                 };
                 try {next.Save(path);saved=next;form.DialogResult=DialogResult.OK;form.Close();}

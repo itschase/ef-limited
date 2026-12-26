@@ -1,5 +1,20 @@
 [
   {
+    "version": "2026.12.26.5",
+    "title": "Windows store checks stay local",
+    "summary": "EF Limited Presence now verifies store availability directly on your PC, without sending scan results to the Watcher service.",
+    "date": "2026-12-26",
+    "published": true,
+    "highlights": [],
+    "additions": [],
+    "improvements": [
+      "Check both storefront addresses locally and keep the latest verified stock snapshot on this PC.",
+      "Retry storefront access checks automatically, then open the in-app browser only when verification still needs help.",
+      "Treat an empty store as verified only when the page clearly confirms there are no packages."
+    ],
+    "fixes": []
+  },
+  {
     "version": "2026.12.26.4",
     "title": "Quieter Windows store checks",
     "summary": "Windows store checks now retry automatically and keep successful recovery out of your way.",
