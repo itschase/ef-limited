@@ -10,8 +10,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyTitle("EF Limited Presence")]
 [assembly: AssemblyProduct("EF Limited Presence")]
 [assembly: AssemblyDescription("Everfall Limited Watcher Discord presence")]
-[assembly: AssemblyVersion("1.3.18.0")]
-[assembly: AssemblyFileVersion("1.3.18.0")]
+[assembly: AssemblyVersion("1.3.19.0")]
+[assembly: AssemblyFileVersion("1.3.19.0")]
 
 internal static class TrayApp {
     const string Instance="Local\\EF-Limited-Presence-1571958001928245378", Class="EFWatcherTrayDesktopV1", Site="https://everfall-limited-watcher.itschase.workers.dev/";
@@ -34,6 +34,7 @@ internal static class TrayApp {
     static bool windowsStoreMonitorEnabled;
     static bool storeRelayPaired;
     static bool storeCheckPending;
+    static bool storeChallengePrompted;
     static string windowsStoreStatus="Off";
     static readonly string LegacyFile=Path.Combine(Data,"bot-token.dpapi");
     static readonly Handler Callback=Dispatch;
@@ -594,6 +595,7 @@ internal static class TrayApp {
     static void RequestStoreCheckNow() {
         if(!windowsStoreMonitorEnabled||!storeRelayPaired||relay==null||applyingUpdate||exiting||storeCheckPending)return;
         try {
+            storeChallengePrompted=false;
             relay.RequestStoreCheckNow();
             storeCheckPending=true;
             windowsStoreStatus="Starting manual store check…";
@@ -684,8 +686,23 @@ internal static class TrayApp {
                 }
                 break;
             case "store-scan":
+                var scanState=Get(d,"state") as string;
                 windowsStoreStatus=Clock(Get(d,"at"))+" · "+(Get(d,"message") as string ?? "Store check status updated.");
-                storeCheckPending=(Get(d,"state") as string)=="checking";
+                storeCheckPending=scanState=="checking";
+                if(scanState=="verified")storeChallengePrompted=false;
+                else if(scanState=="cloudflare-challenge"&&!storeChallengePrompted&&!testing&&!exiting&&!pairingDialog&&!applyingUpdate) {
+                    var storeUrl=Get(d,"storeUrl") as string;
+                    if(storeUrl=="https://store.everfallcommunity.com/category/limited-cars"||storeUrl=="https://everfall.tebex.io/category/limited-cars") {
+                        storeChallengePrompted=true;
+                        RefreshMainControls();
+                        pairingDialog=true;
+                        try {
+                            if(MessageBox(hwnd,"Both the primary and fallback store checks were blocked by Cloudflare.\n\nOpen the storefront in your browser so you can view or complete the check manually?","Store check blocked by Cloudflare",0x24)==6) {
+                                try{Process.Start(new ProcessStartInfo(storeUrl){UseShellExecute=true});}catch{}
+                            }
+                        } finally { pairingDialog=false; }
+                    }
+                }
                 RefreshMainControls();
                 break;
             case "sent":

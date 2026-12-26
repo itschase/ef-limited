@@ -3182,12 +3182,28 @@ export async function updateAfterQueuedStoreScan(env: any, soldOutIds: string[])
 }
 
 export async function fetchStoreScanForQueue(previouslyAvailable: string[], domain?: StoreDomain): Promise<StoreFetchResult> {
-  const result = await fetchStoreListings("cron-fetch", domain);
+  let effectiveDomain: StoreDomain | undefined = domain;
+  let result = await fetchStoreListings("cron-fetch", domain);
+  if (!result.authoritative && domain !== "everfall.tebex.io") {
+    const fallback = await fetchStoreListings("cron-fetch", "everfall.tebex.io");
+    if (fallback.authoritative) {
+      effectiveDomain = "everfall.tebex.io";
+      result = {
+        ...fallback,
+        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
+      };
+    } else {
+      result = {
+        ...result,
+        attempts: [...(result.attempts ?? []), ...(fallback.attempts ?? [])],
+      };
+    }
+  }
   if (!result.authoritative) return result;
   const active = new Set(result.listings.map(listing => listing.id));
   const missing = previouslyAvailable.filter(id => !active.has(id));
   const confirmed = await Promise.all(missing.map(async id => {
-    const check = await verifyListingPackageEndpoint(id, domain);
+    const check = await verifyListingPackageEndpoint(id, effectiveDomain);
     return check.status === "sold_out" ? [id] : [];
   }));
   return { ...result, confirmedSoldOutIds: confirmed.flat() };
